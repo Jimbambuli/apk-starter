@@ -242,13 +242,10 @@ final class SystemServices {
                 ssm.startService("com.android.server.credentials.CredentialManagerService");
         });
         steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
-        steps.put("sensitivecontent", () -> {
-            // SystemServer's condition (permission || view); the view flag first: its class is in the boot class path (ViewRootImpl
-            // asks it), the permission flags' class is not found from the broker's class loaders (ClassNotFoundException)
-            if ((Boolean) call("android.view.flags.Flags", "sensitiveContentAppProtection", new Class<?>[0])
-                    || (Boolean) call("android.permission.flags.Flags", "sensitiveNotificationAppProtection", new Class<?>[0]))
-                ssm.startService("com.android.server.SensitiveContentProtectionManagerService");
-        });
+        // SystemServer's condition (sensitiveNotificationAppProtection || sensitiveContentAppProtection) is fixed in this build:
+        // both flags are fixed read only, their values inlined where they are read, their classes not in the boot class path
+        // (ClassNotFoundException from the broker); the view flag is on (ViewRootImpl of an app asks this service)
+        steps.put("sensitivecontent", () -> ssm.startService("com.android.server.SensitiveContentProtectionManagerService"));
         steps.put("ready", () -> {
             com.android.internal.widget.ILockSettings ls = com.android.internal.widget.ILockSettings.Stub.asInterface(android.os.ServiceManager.getService("lock_settings"));
             if (ls != null) ls.systemReady();

@@ -42,9 +42,9 @@ sh settings put secure autofill_service $AF/.Fill > $O/setting.txt 2>&1; sh sett
 sh activity start-activity -W -n $AF/.Login --es url enabled,fill > $O/start-fill.txt 2>&1
 waitfor 'AF service fill request' 30 && waitfor 'AF done' 10; sleep 2
 timeout 60 bash $B/box.sh am cmd dumpsys window windows > $O/windows.txt 2>&1
-# cred: a second form
+# cred: a second form, in a new process (-S: the same intent would only bring the task to the front)
 n=$(cat $L 2>/dev/null | grep -c 'AF done')
-sh activity start-activity -W -n $AF/.Login --es url cred > $O/start-cred.txt 2>&1
+sh activity start-activity -S -W -n $AF/.Login --es url cred > $O/start-cred.txt 2>&1
 for i in $(seq 300); do [ $(cat $L 2>/dev/null | grep -c 'AF done') -gt $n ] && break; sleep 0.1; done
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done

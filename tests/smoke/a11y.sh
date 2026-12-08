@@ -39,6 +39,7 @@ waitfor 'A11Y enabled ' 60
 sh settings put secure enabled_accessibility_services $PKG/.Svc > $O/settings.txt 2>&1
 waitfor 'A11Y unbound' 30
 sh settings get secure enabled_accessibility_services > $O/enabled.txt 2>&1
+timeout 60 bash $B/box.sh am cmd dumpsys accessibility > $O/accessibility.txt 2>&1
 sh settings get secure accessibility_enabled > $O/on.txt 2>&1
 timeout 60 bash $B/box.sh am cmd dumpsys sensitive_content_protection_service > $O/sensitive.txt 2>&1
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
