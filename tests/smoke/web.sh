@@ -16,9 +16,11 @@ install_apks $B/web.apk
 start main $P/.Main
 waitfor 'WEB TARGET link' 60; sleep 1
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1; python3 -I $B/windowshot.py $O/shot.png e0f2f1 > $O/areas.txt 2>&1
+dumpsys window windows > $O/windows.txt 2>&1
 read -r WX WY < <(winpos $P)   # the window's place on the display (its views are not in WindowManager's dump: a WebView's
 # properties are read on the UI thread only, ViewDebug.dumpEncoded runs on a binder thread)
-at() { applog $P | grep -a "WEB TARGET $1 " | tail -1 | awk -v x=$WX -v y=$WY '{print x + $4, y + $5}'; }   # TARGET NAME X Y
+echo "window at $WX $WY" >> $O/drive.txt
+at() { applog $P | sed -n "s/.*WEB TARGET $1 \([0-9]*\) \([0-9]*\).*/\1 \2/p" | tail -1 | awk -v x=$WX -v y=$WY '{print x + $1, y + $2}'; }   # TARGET NAME X Y
 tap_at() { echo "tap $1 at $2" >> $O/drive.txt; sh input tap $2 >> $O/drive.txt 2>&1; }
 [ -n "$WX" ] && tap_at search "$(at search)"; waitfor 'FOCUS INPUT' 10; sleep 0.5
 text abc; waitfor 'INPUT abc' 10
