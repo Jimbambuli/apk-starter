@@ -68,6 +68,18 @@ public class Main extends Activity {
         if (getIntent().getBooleanExtra("io.github.jimbambuli.ahl.headless", false)) finish();
     }
 
+    // the desktop's pointer and keyboard in the app's window (smoke part e2e)
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() != android.view.MotionEvent.ACTION_MOVE)
+            log("touch " + android.view.MotionEvent.actionToString(e.getActionMasked()) + " task " + getTaskId());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        log("key " + (e.getAction() == android.view.KeyEvent.ACTION_DOWN ? "down " : "up ") + android.view.KeyEvent.keyCodeToString(e.getKeyCode()) + " task " + getTaskId());
+        return super.dispatchKeyEvent(e);
+    }
+
     /** Doze: the app is not exempt, sees no one who is and cannot make itself so. */
     static void idle(Context c) throws Exception {
         android.os.PowerManager pm = c.getSystemService(android.os.PowerManager.class);

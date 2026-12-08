@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The form factor of AHL's device (ahl_x86_64.mk): a desktop computer, as AOSP's PC device declares it
+     (frameworks/native/data/etc/pc_core_hardware.xml, which also lists hardware AHL's device has or not per desktop).
+     With the freeform feature WindowManagerService gives the display freeform windowing (DisplayWindowSettings): every
+     task has bounds of its own and is one window of the desktop. -->
+<permissions>
+    <feature name="android.hardware.type.pc" />
+</permissions>

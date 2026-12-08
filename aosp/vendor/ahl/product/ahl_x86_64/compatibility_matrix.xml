@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The device compatibility matrix of AHL's device (DEVICE_MATRIX_FILE, ahl_x86_64.mk): what the vendor side needs of the
+     framework. AOSP's default (system/libhidl/vintfdata/device_compatibility_matrix.default.xml) requires HIDL's service
+     manager; AHL's device has no HIDL (hwservicemanager.disabled, every HAL is AIDL), so it requires nothing. -->
+<compatibility-matrix version="1.0" type="device">
+</compatibility-matrix>

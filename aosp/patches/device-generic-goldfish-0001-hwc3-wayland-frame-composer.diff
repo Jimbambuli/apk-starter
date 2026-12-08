@@ -47,6 +47,29 @@ index 2f03f6a..f8b227c 100644
              DEBUG_LOG("%s: using NoOpFrameComposer", __FUNCTION__);
              mComposer = std::make_unique<NoOpFrameComposer>();
          } else if (IsInClientCompositionMode()) {
+diff --git a/hals/hwc3/DisplayFinder.cpp b/hals/hwc3/DisplayFinder.cpp
+--- a/hals/hwc3/DisplayFinder.cpp
++++ b/hals/hwc3/DisplayFinder.cpp
+@@ -23,6 +23,7 @@
+ #include "Common.h"
+ #include "HostUtils.h"
+ #include "Time.h"
++#include "WaylandFrameComposer.h"
+ 
+ namespace aidl::android::hardware::graphics::composer3::impl {
+ namespace {
+@@ -218,7 +219,10 @@
+ 
+ HWC3::Error findDisplays(const DrmClient* drm, std::vector<DisplayMultiConfigs>* outDisplays) {
+     HWC3::Error error = HWC3::Error::None;
+-    if (IsInGem5DisplayFinderMode() || IsInNoOpDisplayFinderMode()) {
++    if (::android::base::GetProperty("ro.vendor.hwcomposer.mode", "") == "wayland") {
++        // AHL's Wayland bridge (vendor/ahl/composer3): one display, as large as the desktop's output
++        error = findWaylandDisplays(outDisplays);
++    } else if (IsInGem5DisplayFinderMode() || IsInNoOpDisplayFinderMode()) {
+         error = findNoOpDisplays(outDisplays);
+     } else if (IsInDrmDisplayFinderMode()) {
+         if (drm == nullptr) {
 diff --git a/hals/hwc3/Layer.cpp b/hals/hwc3/Layer.cpp
 index d391f2b..3399c00 100644
 --- a/hals/hwc3/Layer.cpp

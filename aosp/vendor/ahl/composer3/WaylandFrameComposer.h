@@ -5,11 +5,14 @@
 // through wp_viewporter, without a copy. Which part is which task: SurfaceFlinger's layers carry the task id WMS sets on a
 // task's surface (frameworks-native-0022, Layer::getTaskId). What the desktop does with a window (close, activate) goes to
 // the broker (ahl.DesktopTasks), a line protocol on a Unix socket; the seat's input to InputFlinger's reader (EventHub
-// source, §9).
+// source, §9). The display is as large as the desktop's output (findWaylandDisplays, the display finder of
+// ro.vendor.hwcomposer.mode=wayland): the tasks lie side by side on it, each shown as its own window.
 #pragma once
 
 #include <memory>
+#include <vector>
 
+#include "DisplayFinder.h"
 #include "FrameComposer.h"
 
 namespace aidl::android::hardware::graphics::composer3::impl {
@@ -36,5 +39,9 @@ class WaylandFrameComposer : public FrameComposer {
    private:
     std::unique_ptr<State> mState;
 };
+
+// The display of the Wayland bridge: one, the logical size of the desktop's (first) output as init() found it, with the
+// density and refresh rate of the no-op display (density per output: not yet); without a desktop the no-op display's size.
+HWC3::Error findWaylandDisplays(std::vector<DisplayMultiConfigs>* outDisplays);
 
 }  // namespace aidl::android::hardware::graphics::composer3::impl
