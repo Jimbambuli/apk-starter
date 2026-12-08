@@ -23,7 +23,9 @@ enum ahl_vaapi_type {
                               (1 << (AHL_VAAPI_10BIT + kind)) of those it also decodes with 10 bit,
                               (1 << (AHL_VAAPI_ENCODES + kind)) of those it encodes (8 bit) */
     AHL_VAAPI_OPEN = 2,    /* control: status = kind, flags OPEN_ENCODER for an encoder; reply DONE with the session socket
-                              as fd (status 0), or status < 0 */
+                              as fd (status 0), or status < 0 (an encoder: -ENOSPC with AHL_VAAPI_MAX_ENCODERS of them
+                              open). An encoder session encodes one stream: a picture after its end (or a flush) fails
+                              with -ESTALE; the next stream opens a new session */
     AHL_VAAPI_INPUT = 3,   /* session: a memfd (fd) of size bytes for the bitstream; no reply */
     AHL_VAAPI_DECODE = 4,  /* session: size bytes at the start of the input memfd, tag, flags; replies FRAME ..., then DONE */
     AHL_VAAPI_FRAME = 5,   /* helper: a decoded picture: id, the tag of its input, width, height, flags (FRAME_10BIT) */
@@ -33,7 +35,7 @@ enum ahl_vaapi_type {
     AHL_VAAPI_DONE = 8,    /* helper: status 0, or a negative errno */
     AHL_VAAPI_ENCODE = 9,  /* encoder session: the picture in the dma-buf (fd: fourcc, width, height, offset/pitch of each
                               plane) with tag, flags (EOS: the last; SYNC: a sync frame) and the encoder's settings (taken
-                              at the first picture after the start or an end of stream); without fd only the end of the
+                              at the session's first picture); without fd only the end of the
                               stream (flags EOS). Replies PACKET ..., then DONE */
     AHL_VAAPI_PACKET = 10, /* helper: size bytes of bitstream in a memfd (fd), the tag of its picture, flags (KEY, CONFIG:
                               the codec's headers, before the first picture's packet) */

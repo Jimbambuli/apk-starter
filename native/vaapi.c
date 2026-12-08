@@ -6,12 +6,25 @@
  * graphic block (imported as a VA surface, DRM PRIME 2, linear NV12). It encodes with FFmpeg's VA-API encoders (H.264 and
  * HEVC): the video processor copies the dma-buf of the HAL's input block (NV12, planar YUV or RGBA, linear) into a picture
  * of the encoder, which converts RGB on the way; the bitstream goes back to the HAL in a memfd per packet.
+ *
+ * NAMED DEVIATION: each encoder session is a process of its own. The helper serves an OPEN of an encoder by spawning a
+ * fresh instance of itself (`ahl_vaapi --encoder KIND PID`, /proc/self/exe) with the session's end of a socket pair at
+ * fd AHL_VAAPI_SESSION_FD; it opens its own VA-API device, encodes one stream and ends with the socket or with the helper
+ * (PR_SET_PDEATHSIG). The decoders stay sessions (threads) of the one helper. Reason: on AMD's VCN an encoder created in a
+ * process after another one there was destroyed hangs the ring (MED6 probe C: picture 0 of the second session, "ring
+ * vcn_unified_0 timeout", then every VA-API call of that process fails; one session per process clean, F1 to F5; VCN ENC
+ * firmware 1.24 rev. 55). Mesa issue #16824 (open) reports the same and that a process per session avoids it; Mesa MR
+ * !46500 (closed, not merged) names the cause: the session buffer is not cleared and the firmware reads stale data;
+ * drm/amd issue #6158 was resolved by an older firmware. Mesa has no switch for it (AMD_DEBUG). This goes away with a fix
+ * in Mesa (the session buffer) or in the VCN firmware. At most AHL_VAAPI_MAX_ENCODERS encoder sessions run at once.
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +32,7 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
@@ -32,6 +46,12 @@
 
 #define LOG(...) fprintf(stderr, "ahl_vaapi: " __VA_ARGS__)
 #define MAX_PICTURES 64u
+/* the encoder sessions (processes) at once; one more is refused with ENOSPC (the component fails to start, MediaCodec takes
+ * the next codec of the type), as the codec list's concurrent-instances says */
+#define AHL_VAAPI_MAX_ENCODERS 8u
+#define AHL_VAAPI_SESSION_FD 3   /* an encoder instance's end of its session socket */
+
+extern char** environ;
 
 /* FFmpeg's own decoder of each kind by name: those have the VA-API hwaccel (for AV1 FFmpeg's default is libdav1d, without);
  * the VA-API profiles of its 8 and 10 bit streams (VAProfileNone: none; AV1's profile 0 has both) */
@@ -132,6 +152,7 @@ typedef struct session {
     AVBufferRef* frames;    /* an encoder's pictures (NV12 surfaces) */
     uint8_t* in;            /* the input memfd, mapped */
     uint32_t in_size;
+    int32_t ended;          /* an encoder's stream has ended: the instance encodes no other (see the head) */
     AVFrame* pictures[MAX_PICTURES];
     uint32_t next_id;
     VAConfigID vpp_config;
@@ -346,6 +367,7 @@ static int32_t input_format(uint32_t fourcc, uint32_t* va_fourcc, uint32_t* rt, 
 static int32_t encode(session* s, const ahl_vaapi_msg* m, int32_t fd) {
     int32_t r = 0;
     if (fd >= 0) {
+        if (s->ended) return -ESTALE;
         uint32_t va_fourcc, rt, n, layers[3];
         if ((r = input_format(m->fourcc, &va_fourcc, &rt, &n, layers)) != 0) return r;
         if (s->ctx == NULL) {
@@ -370,7 +392,8 @@ static int32_t encode(session* s, const ahl_vaapi_msg* m, int32_t fd) {
     if ((m->flags & AHL_VAAPI_FLAG_EOS) && s->ctx != NULL) {
         if (avcodec_send_frame(s->ctx, NULL) < 0) return -EIO;
         if ((r = send_packets(s)) != 0) return r;
-        close_encoder(s);   /* the next picture starts a new stream, with its headers */
+        close_encoder(s);
+        s->ended = 1;   /* a new stream is a new session */
     }
     return 0;
 }
@@ -402,7 +425,7 @@ static void* serve_session(void* arg) {
             if (done(s->sock, r) != 0) goto end;
             break;
         case AHL_VAAPI_FLUSH:
-            if (s->encoder) close_encoder(s);
+            if (s->encoder) { s->ended = s->ended || s->ctx != NULL; close_encoder(s); }
             else { drop_pictures(s); avcodec_flush_buffers(s->ctx); }
             if (done(s->sock, 0) != 0) goto end;
             break;
@@ -423,14 +446,55 @@ end:
     return NULL;
 }
 
+static _Atomic uint32_t encoder_instances;
+
+/* waits for an encoder instance to end (no zombie) and frees its place */
+static void* reap(void* pid) {
+    waitpid((pid_t)(intptr_t)pid, NULL, 0);
+    atomic_fetch_sub(&encoder_instances, 1u);
+    return NULL;
+}
+
+/* an encoder instance of kind with the session socket sv1 (see the head); 0 or -errno */
+static int32_t spawn_encoder(uint32_t kind, int32_t sv1) {
+    if (atomic_fetch_add(&encoder_instances, 1u) >= AHL_VAAPI_MAX_ENCODERS) {
+        atomic_fetch_sub(&encoder_instances, 1u);
+        return -ENOSPC;
+    }
+    char k[12], parent[12];
+    snprintf(k, sizeof k, "%u", kind);
+    snprintf(parent, sizeof parent, "%d", (int)getpid());
+    char* const args[] = {"ahl_vaapi", "--encoder", k, parent, NULL};
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, sv1, AHL_VAAPI_SESSION_FD);   /* not close-on-exec there */
+    posix_spawn_file_actions_addclosefrom_np(&fa, AHL_VAAPI_SESSION_FD + 1);
+    pid_t pid;
+    const int32_t e = posix_spawn(&pid, "/proc/self/exe", &fa, NULL, args, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    pthread_t t;
+    if (e == 0 && pthread_create(&t, NULL, reap, (void*)(intptr_t)pid) == 0) { pthread_detach(t); return 0; }
+    if (e == 0) { kill(pid, SIGKILL); waitpid(pid, NULL, 0); }
+    atomic_fetch_sub(&encoder_instances, 1u);
+    LOG("no encoder instance: %s\n", strerror(e != 0 ? e : EAGAIN));
+    return e != 0 ? -e : -EAGAIN;
+}
+
 /* a session for a kind (an encoder with encoder): its socket to the HAL, or -errno */
 static int32_t open_session(uint32_t kind, int32_t encoder, int32_t* out) {
     if (kind >= AHL_VAAPI_KINDS || device == NULL || !(probe() & (1u << ((encoder ? AHL_VAAPI_ENCODES : 0) + kind)))) return -ENOSYS;
     int32_t sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) return -errno;
+    if (encoder) {
+        const int32_t r = spawn_encoder(kind, sv[1]);
+        close(sv[1]);
+        if (r != 0) { close(sv[0]); return r; }
+        *out = sv[0];
+        return 0;
+    }
     session* s = calloc(1, sizeof *s);
-    s->sock = sv[1]; s->kind = kind; s->encoder = encoder; s->vpp = VA_INVALID_ID;
-    int32_t r = encoder ? 0 : open_decoder(s);   /* an encoder opens with its first picture's settings */
+    s->sock = sv[1]; s->kind = kind; s->vpp = VA_INVALID_ID;
+    int32_t r = open_decoder(s);
     pthread_t t;
     if (r == 0 && pthread_create(&t, NULL, serve_session, s) == 0) { pthread_detach(t); *out = sv[0]; return 0; }
     avcodec_free_context(&s->ctx); free(s); close(sv[0]); close(sv[1]);
@@ -454,7 +518,21 @@ static void serve(int32_t control) {
     }
 }
 
+/* an encoder instance (see the head): the session at AHL_VAAPI_SESSION_FD on a VA-API device of its own; ends with the
+ * socket or with the helper (parent) */
+static int32_t encoder_main(uint32_t kind, pid_t parent) {
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (getppid() != parent) return 0;
+    if (kind >= AHL_VAAPI_KINDS || !(probe() & (1u << (AHL_VAAPI_ENCODES + kind)))) return 1;
+    session* s = calloc(1, sizeof *s);
+    if (s == NULL) return 1;
+    s->sock = AHL_VAAPI_SESSION_FD; s->kind = kind; s->encoder = 1; s->vpp = VA_INVALID_ID;
+    serve_session(s);   /* an encoder opens with its first picture's settings */
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 4 && strcmp(argv[1], "--encoder") == 0) return encoder_main((uint32_t)atoi(argv[2]), (pid_t)atoi(argv[3]));
     if (argc < 3) { fprintf(stderr, "usage: ahl_vaapi FD PROGRAM ARG...\n"); return 2; }
     const int32_t fd = atoi(argv[1]);
     int32_t sv[2];

@@ -3,8 +3,9 @@
      before the software ones of media.swcodec (their entries are in the APEX's media_codecs.xml). MediaCodec lists a codec
      only if the HAL lists it too, i.e. if the GPU's VA-API driver decodes or encodes the type; the decoders' limits are
      those of c2.android.avc.decoder up to the size the components accept, for every type alike; the encoders' the sizes
-     their components accept (the GPU's encoder takes 128x128 to 4096x2160); the profiles and levels come from the
-     components. -->
+     their components accept (the GPU's encoder takes 128x128 to 4096x2160), and at most 8 of them at once (each one is a
+     process of the helper, AHL_VAAPI_MAX_ENCODERS in native/vaapi.c, shared by both types); the profiles and levels come
+     from the components. -->
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.ahl.avc.decoder" type="video/avc" rank="128">
@@ -43,6 +44,7 @@
             <Limit name="block-size" value="16x16" />
             <Limit name="blocks-per-second" range="1-1966080" />
             <Limit name="bitrate" range="1-120000000" />
+            <Limit name="concurrent-instances" max="8" />
             <Feature name="bitrate-modes" value="VBR,CBR,CQ" />
         </MediaCodec>
         <MediaCodec name="c2.ahl.hevc.encoder" type="video/hevc" rank="128">
@@ -51,6 +53,7 @@
             <Limit name="block-size" value="16x16" />
             <Limit name="blocks-per-second" range="1-1966080" />
             <Limit name="bitrate" range="1-120000000" />
+            <Limit name="concurrent-instances" max="8" />
             <Feature name="bitrate-modes" value="VBR,CBR,CQ" />
         </MediaCodec>
     </Encoders>

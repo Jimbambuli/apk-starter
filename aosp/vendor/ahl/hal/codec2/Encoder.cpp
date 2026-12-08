@@ -5,7 +5,8 @@
 // linear blocks of the output pool. The parameters are those of AOSP's software encoder of the type (C2SoftAvcEnc.cpp,
 // C2SoftHevcEnc.cpp) that VA-API takes: size, frame rate, bit rate and its mode, profile and level, the sync frame
 // interval and a sync frame on request; no B frames (AOSP's software encoders have none by default either), so each
-// picture's packet comes out with its work.
+// picture's packet comes out with its work. Each stream (from the start or a flush to the end of the stream) has a session
+// of its own: the helper runs every encoder session in a process of its own (native/vaapi.c, NAMED DEVIATION there).
 #define LOG_TAG "ahl-c2-encoder"
 #include "Encoder.h"
 
@@ -19,6 +20,7 @@
 #include <media/stagefright/foundation/MediaDefs.h>
 #include <ui/GraphicBufferMapper.h>
 
+#include <cerrno>
 #include <cmath>
 #include <memory>
 
@@ -198,17 +200,14 @@ public:
         : SimpleC2Component(std::make_shared<SimpleInterface<Intf>>(kind.name, id, intf)), mKind(kind), mIntf(intf) {}
 
 protected:
-    c2_status_t onInit() override {
-        mSession = std::make_unique<VaapiSession>(mKind.kind, true);
-        return mSession->ok() ? C2_OK : C2_CORRUPTED;
-    }
+    c2_status_t onInit() override { return openSession() ? C2_OK : C2_CORRUPTED; }
     c2_status_t onStop() override { return onFlush_sm(); }
     void onReset() override { (void)onFlush_sm(); }
     void onRelease() override { mSession.reset(); }
     c2_status_t onFlush_sm() override {
         mSignalledError = false;
-        if (mSession == nullptr) return C2_OK;
-        return mSession->flush() == 0 ? C2_OK : C2_CORRUPTED;
+        mSession.reset();   // the next picture starts a new stream in a new session
+        return C2_OK;
     }
 
     void process(const std::unique_ptr<C2Work>& work, const std::shared_ptr<C2BlockPool>& pool) override {
@@ -233,8 +232,11 @@ protected:
             settings(&in, &flags);
         }
         std::vector<VaapiSession::Packet> packets;
-        const int32_t r = mSession->encode(picture ? &in : nullptr, index, flags, &packets);
+        int32_t r = 0;
+        if (picture && mSession == nullptr && !openSession()) r = -ENODEV;
+        if (r == 0 && mSession != nullptr) r = mSession->encode(picture ? &in : nullptr, index, flags, &packets);
         if (in.fd >= 0) close(in.fd);
+        if (eos) mSession.reset();
         if (r != 0) {
             ALOGE("encode: %s", strerror(-r));
             fail(work, C2_CORRUPTED);
@@ -255,7 +257,10 @@ protected:
         if (drainMode == NO_DRAIN) return C2_OK;
         if (drainMode == DRAIN_CHAIN) return C2_OMITTED;
         std::vector<VaapiSession::Packet> packets;
-        if (mSession->encode(nullptr, 0, AHL_VAAPI_FLAG_EOS, &packets) != 0) return C2_CORRUPTED;
+        if (mSession == nullptr) return C2_OK;
+        const int32_t r = mSession->encode(nullptr, 0, AHL_VAAPI_FLAG_EOS, &packets);
+        mSession.reset();
+        if (r != 0) return C2_CORRUPTED;
         for (VaapiSession::Packet& p : packets) {
             if (!output(p, nullptr, pool)) return C2_CORRUPTED;
         }
@@ -263,6 +268,12 @@ protected:
     }
 
 private:
+    bool openSession() {
+        mSession = std::make_unique<VaapiSession>(mKind.kind, true);
+        if (!mSession->ok()) mSession.reset();
+        return mSession != nullptr;
+    }
+
     void fail(const std::unique_ptr<C2Work>& work, c2_status_t err) {
         mSignalledError = true;
         work->workletsProcessed = 1u;
