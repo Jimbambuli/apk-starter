@@ -620,7 +620,12 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         android.graphics.Paint paint = new android.graphics.Paint();
         int[] col = {0xffff0000, 0xff00ff00, 0xff0000ff};
         for (long end = SystemClock.elapsedRealtime() + 5000; max.getCount() > 0 && SystemClock.elapsedRealtime() < end; frames++) {
-            android.graphics.Canvas c = in.lockCanvas(null);
+            android.graphics.Canvas c;
+            try { c = in.lockCanvas(null); }
+            catch (IllegalArgumentException e) {   // the recorder stopped at its maximal duration: its Surface is abandoned
+                if (max.await(1, TimeUnit.SECONDS)) break;
+                throw e;
+            }
             c.drawColor(col[frames / 10 % 3]);
             in.unlockCanvasAndPost(c);
             SystemClock.sleep(33);
