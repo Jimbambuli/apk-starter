@@ -196,6 +196,12 @@ public final class D {
 
     /** Exit status of a shell command whose broker ended meanwhile (sysexits' EX_UNAVAILABLE; apk-starter). */
     static final int GONE = 69;
+    /** An app's threads for the broker's calls into it: as many as kernel binder's thread pool of an app process (ProcessState's
+     *  DEFAULT_MAX_BINDER_THREADS), as the device world's processes have them (patch frameworks/native 0007). Every call of the
+     *  broker into the app, also a oneway one and a reference count, waits for a free one of them (RpcSession: a connection
+     *  per call), where kernel binder queues a oneway call at once: with one, a synchronous call into the app
+     *  (IBluetoothHidDeviceCallback, whose handler calls the broker again) holds up every other call into it until it returns. */
+    static final int APP_INCOMING_THREADS = 15;
     static android.os.IServiceManager brokerSm;
     static void connect(int incomingThreads) throws Throwable {
         long tc = System.nanoTime();
@@ -269,7 +275,7 @@ public final class D {
             ui.getMethod("setup").invoke(null);
             Local.uiLocal = ui.getMethod("local", String.class);
         }
-        connect(1);
+        connect(APP_INCOMING_THREADS);
         if (Zygote.seal) Zygote.nSeal();   // an isolated process: from here on confined (before any foreign code)
         Zygote.attachDebugger();
         if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
