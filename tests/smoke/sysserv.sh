@@ -15,8 +15,8 @@
 #  - the shell's config sets and reads an app's settings through the provider of the system package AhlAppConfig, which
 #    the unchanged ActivityManager installed in the broker (installSystemProviders) and which hands the call to ahl.app_config;
 #  - the stand-ins (data/system-services.txt): installd makes an app's data in the one place its sandbox sees, links it at
-#    the services' path and removes it at uninstall; a method no stand-in implements fails (pm clear: installd's
-#    clearAppData); apexservice names the partition of a vendor APEX as apex-info-list.xml does (com.android.hardware.audio);
+#    the services' path, empties it at pm clear (clearAppData) and removes it at uninstall; a method no stand-in implements
+#    fails (pm trim-caches: installd's freeCache); apexservice names the partition of a vendor APEX as apex-info-list.xml does (com.android.hardware.audio);
 #  - every process ends with the broker.
 # usage: sysserv.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
@@ -57,6 +57,7 @@ timeout 120 bash $B/box.sh am cmd config get io.github.jimbambuli.ahl.hello >> $
 # the stand-ins: installd's app data, a method not implemented, apexservice's partitions
 { readlink $H/broker/user/0/io.github.jimbambuli.ahl.mod; readlink $H/broker/user_de/0/io.github.jimbambuli.ahl.mod; } > $O/data.txt
 sh package clear io.github.jimbambuli.ahl.mod > $O/clear.txt 2>&1
+sh package trim-caches 1G > $O/trim.txt 2>&1
 sh package uninstall io.github.jimbambuli.ahl.mod > $O/uninstall.txt 2>&1
 ls -d $H/broker/user/0/io.github.jimbambuli.ahl.mod $H/broker/user_de/0/io.github.jimbambuli.ahl.mod $H/apps/io.github.jimbambuli.ahl.mod/ce $H/apps/io.github.jimbambuli.ahl.mod/de >> $O/uninstall.txt 2>/dev/null
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
@@ -78,7 +79,8 @@ chk "an app's settings through the system process' provider (AhlAppConfig, ahl.a
 chk "installd: an app's data where its sandbox sees it, linked at the services' path" "[ \"\$(cat $O/data.txt)\" = \"$H/apps/io.github.jimbambuli.ahl.mod/ce
 $H/apps/io.github.jimbambuli.ahl.mod/de\" ]"
 chk "... and gone with the app" "grep -q '^Success' $O/uninstall.txt && ! grep -q '^/' $O/uninstall.txt"
-chk "a stand-in's method not implemented fails (installd clearAppData)" "grep -q 'stand-in: installd clearAppData from uid [0-9]*: unsupported' $O/broker.log"
+chk "installd: pm clear empties it" "grep -qx Success $O/clear.txt && grep -q 'stand-in: installd clearAppData io.github.jimbambuli.ahl.mod user 0 flags' $O/broker.log"
+chk "a stand-in's method not implemented fails (installd freeCache)" "grep -q 'stand-in: installd freeCache from uid [0-9]*: unsupported' $O/broker.log"
 chk "apexservice: a vendor APEX in the vendor partition" "grep -q 'apexservice with [0-9]* active packages.*, com.android.hardware.audio VENDOR' $O/broker.log"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
