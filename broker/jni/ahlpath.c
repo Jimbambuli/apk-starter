@@ -1,9 +1,11 @@
-/* Mount points of the shared storage, for processes that cannot bind (LD_PRELOAD in libahluid.so and libahlprio.so).
- * Android's shared storage is /storage/emulated/0 with its folders; here it is a directory of the runtime and, in it,
- * the desktop's folders (Download, Pictures, ...), which the sandboxes (bwrap natively, the portal in a Flatpak) can only
- * show at their own paths. /storage/emulated/0 and those folders are therefore symlinks (box.sh). AOSP code that checks
- * paths (MediaProvider: only /storage/...; ExternalStorageProvider: canonical paths) expects mount points: AHL_PATHS
- * ("ANDROID=REAL:..."; set by box.sh) makes them look like that to this process:
+/* Mount points for processes that cannot bind (LD_PRELOAD in libahluid.so and libahlprio.so, libahl_d_prio.so on the
+ * device-ART path). Android's shared storage is /storage/emulated/0 with its folders; here it is a directory of the runtime
+ * and, in it, the desktop's folders (Download, Pictures, ...), which the sandboxes (bwrap natively, the portal in a Flatpak)
+ * can only show at their own paths. /storage/emulated/0 and those folders are therefore symlinks (box.sh), as are the device
+ * world's partitions and /data in the broker's sandbox (device-world.sh: /system, /vendor, /product, /apex, ...). AOSP code
+ * that checks paths (MediaProvider: only /storage/...; ExternalStorageProvider, StorageManager, the PackageManager:
+ * canonical paths) expects mount points: AHL_PATHS ("ANDROID=REAL:..."; set by box.sh and device-world.sh, at most MAXMAP,
+ * more are reported on stderr and ignored) makes them look like that to this process:
  *   - realpath() of a path under REAL names it under ANDROID (the longest REAL that matches),
  *   - lstat()/fstatat(AT_SYMLINK_NOFOLLOW)/statx(AT_SYMLINK_NOFOLLOW) of ANDROID itself report the directory,
  *   - readlink() of ANDROID itself: EINVAL (not a symlink).
@@ -31,9 +33,14 @@ __attribute__((constructor)) static void load(void) {
     if (e != NULL) {
         char* s = strdup(e);
         char* save = NULL;
-        for (char* tok = strtok_r(s, ":", &save); tok != NULL && n < MAXMAP; tok = strtok_r(NULL, ":", &save)) {
+        for (char* tok = strtok_r(s, ":", &save); tok != NULL; tok = strtok_r(NULL, ":", &save)) {
             char* eq = strchr(tok, '=');
             if (eq == NULL || tok[0] != '/' || eq[1] != '/') continue;
+            if (n == MAXMAP) {
+                static const char m[] = "ahlpath: AHL_PATHS has more mount points than the table's 16, ignored: ";
+                (void) !write(2, m, sizeof m - 1); (void) !write(2, tok, strlen(tok)); (void) !write(2, "\n", 1);
+                continue;
+            }
             *eq = 0;
             map[n].android = tok; map[n].al = strlen(tok); map[n].real = eq + 1; map[n].rl = strlen(eq + 1);
             n++;
