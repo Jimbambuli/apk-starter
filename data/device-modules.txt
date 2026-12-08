@@ -31,8 +31,11 @@ android.test.base.impl android.test.mock.impl android.test.runner.impl
 framework-platform-compat-config services-platform-compat-config framework-location-compat-config icu4j-platform-compat-config
 settings-platform-compat-config
 # the VINTF metadata (Build.isBuildConsistent: VintfObject.verifyBuildAtBoot at boot): the framework manifest and matrices of
-# /system, the device manifest and matrix of /vendor (the product's DEVICE_MANIFEST_FILE, DEVICE_MATRIX_FILE)
-system_manifest.xml framework_compatibility_matrix.xml vendor_manifest.xml vendor_compatibility_matrix.xml
+# /system (the matrices the phony framework_compatibility_matrix.xml requires for this release: required modules are not in
+# the install closure), the device manifest and matrix of /vendor (the product's DEVICE_MANIFEST_FILE, DEVICE_MATRIX_FILE)
+system_manifest.xml vendor_manifest.xml vendor_compatibility_matrix.xml framework_compatibility_matrix.device.xml
+framework_compatibility_matrix.5.xml framework_compatibility_matrix.6.xml framework_compatibility_matrix.7.xml
+framework_compatibility_matrix.8.xml framework_compatibility_matrix.202404.xml framework_compatibility_matrix.202504.xml
 # a desktop device: the PC form factor and freeform window management (the product's PRODUCT_COPY_FILES)
 vendor/etc/permissions/android.software.freeform_window_management.xml vendor/etc/permissions/ahl_desktop.xml
 # init's role (device-world.sh): property area, linker configuration at run time is the built one, the log daemon
