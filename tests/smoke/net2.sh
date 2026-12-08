@@ -22,7 +22,7 @@ if [ "$3" != in ]; then
   cp $AHL_B/systest.apk $AHL_REG/$P/base.apk
   echo "$P 10130" > $AHL_REG/packages.conf
   unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
-  nice -n 19 timeout 120 unshare -rn dbus-run-session -- bash $0 $T $O in
+  nice -n 19 timeout 120 unshare -rn dbus-run-session --config-file=$(readlink -f $T)/data/bus.conf -- bash $0 $T $O in   # the test's own bus (data/bus.conf): it activates none of the desktop's services
   cp ${AHL_RUN%/*}/log/$P.log $O/app.log 2>/dev/null
   { grep -E '^D broker: net|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -30; grep -E 'SYS |FATAL|Exception|Caused by' $O/app.log | head -40
     cat $O/net.txt; cat $O/netsrv.log; tail -5 $O/mdns.log; } | cut -c1-300 > $O/summary.txt
