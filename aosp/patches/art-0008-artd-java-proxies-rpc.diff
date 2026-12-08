@@ -1,0 +1,18 @@
+artd-aidl: Java proxies for an RPC binder (gen_rpc)
+
+ART Service (service-art.jar) calls artd through IArtd's Java proxy. With min_sdk_version 31 the proxies obtain their
+Parcel with Parcel.obtain(), which RPC binder refuses (the call fails with IllegalArgumentException before it reaches
+artd, Dexopter.isInDalvikCache). gen_rpc makes them use Parcel.obtain(IBinder), as for min_sdk_version >= 33; on kernel
+binder that is the same Parcel. aidl allows it below Tiramisu with system-tools-aidl-0001.
+
+diff --git a/artd/binder/Android.bp b/artd/binder/Android.bp
+--- a/artd/binder/Android.bp
++++ b/artd/binder/Android.bp
+@@ -31,6 +31,7 @@ aidl_interface {
+     backend: {
+         java: {
+             enabled: true,
++            gen_rpc: true, // AHL: RPC binder (Parcel.obtain(IBinder) in the proxies)
+             apex_available: [
+                 "com.android.art",
+                 "com.android.art.debug",
