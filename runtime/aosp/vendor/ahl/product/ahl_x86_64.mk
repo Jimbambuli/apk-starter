@@ -21,14 +21,28 @@ PRODUCT_BRAND := Android
 PRODUCT_MODEL := AOSP on x86_64
 PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO := true
 
+# The device's VINTF metadata (/vendor/etc/vintf: manifest.xml, compatibility_matrix.xml), as a device's product sets it:
+# without them VintfObject.verifyBuildAtBoot fails (no device manifest, no device matrix) and ActivityTaskManagerService shows
+# the dialog of an inconsistent build at boot (Build.isBuildConsistent)
+DEVICE_MANIFEST_FILE := vendor/ahl/product/ahl_x86_64/manifest.xml
+DEVICE_MATRIX_FILE := vendor/ahl/product/ahl_x86_64/compatibility_matrix.xml
+
+# A desktop device (AHL draft 7.2 §4, §8): the PC form factor and freeform window management, as AOSP's PC device
+# (device/google/cuttlefish/shared/pc) declares them in /vendor/etc/permissions; WindowManagerService then gives the display
+# freeform windowing (DisplayWindowSettings: freeform support and FEATURE_PC), tasks are resizable windows side by side
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml \
+    vendor/ahl/product/ahl_x86_64/ahl_desktop.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/ahl_desktop.xml
+
 # AHL's device: fixed values that init's property loading reads from build.prop (broker/device-world.sh), as a device's
 # product sets them. Vendor side: no kernel binder, no HIDL, ashmem over memfd, logd without kernel log and audit readers
 # (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106); graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf;
 # Mesa finds them through its gralloc0 module), GLES over ANGLE, Vulkan from Mesa's Venus over vtest to the process's own
 # render server at /dev/socket/venus (Mesa reads VN_DEBUG and VTEST_SOCKET_NAME from vendor.mesa.*, os_misc.c; broker/box.sh
 # hal), composer3 (ranchu) with the Wayland bridge as its frame composer (AHL draft 7.2 §8: every task a window of the desktop) on
-# the no-op display finder's display (720x1280); the bridge's sockets to the broker in /dev/socket/desktop: the seat's input to
-# the input reader on AHL's event source (vendor/ahl/input, §9) and the desktop's actions on a task (ahl.DesktopTasks);
+# a display as large as the desktop's output (the bridge's display finder); the bridge's sockets to the broker in
+# /dev/socket/desktop: the seat's input to the input reader on AHL's event source (vendor/ahl/input, §9; a touch screen with
+# axes of 0..32767, which the reader maps onto the display) and the desktop's actions on a task (ahl.DesktopTasks);
 # Codec2 through AIDL, its linear blocks from gralloc as BLOB buffers (debug.stagefright.c2-poolmask: ION, BUFFERQUEUE and
 # BLOB, C2PlatformSupport.h), not from a DMA-BUF heap, which the sandboxes do not have; the audio HAL's vendor extension (AHL's audio HAL, as cuttlefish).
 PRODUCT_VENDOR_PROPERTIES += \
@@ -44,10 +58,11 @@ PRODUCT_VENDOR_PROPERTIES += \
     vendor.mesa.vn.debug=vtest \
     vendor.mesa.vtest.socket.name=/dev/socket/venus \
     ro.vendor.hwcomposer.mode=wayland \
-    ro.vendor.hwcomposer.display_finder_mode=noop \
     ro.vendor.hwcomposer.wayland.tasks=/dev/socket/desktop/tasks \
     ro.input.event_hub_library=libahl_eventhub.so \
     ro.input.event_hub_socket=/dev/socket/desktop/input \
+    ro.input.event_hub_width=32768 \
+    ro.input.event_hub_height=32768 \
     media.c2.hal.selection=aidl \
     debug.stagefright.c2-poolmask=851968 \
     ro.audio.ihaladaptervendorextension_enabled=true

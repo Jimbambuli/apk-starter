@@ -170,6 +170,7 @@ final class StandIns {
                         reply.writeNoException();
                         return true;
                     }
+                    case "getAppSize": getAppSize(data, reply); return true;
                     default: return super.onTransact(code, data, reply, flags);
                 }
             } catch (ReflectiveOperationException | java.io.IOException e) { throw new IllegalStateException(e); }
@@ -191,6 +192,52 @@ final class StandIns {
             if (SEEN.add("installd/" + m)) D.log("stand-in: installd " + m + " (" + args.length + " packages)");
             reply.writeNoException();
             if (m.equals("createAppData")) reply.writeTypedObject(res[0], 0); else reply.writeTypedArray(res, 0);
+        }
+
+        /** As InstalldNativeService::getAppSize without quotas (the internal volume, user 0's data where the app's sandbox
+         *  has it): code = its code paths, data = its CE and DE directories, cache = their cache and code_cache; the
+         *  external sizes are 0 (the shared storage is the desktop's folders). Sizes in allocated blocks as installd counts. */
+        private void getAppSize(android.os.Parcel data, android.os.Parcel reply) {
+            data.enforceInterface("android.os.IInstalld");
+            data.readString();   // uuid: the internal volume only
+            String[] pkgs = data.createStringArray();
+            int user = data.readInt();
+            data.readInt(); data.readInt();   // flags (no quota here), appId
+            data.createLongArray();           // ceDataInodes
+            String[] code = data.createStringArray();
+            long[] st = new long[6];          // code, data, cache; external code, data, cache
+            for (String c : code) st[0] += treeSize(java.nio.file.Paths.get(c));
+            for (String pkg : pkgs) for (boolean ce : new boolean[] {true, false}) {
+                java.nio.file.Path d = user == 0 ? shared(pkg, ce) : dir(user, pkg, ce);
+                java.io.File[] l = d.toFile().listFiles();
+                if (l == null) continue;
+                st[1] += blocks(d);
+                for (java.io.File f : l) {
+                    // installd: the legacy lib link is not the app's
+                    if (f.getName().equals("lib") && java.nio.file.Files.isSymbolicLink(f.toPath())) continue;
+                    long n = treeSize(f.toPath());
+                    st[1] += n;
+                    if (f.isDirectory() && (f.getName().equals("cache") || f.getName().equals("code_cache"))) st[2] += n;
+                }
+            }
+            reply.writeNoException();
+            reply.writeLongArray(st);
+        }
+
+        /** calculate_tree_size: the allocated size of a file or a tree, without following links */
+        private static long treeSize(java.nio.file.Path p) {
+            long[] n = {0};
+            try {
+                java.nio.file.Files.walkFileTree(p, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                    @Override public java.nio.file.FileVisitResult preVisitDirectory(java.nio.file.Path f, java.nio.file.attribute.BasicFileAttributes x) { n[0] += blocks(f); return java.nio.file.FileVisitResult.CONTINUE; }
+                    @Override public java.nio.file.FileVisitResult visitFile(java.nio.file.Path f, java.nio.file.attribute.BasicFileAttributes x) { n[0] += blocks(f); return java.nio.file.FileVisitResult.CONTINUE; }
+                    @Override public java.nio.file.FileVisitResult visitFileFailed(java.nio.file.Path f, java.io.IOException e) { return java.nio.file.FileVisitResult.CONTINUE; }
+                });
+            } catch (java.io.IOException e) { /* gone meanwhile */ }
+            return n[0];
+        }
+        private static long blocks(java.nio.file.Path p) {
+            try { return android.system.Os.lstat(p.toString()).st_blocks * 512; } catch (android.system.ErrnoException e) { return 0; }
         }
 
         /** the path the services use for an app's CE or DE data */

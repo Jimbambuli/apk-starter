@@ -118,6 +118,8 @@ final class Shell {
                     System.arraycopy(a, 2, rest, 1, a.length - 2);
                     a = rest;
                 }
+                p.setInstallerPackageName("com.android.shell");   // as pm install: the shell's package is the installer
+                p.installFlags |= PackageManager.INSTALL_REPLACE_EXISTING;   // and an installed app is updated (pm install's default)
                 int id = pi.createSession(p);
                 int parts = 1;
                 while (parts < a.length && !a[parts].equals("--")) parts++;
@@ -320,7 +322,7 @@ final class Shell {
         android.os.Bundle in = new android.os.Bundle(), r;
         in.putString("name", new java.io.File(path).getName());
         in.putParcelable("fd", android.os.ParcelFileDescriptor.dup(java.io.FileDescriptor.in));
-        try { r = ctx.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "file", pkg, in); }
+        try { r = config("file", pkg, in); }
         catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
         android.net.Uri u = android.net.Uri.parse(r.getString("uri"));
         String type = r.getString("type");
@@ -341,10 +343,9 @@ final class Shell {
             String v = System.getenv("AHL_START_" + k.toUpperCase(java.util.Locale.ROOT));
             if (v != null && !v.isEmpty()) (k.equals("size") ? put : once).putString(k, v);
         }
-        android.net.Uri config = android.net.Uri.parse("content://" + AppConfig.AUTH);
         try {
-            if (!put.isEmpty()) ctx.getContentResolver().call(config, "put", pkg, put);
-            if (!once.isEmpty()) ctx.getContentResolver().call(config, "once", pkg, once);
+            if (!put.isEmpty()) config("put", pkg, put);
+            if (!once.isEmpty()) config("once", pkg, once);
         } catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
         android.os.Bundle o = null;
         String token = System.getenv("AHL_ACTIVATION");
@@ -359,8 +360,11 @@ final class Shell {
         if (w.who != null) log("Activity: " + w.who.flattenToShortString());
         if (w.totalTime >= 0) log("TotalTime: " + w.totalTime);
         log("Complete");
-        // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown)
-        if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN) {
+        // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown); an intent
+        // delivered to the running activity or its task brought to the front has no launch state either (ActivityStarter
+        // waitResultIfNeeded: nothing to wait for)
+        if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN && w.result != android.app.ActivityManager.START_DELIVERED_TO_TOP
+                && w.result != android.app.ActivityManager.START_TASK_TO_FRONT) {
             log("Error: " + pkg + " stopped before its window was shown (crash: see apk-starter debug " + pkg + ")");
             return 1;
         }

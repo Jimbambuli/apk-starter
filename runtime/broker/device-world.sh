@@ -24,8 +24,9 @@ for l in "$DV/system /system" "$DV/vendor /vendor" "$DV/apex /apex" "$V/product 
          "$V/linkerconfig /linkerconfig" "$V/props /dev/__properties__" "$V/socket /dev/socket"; do world_link $l; done
 PATHS=$PATHS:/product=$(readlink -f $DV/system/product)   # /product's files are links into the system's (cp -rs below)
 # /product as the device build's, plus the starter app as a privileged app of it (a device's own installer and launcher):
-# the PackageManager scans it with the system's apps, its privileged permissions from its privapp-permissions file
-cp -rs $DV/system/product/. $V/product/; S=${AHL_STARTER_APK:-$T/starter/apk-starter.apk}
+# the PackageManager scans it with the system's apps, its privileged permissions from its privapp-permissions file. The
+# links name the files by their device path (/system/product), so an app's sandbox (box.sh appzygote) shows this /product too
+cp -rs /system/product/. $V/product/; S=${AHL_STARTER_APK:-$T/starter/apk-starter.apk}
 if [ -f $S ]; then mkdir -p $V/product/priv-app/ApkStarter $V/product/etc/permissions; cp $S $V/product/priv-app/ApkStarter/ApkStarter.apk
   cp $B/etc/permissions/privapp-permissions-apkstarter.xml $V/product/etc/permissions/; fi
 # init.rc's directories of /data the services expect (post-fs-data: FontManagerService's updatable fonts)

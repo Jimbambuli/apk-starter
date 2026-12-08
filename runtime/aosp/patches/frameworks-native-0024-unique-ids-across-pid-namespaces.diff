@@ -1,0 +1,115 @@
+diff --git a/libs/ui/GraphicBuffer.cpp b/libs/ui/GraphicBuffer.cpp
+--- a/libs/ui/GraphicBuffer.cpp
++++ b/libs/ui/GraphicBuffer.cpp
+@@ -27,6 +27,8 @@
+ #include <ui/GraphicBufferMapper.h>
+ #include <utils/Trace.h>
+ 
++#include <mutex>
++#include <random>
+ #include <string>
+ 
+ namespace android {
+@@ -35,9 +37,24 @@
+ // Buffer and implementation of ANativeWindowBuffer
+ // ===========================================================================
+ 
++// AHL: processes run in pid namespaces of their own (the first process of every app is the same pid there), so getpid()
++// does not set the ids of two processes apart (SurfaceFlinger keys buffers by them): a random value per process in its
++// place, drawn again in a forked child.
++static uint32_t processKey() {
++    static std::mutex lock;
++    static pid_t pid = 0;
++    static uint32_t key = 0;
++    std::lock_guard<std::mutex> guard(lock);
++    if (pid != getpid()) {
++        pid = getpid();
++        key = std::random_device{}();
++    }
++    return key;
++}
++
+ static uint64_t getUniqueId() {
+     static volatile int32_t nextId = 0;
+-    uint64_t id = static_cast<uint64_t>(getpid()) << 32;
++    uint64_t id = static_cast<uint64_t>(processKey()) << 32;
+     id |= static_cast<uint32_t>(android_atomic_inc(&nextId));
+     return id;
+ }
+diff --git a/libs/gui/BufferQueueCore.cpp b/libs/gui/BufferQueueCore.cpp
+--- a/libs/gui/BufferQueueCore.cpp
++++ b/libs/gui/BufferQueueCore.cpp
+@@ -28,6 +28,9 @@
+ 
+ #include <inttypes.h>
+ 
++#include <mutex>
++#include <random>
++
+ #include <cutils/atomic.h>
+ 
+ #include <gui/BufferItem.h>
+@@ -65,10 +68,24 @@
+             android_atomic_inc(&counter));
+ }
+ 
++// AHL: processes run in pid namespaces of their own (the first process of every app is the same pid there), so getpid()
++// does not set the ids of two processes apart (SurfaceFlinger keys buffers by them): a random value per process in its
++// place, drawn again in a forked child.
++static uint32_t processKey() {
++    static std::mutex lock;
++    static pid_t pid = 0;
++    static uint32_t key = 0;
++    std::lock_guard<std::mutex> guard(lock);
++    if (pid != getpid()) {
++        pid = getpid();
++        key = std::random_device{}();
++    }
++    return key;
++}
++
+ static uint64_t getUniqueId() {
+     static std::atomic<uint32_t> counter{0};
+-    static uint64_t id = static_cast<uint64_t>(getpid()) << 32;
+-    return id | counter++;
++    return static_cast<uint64_t>(processKey()) << 32 | counter++;
+ }
+ 
+ static status_t getProcessName(int pid, String8& name) {
+diff --git a/libs/gui/SurfaceComposerClient.cpp b/libs/gui/SurfaceComposerClient.cpp
+--- a/libs/gui/SurfaceComposerClient.cpp
++++ b/libs/gui/SurfaceComposerClient.cpp
+@@ -20,6 +20,8 @@
+ #include <stdint.h>
+ #include <sys/types.h>
+ #include <algorithm>
++#include <mutex>
++#include <random>
+ 
+ #include <android/gui/BnWindowInfosReportedListener.h>
+ #include <android/gui/DisplayState.h>
+@@ -89,8 +91,23 @@
+ namespace {
+ // Initialize transaction id counter used to generate transaction ids
+ std::atomic<uint32_t> idCounter = 0;
++// AHL: processes run in pid namespaces of their own (the first process of every app is the same pid there), so getpid()
++// does not set the ids of two processes apart (SurfaceFlinger keys buffers by them): a random value per process in its
++// place, drawn again in a forked child.
++uint32_t processKey() {
++    static std::mutex lock;
++    static pid_t pid = 0;
++    static uint32_t key = 0;
++    std::lock_guard<std::mutex> guard(lock);
++    if (pid != getpid()) {
++        pid = getpid();
++        key = std::random_device{}();
++    }
++    return key;
++}
++
+ int64_t generateId() {
+-    return (((int64_t)getpid()) << 32) | ++idCounter;
++    return (((int64_t)processKey()) << 32) | ++idCounter;
+ }
+ 
+ constexpr int64_t INVALID_VSYNC = -1;

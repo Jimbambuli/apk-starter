@@ -23,9 +23,10 @@ chk "no such file: 3" '[ $(rc $CLI $O/none.apk) = 3 ]'
 echo text > $O/bad.apk
 chk "not an APK: 3" '[ $(rc $CLI $O/bad.apk) = 3 ] && [ $(rc $CLI --install $O/bad.apk) = 3 ]'
 chk "native code for other processors only: 7" '[ $(rc $CLI --install $B/st_arm.apk) = 7 ] && ! $CLI list | grep -q io.github.jimbambuli.ahl.starm'
-# built for an old Android version (target SDK 22): only when the user says so, asked at a terminal (a pty: python3 pty)
+# built for an old Android version (target SDK 22): only when the user says so, asked at a terminal (a pty: python3 pty);
+# PackageManager refuses it (InstallPackageHelper, its line in system.log: ahl.AppLogs)
 ask() { echo $1 | python3 -I -c "import pty, sys; pty.spawn(sys.argv[1:])" bash $CLI $2 $B/st_old.apk > $O/ask-$1.txt 2>&1; }
-chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "app io.github.jimbambuli.ahl.stold targets deprecated sdk version" $BL && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
+chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "App io.github.jimbambuli.ahl.stold targets deprecated sdk version" $AHL_HOME/log/system.log && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 chk "... asked at a terminal, no: not installed" 'ask n --install; grep -q "(target SDK 22).*Install it anyway? \[y/N\]" $O/ask-n.txt && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 chk "... yes: installed and started" 'ask y; grep -q "installed io.github.jimbambuli.ahl.stold uid .* by com.android.shell" $BL && swait $APPSLOG/io.github.jimbambuli.ahl.stold.log 0 "ST create" 20'
 $CLI uninstall io.github.jimbambuli.ahl.stold > /dev/null 2>&1
@@ -42,7 +43,8 @@ weg $LONG > /dev/null
 # --- 5: links, onNewIntent, a start of what runs
 n=$(new $L); chk "--uri: the running activity gets it" '[ $(rc $CLI --uri ahlst://x/1 $P) = 0 ] && swait $L $n "ST intent android.intent.action.VIEW data ahlst://x/1" 10 && since $L $n | grep -q "ST newIntent"'
 chk "no link of the app: 1" '[ $(rc $CLI --uri nolink:x $P) = 1 ]'
-n=$(new $L); chk "a menu entry without a link starts it" '[ $(rc $CLI --uri $P) = 0 ] && swait $L $n "to the front" 10'
+# (as am start -W: the result of the start, START_TASK_TO_FRONT or START_DELIVERED_TO_TOP, is the command line's warning)
+n=$(new $L); chk "a menu entry without a link starts it" '[ $(rc $CLI --uri $P) = 0 ] && grep -q "Warning: Activity not started" $O/last.txt'
 w=$(since $L 0 | grep -c 'ST create'); chk "one window" '[ $w = 1 ]'
 n=$(new $L); desktop_link() { eval "$(sed -n 's/^Exec=//p' $E | sed "s|%u|'ahlst://entry'|")"; }
 chk "the desktop entry's link" 'desktop_link > /dev/null 2>&1; swait $L $n "data ahlst://entry" 10'
