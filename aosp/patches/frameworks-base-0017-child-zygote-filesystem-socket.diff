@@ -1,0 +1,28 @@
+AHL only, not for upstream. A child zygote's socket (WebViewZygote, AppZygote) as a filesystem socket
+/dev/socket/zygote_child/UUID instead of an abstract one. On a device the abstract namespace is the device's own, SELinux
+(connectto) decides who reaches the socket and ZygoteConnection admits the system uid only; in AHL the system server
+shares the desktop's network namespace, there is no SELinux in the kernel and every process has the same kernel uid, so
+an abstract socket would be open to every process there. The change is one-sided: only ZygoteProcess (the connecting
+side) names a path; ChildZygoteInit and ZygoteServer.registerServerSocketAtAbstractName still bind an abstract name and
+are not used in AHL, where ahl.SystemZygote binds the path. No property switch: where the path is not served, the
+connection fails.
+
+diff --git a/core/java/android/os/ZygoteProcess.java b/core/java/android/os/ZygoteProcess.java
+--- a/core/java/android/os/ZygoteProcess.java
++++ b/core/java/android/os/ZygoteProcess.java
+@@ -1315,9 +1315,13 @@
+                                                String instructionSet,
+                                                int uidRangeStart,
+                                                int uidRangeEnd) {
+-        // Create an unguessable address in the global abstract namespace.
++        // AHL: an unguessable address in the device's socket directory, not in the abstract namespace. The system
++        // server shares its network namespace with the desktop's software, with neither SELinux (connectto) nor
++        // distinct kernel uids to keep others from an abstract socket. Only this connecting side changes: AHL's
++        // system zygote binds the path; ChildZygoteInit, which would bind an abstract name, does not run.
+         final LocalSocketAddress serverAddress = new LocalSocketAddress(
+-                processClass + "/" + UUID.randomUUID().toString());
++                "/dev/socket/zygote_child/" + UUID.randomUUID().toString(),
++                LocalSocketAddress.Namespace.FILESYSTEM);
+ 
+         final String[] extraArgs = {Zygote.CHILD_ZYGOTE_SOCKET_NAME_ARG + serverAddress.getName(),
+                                     Zygote.CHILD_ZYGOTE_ABI_LIST_ARG + acceptedAbiList,

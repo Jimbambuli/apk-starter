@@ -2,7 +2,7 @@
 // AHL draft 7.2 §3, §4: one unchanged AOSP zygote per app in the app's sandbox). The sandbox has no capabilities and maps
 // only the app's uid; AOSP's zygote runs as root on a device and specializes a child with calls such a sandbox refuses
 // (com_android_internal_os_Zygote.cpp: UnmountStorageOnInit, SpecializeCommon). Each refused call below is a change the
-// sandbox already made or one without an object here, so it reports success without effect (named deviation, as
+// sandbox already made or one without an object here, so it reports success without effect (NAMED DEVIATION, as
 // libahl_d_prio for the broker):
 //   unshare(CLONE_NEWNS)            the sandbox is a mount namespace of the app already
 //   mount("/", MS_REC|MS_SLAVE)     propagation of that namespace (the sandbox's choice)
@@ -11,10 +11,14 @@
 //   setresuid/setresgid             to another uid than the sandbox's only one: the app's uid stays (one app per sandbox)
 //   setpriority                     a refused niceness (RLIMIT_NICE 0) keeps the current one
 //   chown/lchown/fchown             files stay the sandbox's uid's (app_process: /data/dalvik-cache to root)
-// and one view: the credentials of a peer outside the sandbox's pid namespace (SO_PEERCRED pid 0) are the system's (uid
-// 1000): that is the broker (ahl.SystemZygote) on the zygote's socket, the only one outside that reaches it; with only the
-// app's uid mapped it would show as the app's (ZygoteConnection lets only the system uid in). The app's own processes keep
-// theirs and are refused, as on a device.
+// and one view (NAMED DEVIATION): the credentials of a peer outside the sandbox's pid namespace (SO_PEERCRED pid 0) are
+// the system's (uid 1000). The sandbox's user namespace maps one uid, so the kernel reports every peer of the user as the
+// app's uid; this is the inverse of that mapping for the peers the sandbox itself keeps apart: outside its pid namespace
+// only the broker's side reaches the zygote's socket (ahl.SystemZygote; no other app's sandbox has the socket's
+// directory). Who may connect and which uids it may ask for stays AOSP's decision, unchanged (ZygoteConnection, Zygote
+// applyUidSecurityPolicy, ZygoteCommandBuffer.cpp use the credentials at several places); the app's own processes keep
+// theirs and are refused, as on a device. The view is here, at the system call, and not a patch there: the kernel's
+// answer is what differs from a device, and a patch would carry the sandbox's layout into the zygote's checks.
 // An isolated process (a uid of the isolated ranges, Process.isIsolated: the WebView's renderers, forked for the WebView
 // zygote, ahl.SystemZygote) runs under its app's uid as well. What a device gives it by uid and SELinux (isolated_app),
 // it gets here at the same point, its setresuid: getuid() and geteuid() report the isolated uid (Process.myUid()); its

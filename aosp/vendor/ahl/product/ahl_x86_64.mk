@@ -34,6 +34,12 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml \
     vendor/ahl/product/ahl_x86_64/ahl_desktop.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/ahl_desktop.xml
 
+# The desktop's values of the framework's resources (vendor/ahl/overlay: no wallpaper service), compiled into
+# framework-res as a device's build-time overlay: excluded from the runtime overlays generic_system.mk enforces
+# (PRODUCT_ENFORCE_RRO_TARGETS), which every process would need an idmap for
+PRODUCT_PACKAGE_OVERLAYS += vendor/ahl/overlay
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += vendor/ahl/overlay
+
 # AHL's device: fixed values that init's property loading reads from build.prop (broker/device-world.sh), as a device's
 # product sets them. Vendor side: no kernel binder, no HIDL, ashmem over memfd, logd without kernel log and audit readers
 # (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106); graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf;

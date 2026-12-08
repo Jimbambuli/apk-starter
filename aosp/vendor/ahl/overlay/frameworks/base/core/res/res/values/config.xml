@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AHL's values of the framework's resources (the product's PRODUCT_PACKAGE_OVERLAYS, ahl_x86_64.mk). -->
+<resources>
+    <!-- The desktop owns the wallpaper: no wallpaper service; apps get DisabledWallpaperManager, as on devices
+         without one (SystemServiceRegistry) -->
+    <bool name="config_enableWallpaperService">false</bool>
+</resources>

@@ -1,9 +1,9 @@
 frameworks/base frameworks-base-0005-proxies-parcel-obtain-binder.diff
 frameworks/base frameworks-base-0009-parcel-marshall-rpc-without-objects.diff
-frameworks/base frameworks-base-0011-config-no-wallpaper-service.diff
 frameworks/base frameworks-base-0013-attribution-source-pid-namespace.diff
 frameworks/base frameworks-base-0015-debug-vmap-stack-without-kernel-config.diff
 frameworks/base frameworks-base-0016-vintf-boot-check-without-runtime-info.diff
+frameworks/base frameworks-base-0017-child-zygote-filesystem-socket.diff
 frameworks/native frameworks-native-0001-rpc-binder.diff
 frameworks/native frameworks-native-0006-rpc-append-fd-index.diff
 art art-0008-artd-java-proxies-rpc.diff
