@@ -186,7 +186,7 @@ if [ "$role" = appzygote ]; then
     fs=(--sandbox --watch-bus --expose-pids --forward-fd=200 --sandbox-expose-path=$S --sandbox-expose-path=$d
         --sandbox-expose-path-ro=$DW/props --sandbox-expose-path-ro=$DW/linkerconfig --sandbox-expose-path-ro=$DW/product --sandbox-expose-path-ro=$DW/classpath.env)
     rm -rf $S; mkdir -p $S; ln $DW/venus/app-$uid/vtest $S/venus
-    if [ ${#PK[@]} = 0 ]; then ln $sock $S/rpc_servicemanager; else ln -s $sock $S/uid; fs+=(--sandbox-expose-path=$sock)
+    if [ ${#PK[@]} = 0 ]; then ln $sock $S/rpc_servicemanager; else ln -s $sock $S/uid; mkdir $S/rpc_servicemanager; fs+=(--sandbox-expose-path=$sock)
       for p in "${PK[@]}"; do mkdir -p $AHL_APPS/$p/ce $AHL_APPS/$p/de; ln -sfn $AHL_APPS/$p/ce $d/root/user/0/$p; ln -sfn $AHL_APPS/$p/de $d/root/user_de/0/$p; fs+=(--sandbox-expose-path=$AHL_APPS/$p); done; fi
     [ -S $DW/socket/logdw ] && ln -L $DW/socket/logdw $S/logdw
     if [ "$AHL_APP_STAGED" = 1 ]; then rm -rf $d/root/app; ln -sfn $AHL_REG $d/root/app; fs+=(--sandbox-expose-path-ro=$AHL_REG)
@@ -198,7 +198,7 @@ if [ "$role" = appzygote ]; then
   fi
   data=(--bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg) sm=(--bind $sock /dev/socket/rpc_servicemanager)
   if [ ${#PK[@]} = 0 ]; then mkdir -p $d/root/user/0/$pkg $d/root/user_de/0/$pkg
-  else data=() sm=(--bind $sock /dev/socket/uid)
+  else data=() sm=(--bind $sock /dev/socket/uid --dir /dev/socket/rpc_servicemanager)   # the name libbinder looks for (ProcessState::init: is there a service manager socket); each process connects to its uid's (libahl_d_appzygote)
     for p in "${PK[@]}"; do mkdir -p $AHL_APPS/$p/ce $AHL_APPS/$p/de $d/root/user/0/$p $d/root/user_de/0/$p; data+=(--bind $AHL_APPS/$p/ce /data/user/0/$p --bind $AHL_APPS/$p/de /data/user_de/0/$p); done; fi
   net=() dns=(); [ "$AHL_APP_NET" = 1 ] && net=(--share-net) dns=(--bind-try $DW/socket/dnsproxyd /dev/socket/dnsproxyd)
   code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
