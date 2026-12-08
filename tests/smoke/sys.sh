@@ -159,5 +159,5 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS links allowed true {systest.example.org=0} io.github.jimbambuli.ahl.systest other not found' $O/app.log \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
-  && grep -q 'SYS hold released network back' $O/app.log \
+  && grep -q 'SYS hold released network back' $O/app.log && grep -q '^NOTIFY [0-9]* Work|Download|' $O/notify.log \
   && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log && grep -q 'WORK notify ok' $O/work.log && grep -q 'WORK foreground ok' $O/work.log

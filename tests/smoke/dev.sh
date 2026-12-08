@@ -45,10 +45,12 @@ python3 -I $B/portalfake.py > $D/portal.log 2>&1 & PF=\$!
 broker() { ${AHL_BOX:-bash $B/box.sh} broker 2>> \$BL & BP=\$!; for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
 am() { AHL_AM_URL=\$2 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.dev\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
-has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
+# a wait that times out: the broker's threads (ART's SIGQUIT dump) to the broker's log, for the cause
+dump() { local vm; vm=\$(grep -ao 'broker pid [0-9]*' \$BL | tail -1 | cut -d' ' -f3); [ -n "\$vm" ] && kill -QUIT \$vm 2>/dev/null; sleep 1; }
+has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; dump; return 1; }
 # more SECONDS PATTERN FILE: one more line than at "mark FILE"
 mark() { M=\$(wc -l < \$1); }
-more() { for i in \$(seq \$((\$1 * 10))); do tail -n +\$((M + 1)) \$3 | grep -qE "\$2" && return 0; sleep 0.1; done; echo "timeout: more \$2"; return 1; }
+more() { for i in \$(seq \$((\$1 * 10))); do tail -n +\$((M + 1)) \$3 | grep -qE "\$2" && return 0; sleep 0.1; done; echo "timeout: more \$2"; dump; return 1; }
 st() { c state; sleep 0.5; echo "\$1 \$(grep '^state' \$F | tail -1)"; }
 broker
 IN

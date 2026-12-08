@@ -39,7 +39,9 @@ vsync() {   # LOG HZ
     function near(x, y) { return x > y * 0.999 && x < y * 1.001 }
     { sub(/^NDKT /, "") }
     /^vsync display/ { chk(near($3, hz) && near($6, hz), "refresh rate of the display") }
-    /^vsync (main|thread|native):/ { split($0, v, /[^0-9.]+/); chk(near(v[3], 1e9 / hz) && v[4] <= 3 && v[7] < 100, "frame times on the display\047s grid") }
+    # left out: at most 3, plus one per period the thread waited on the run queue (v[13], ms; v[6] and v[10] are the 95 of p95): frames the machine had no CPU for
+    /^vsync (main|thread|native):/ { split($0, v, /[^0-9.]+/); q = v[13] > 0 ? int(v[13] * hz / 1000) : 0
+      chk(near(v[3], 1e9 / hz) && v[4] <= 3 + q && v[7] < 100, "frame times on the display\047s grid") }
     /^vsync native refresh/ { chk(near($5, 1e9 / hz), "refresh rate callback") }
     /^vsync native, main/ { chk($(NF-1) < 66, "not held up by a busy main thread") }
     /^vsync drawing/ { chk($3 > hz * 0.97, "a view that draws every frame") }
