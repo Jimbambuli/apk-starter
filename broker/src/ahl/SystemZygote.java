@@ -7,9 +7,9 @@ import java.util.List;
  * The sockets AOSP's ActivityManagerService talks to on a device, served by the device-ART broker (AHL draft 7.1 §4):
  * <ul>
  * <li>/dev/socket/zygote (ZygoteProcess' protocol): the ABI list, boot completed and the other settings answered; a process
- * start of an app is done by the app's own zygote (ahl.Zygote: box.sh zygote, the app's own sandbox), with the package as
- * the unchanged PackageManagerService installed it and the start sequence AMS gave ("seq=", which ActivityThread.main
- * reports in attachApplication); the answer is the pid as this process sees it. A start of a process without its own APK
+ * start of an app is handed on to the app's own zygote: AOSP's, unchanged, in the device ART, in the app's sandbox (AppZygote,
+ * box.sh appzygote, AHL draft 7.2 §3), with the package as the unchanged PackageManagerService installed it; the answer is
+ * the pid as this process sees it. A start of a process without its own APK
  * (the system's persistent processes) is refused (pid -1, AMS: "Failure starting process").</li>
  * <li>/dev/socket/lmkd (ProcessList's LmkdConnection): a protocol counterpart that kills nothing (draft 7.1 §4 lmkd); without
  * it ProcessList.writeLmkd waits 3 s under the ActivityManager lock, every second again.</li>
@@ -92,31 +92,90 @@ final class SystemZygote {
                 D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: no app of its own (" + ai.sourceDir + ")");
                 return -1;
             }
-            String code = new java.io.File(ai.sourceDir).getParent();   // /data/app/~~X/PKG-Y
-            Pm.Pkg k = new Pm.Pkg();
-            k.name = pkg; k.uid = uid;
-            k.p = new android.content.pm.PackageParser().parsePackage(new java.io.File(code), 0);
-            k.p.applicationInfo.uid = uid;
-            for (String p : k.p.requestedPermissions)
-                if (SystemServices.ctx.getPackageManager().checkPermission(p, pkg) == android.content.pm.PackageManager.PERMISSION_GRANTED) k.granted.add(p);
-            Am.Start s = new Am.Start();
-            s.seq = seq; s.pkg = k; s.uid = uid; s.proc = nice; s.t0 = System.nanoTime();
-            System.setProperty("ahl.app.code." + pkg, code.substring("/data/app/".length()));
-            // the app's zygote dies with the thread that started it (its sandbox's parent-death signal, Zygote.start): one
-            // that lives as long as the broker, not this connection's
-            Zygote.Z z = LAUNCHER.submit(() -> Zygote.of(k)).get();
-            for (int i = 0; i < 200 && z.fd < 0 && z.process.isAlive(); i++) Thread.sleep(100);
-            Zygote.forkNow(z, s, pkg);
+            String code = new java.io.File(ai.sourceDir).getParent().substring("/data/app/".length());   // ~~X/PKG-Y
+            final String p = pkg; final int u = uid;
+            // the app's zygote dies with the thread that started it (its sandbox's parent-death signal): one that lives as
+            // long as the broker, not this connection's
+            AppZygote z = LAUNCHER.submit(() -> AppZygote.of(p, u, code)).get();
+            // the request as ActivityManagerService made it, without what the app's sandbox does instead: the shared storage
+            // (MountEmulatedStorage bind-mounts /mnt/user/N; box.sh gives the app its storage view)
+            List<String> fwd = new ArrayList<>();
+            for (String a : args) if (!a.startsWith("--mount-external-")) fwd.add(a);
+            int inner = z.fork(fwd);
+            if (inner <= 0) { D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + ": the app's zygote answered " + inner); return -1; }
             // the zygote reports the pid in the app's own pid namespace; AMS needs the one Binder.getCallingPid gives here
-            java.lang.reflect.Field zp = z.process.getClass().getDeclaredField("pid");   // Android's UNIXProcess has no Process.pid()
-            zp.setAccessible(true);
-            int pid = outerPid(zp.getInt(z.process), s.innerPid);
-            D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + " forked as pid " + s.innerPid + ", here " + pid);
+            int pid = outerPid(z.pid, inner);
+            D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + " forked by AOSP's zygote as pid " + inner + ", here " + pid);
             return pid;
         } catch (Throwable e) {
             D.log("system zygote: start " + args + ": " + android.util.Log.getStackTraceString(e));
             return -1;
         }
+    }
+
+    /** The zygote of one app: AOSP's, in the device ART, in the app's sandbox (box.sh appzygote), one per app uid, started
+     *  with the app's first process; it and the app's processes end with the broker. */
+    static final class AppZygote {
+        private static final java.util.Map<Integer, AppZygote> BY_UID = new java.util.HashMap<>();
+        Process process;
+        long pid;          // the sandbox (bwrap) as this process sees it
+        String socket;     // its /dev/socket/zygote, seen from here
+
+        static synchronized AppZygote of(String pkg, int uid, String code) throws Exception {
+            AppZygote z = BY_UID.get(uid);
+            if (z != null && z.process.isAlive()) return z;
+            z = new AppZygote();
+            Broker.serveUid(uid);   // the app's way to the broker: its service manager
+            ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("AHL_B") + "/box.sh", "appzygote", pkg, String.valueOf(uid),
+                    Broker.sockDir + "/" + uid + ".sock");
+            pb.environment().put("AHL_APP_CODE", code);
+            pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(pkg)));
+            long t0 = System.nanoTime();
+            z.process = pb.start();
+            java.lang.reflect.Field f = z.process.getClass().getDeclaredField("pid");   // Android's UNIXProcess has no Process.pid()
+            f.setAccessible(true);
+            z.pid = f.getInt(z.process);
+            for (int i = 0; i < 300 && z.socket == null && z.process.isAlive(); i++) {
+                long zp = descendant(z.pid, "zygote64");
+                String s = "/proc/" + zp + "/root/dev/socket/zygote";
+                if (zp > 0 && new java.io.File(s).exists()) z.socket = s; else Thread.sleep(50);
+            }
+            if (z.socket == null) {
+                z.process.destroyForcibly();
+                throw new java.io.IOException("AOSP's zygote of " + pkg + " did not start (" + (z.process.isAlive() ? "no socket in 15 s" : "it ended") + ")");
+            }
+            D.log("system zygote: AOSP's zygote of " + pkg + " uid " + uid + " ready " + D.ms(t0) + " ms after its start");
+            BY_UID.put(uid, z);
+            return z;
+        }
+
+        /** ZygoteProcess' request on a connection of its own: the pid in the app's pid namespace, or -1 */
+        int fork(List<String> args) throws java.io.IOException {
+            try (android.net.LocalSocket c = new android.net.LocalSocket(android.net.LocalSocket.SOCKET_STREAM)) {
+                c.connect(new android.net.LocalSocketAddress(socket, android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+                StringBuilder m = new StringBuilder().append(args.size()).append('\n');
+                for (String a : args) m.append(a).append('\n');
+                c.getOutputStream().write(m.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                java.io.DataInputStream in = new java.io.DataInputStream(c.getInputStream());
+                int pid = in.readInt();
+                in.readBoolean();   // usingWrapper
+                return pid;
+            }
+        }
+    }
+
+    /** a process below ANCESTOR whose command line starts with NAME, or -1 */
+    private static long descendant(long ancestor, String name) {
+        for (java.io.File d : new java.io.File("/proc").listFiles()) {
+            if (!d.getName().matches("[0-9]+")) continue;
+            try {
+                byte[] b = java.nio.file.Files.readAllBytes(new java.io.File(d, "cmdline").toPath());
+                if (!new String(b, java.nio.charset.StandardCharsets.UTF_8).startsWith(name)) continue;
+            } catch (java.io.IOException e) { continue; }
+            long me = Long.parseLong(d.getName());
+            for (long p = parent(me); p > 1; p = parent(p)) if (p == ancestor) return me;
+        }
+        return -1;
     }
 
     /** the process below the zygote's sandbox (pid zygote, this namespace) whose pid in its innermost namespace is inner, or -1 */

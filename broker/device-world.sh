@@ -31,7 +31,9 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
 # graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf; Mesa finds them through its gralloc0 module), GLES
 # over ANGLE, Vulkan from Mesa's Venus over vtest to the process's own render server at /dev/socket/venus (Mesa reads
 # VN_DEBUG and VTEST_SOCKET_NAME from vendor.mesa.*, os_misc.c; broker/box.sh hal), composer3 (ranchu) with its no-op
-# display (720x1280; the Wayland bridge is ro.vendor.hwcomposer.mode=wayland, F1)
+# display (720x1280; the Wayland bridge is ro.vendor.hwcomposer.mode=wayland, F1); the apps' zygotes (AOSP's, one in each app's
+# sandbox, box.sh appzygote): no GL preload (each app process has a render server of its own), no app data isolation by
+# mounts (the sandbox shows the app only its own data), the device's heap sizes
 { cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true sys.use_memfd=true ro.ahl.memfd_without_ashmem=true \
     hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false \
@@ -39,6 +41,8 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
     ro.hardware.gralloc=minigbm ro.hardware.egl=angle ro.hardware.vulkan=virtio debug.renderengine.backend=skiaglthreaded \
     vendor.mesa.vn.debug=vtest vendor.mesa.vtest.socket.name=/dev/socket/venus \
     ro.vendor.hwcomposer.mode=noop ro.vendor.hwcomposer.display_finder_mode=noop \
+    ro.zygote=zygote64 ro.zygote.disable_gl_preload=true persist.zygote.app_data_isolation=false persist.sys.vold_app_data_isolation_enabled=false \
+    dalvik.vm.heapstartsize=8m dalvik.vm.heapgrowthlimit=192m dalvik.vm.heapsize=512m dalvik.vm.heaptargetutilization=0.75 dalvik.vm.heapminfree=512k dalvik.vm.heapmaxfree=8m \
     ro.product.cpu.abilist=x86_64 ro.product.cpu.abilist32= ro.system.product.cpu.abilist=x86_64 ro.system.product.cpu.abilist32= \
     ro.vendor.product.cpu.abilist=x86_64 ro.vendor.product.cpu.abilist32=; } > $V/props0.txt
 { cat $V/props0.txt; for k in cpu.abilist cpu.abilist32 cpu.abilist64 brand device manufacturer model name; do

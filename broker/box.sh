@@ -12,6 +12,7 @@
 #                            confined further inside it (jni/seal.h)
 #   box.sh bootimage DIR mode N   the broker's dex2oat for the boot class path and services.jar (ahl.Dexopt), and the font map: writes DIR, sees nothing else of the user
 #   box.sh hal SOCK UID PROGRAM ARG...   a native process of the Android world (ahl.Hals), see below; box.sh properties: their property area
+#   box.sh appzygote PACKAGE UID SOCK   an app's sandbox with AOSP's zygote (device-ART path, ahl.SystemZygote), see below
 #   box.sh dexopt PACKAGE FILE FILTER mode N [FILE...]   the broker's dex2oat for one APK (FILE.apk; those before it in the
 #                            class loader after N): reads the APKs and writes the .tmp- files through descriptors, has no
 #                            network and no writable path (the APK is untrusted input of a C++ parser)
@@ -118,6 +119,29 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   $B/spawn - - env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
   wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
+fi
+# box.sh appzygote PACKAGE UID SOCK   on the device-ART path (ahl.SystemZygote): the app's sandbox with AOSP's zygote in
+# the device ART (app_process64 -Xzygote, AHL draft 7.2 §3, §4), unchanged; every process of the app is forked from it on
+# ActivityManagerService's requests, which ahl.SystemZygote hands on to /dev/socket/zygote of this sandbox. The device's
+# layout as for a native service (/system, /vendor, /apex, the linker configuration, the property area read only, logd),
+# the app's broker socket SOCK as its service manager, its data at /data (code as the PackageManagerService installed it:
+# AHL_APP_CODE), its own render server at /dev/socket/venus (graphics: Venus, §11), only the app's uid mapped, no
+# capabilities. libahl_d_appzygote: what the sandbox refuses of the zygote's specialization, and init's sockets.
+if [ "$role" = appzygote ]; then
+  pkg=$1 uid=$2 sock=$3; DV=$(readlink -f $AHL_TREE/device) DW=$R/device; d=$AHL_APPS/$pkg
+  [ -n "$FP" ] && { echo "box.sh appzygote: not built for the Flatpak yet" >&2; exit 2; }
+  mkdir -p $d/root/app $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/root/dalvik-cache $d/root/misc $d/ce $d/de
+  code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
+  . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
+  ENV=(); while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DV/init.environ.rc
+  while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DW/classpath.env
+  exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid \
+    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
+    --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind $DW/props /dev/__properties__ \
+    --bind $d/root /data "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
+    --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus \
+    --chdir / --clearenv --setenv PATH /system/bin:/vendor/bin "${ENV[@]}" --setenv LD_PRELOAD /system/lib64/libahl_d_appzygote.so \
+    --setenv AHL_ZYGOTE_SOCKETS 1 /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
 fi
 [ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (ahl.Life)
 CORE=android.view.DisplayEventReceiver,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils

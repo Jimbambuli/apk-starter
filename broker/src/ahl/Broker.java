@@ -129,8 +129,12 @@ final class Broker {
         /** servicemanager's Access::canFind for the calling uid */
         static boolean canFind(String n) {
             int uid = Binder.getCallingUid();
-            // HAL instances: for the system, not for apps (on a device the SELinux check of servicemanager)
-            if (Hals.declared(n)) return UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID;
+            // HAL instances: for the system, not for apps (on a device the SELinux check of servicemanager), except the
+            // graphics allocator and its mapper: every app but an isolated one is their client (sepolicy technical_debt.cil:
+            // hal_graphics_allocator_client; private/hal_graphics_allocator.te: its clients find the mapper, whose passthrough
+            // library libui asks for as "mapper/NAME")
+            if (Hals.declared(n)) return UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID
+                    || !Process.isIsolated(uid) && (n.startsWith("android.hardware.graphics.allocator.IAllocator/") || n.startsWith("android.hardware.graphics.mapper.IMapper/") || n.startsWith("mapper/"));
             if (!SYSTEM_API.contains(n)) return true;
             if (UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID) return true;
             Pm.Pkg k = pm.forUid(uid);

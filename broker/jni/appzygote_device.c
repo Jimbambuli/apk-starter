@@ -1,0 +1,146 @@
+// LD_PRELOAD of AOSP's zygote of an app and of the app's processes forked from it (bionic, device ART; box.sh appzygote,
+// AHL draft 7.2 §3, §4: one unchanged AOSP zygote per app in the app's sandbox). The sandbox has no capabilities and maps
+// only the app's uid; AOSP's zygote runs as root on a device and specializes a child with calls such a sandbox refuses
+// (com_android_internal_os_Zygote.cpp: UnmountStorageOnInit, SpecializeCommon). Each refused call below is a change the
+// sandbox already made or one without an object here, so it reports success without effect (named deviation, as libahluid
+// and libahl_d_prio for the host and the broker):
+//   unshare(CLONE_NEWNS)            the sandbox is a mount namespace of the app already
+//   mount("/", MS_REC|MS_SLAVE)     propagation of that namespace (the sandbox's choice)
+//   prctl(PR_CAPBSET_DROP, cap)     a capability not in the bounding set (nothing to drop), or with no_new_privs set
+//   setgroups                       no supplementary groups exist for an app here
+//   setresuid/setresgid             to another uid than the sandbox's only one: the app's uid stays (one app per sandbox)
+//   setpriority                     a refused niceness (RLIMIT_NICE 0) keeps the current one
+//   chown/lchown/fchown             files stay the sandbox's uid's (app_process: /data/dalvik-cache to root)
+// and one view: the credentials of a peer outside the sandbox's pid namespace (SO_PEERCRED pid 0) are the system's (uid
+// 1000): that is the broker (ahl.SystemZygote) on the zygote's socket, the only one outside that reaches it; with only the
+// app's uid mapped it would show as the app's (ZygoteConnection lets only the system uid in). The app's own processes keep
+// theirs and are refused, as on a device.
+// The zygote's init sockets (init.zygote64.rc: socket zygote, socket usap_pool_primary): made here, at their fixed paths
+// (the zygote's descriptor check before each fork knows /dev/socket/ only), when AHL_ZYGOTE_SOCKETS is set; init passes
+// them as ANDROID_SOCKET_<name> as well. Every first use of a deviation is logged once per process (tag ahl-appzygote).
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <sched.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static uint32_t told;   // one bit per deviation already reported
+
+static void* real(const char* name) { return dlsym(RTLD_NEXT, name); }
+static void tell(uint32_t bit, const char* what) {
+    if ((__atomic_fetch_or(&told, 1u << bit, __ATOMIC_RELAXED) & (1u << bit)) != 0) return;
+    int (*p)(int, const char*, const char*, ...) = (int (*)(int, const char*, const char*, ...))dlsym(RTLD_DEFAULT, "__android_log_print");
+    if (p != NULL) p(5 /* ANDROID_LOG_WARN */, "ahl-appzygote", "pid %d: %s", getpid(), what);
+}
+
+static int32_t refused(int32_t rc) { return rc != 0 && (errno == EPERM || errno == EINVAL); }
+
+int setresuid(uid_t r, uid_t e, uid_t s) {
+    int32_t rc = (int32_t)syscall(SYS_setresuid, r, e, s);   // bionic: a plain system call as well
+    if (!refused(rc)) return rc;
+    tell(0, "setresuid refused by the sandbox, the app's uid kept");
+    errno = 0;
+    return 0;
+}
+int setresgid(gid_t r, gid_t e, gid_t s) {
+    int32_t rc = (int32_t)syscall(SYS_setresgid, r, e, s);
+    if (!refused(rc)) return rc;
+    tell(1, "setresgid refused by the sandbox, the app's gid kept");
+    errno = 0;
+    return 0;
+}
+int setgroups(size_t n, const gid_t* list) {
+    int32_t rc = (int32_t)syscall(SYS_setgroups, n, list);
+    if (rc == 0 || errno != EPERM) return rc;
+    tell(2, "setgroups refused by the sandbox, reported as done");
+    errno = 0;
+    return 0;
+}
+int unshare(int flags) {
+    int32_t rc = ((int (*)(int))real("unshare"))(flags);
+    if (rc == 0 || errno != EPERM || flags != CLONE_NEWNS) return rc;
+    tell(3, "unshare(CLONE_NEWNS) refused by the sandbox, reported as done");
+    errno = 0;
+    return 0;
+}
+int mount(const char* src, const char* target, const char* type, unsigned long flags, const void* data) {
+    int32_t rc = ((int (*)(const char*, const char*, const char*, unsigned long, const void*))real("mount"))(src, target, type, flags, data);
+    if (rc == 0 || errno != EPERM || target == NULL || strcmp(target, "/") != 0 || flags != (MS_SLAVE | MS_REC)) return rc;
+    tell(4, "mount(/, MS_SLAVE|MS_REC) refused by the sandbox, reported as done");
+    errno = 0;
+    return 0;
+}
+int prctl(int op, ...) {
+    va_list ap;
+    va_start(ap, op);
+    unsigned long a2 = va_arg(ap, unsigned long), a3 = va_arg(ap, unsigned long), a4 = va_arg(ap, unsigned long), a5 = va_arg(ap, unsigned long);
+    va_end(ap);
+    int (*f)(int, ...) = (int (*)(int, ...))real("prctl");
+    int32_t rc = f(op, a2, a3, a4, a5);
+    if (rc == 0 || errno != EPERM || op != PR_CAPBSET_DROP) return rc;
+    if (f(PR_CAPBSET_READ, a2, 0, 0, 0) == 0) tell(5, "prctl(PR_CAPBSET_DROP) of a capability not in the bounding set, reported as done");
+    else if (f(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1) tell(6, "prctl(PR_CAPBSET_DROP) refused, no_new_privs set (nothing can be gained), reported as done");
+    else return rc;
+    errno = 0;
+    return 0;
+}
+static int32_t owner_kept(int32_t rc) {
+    if (!refused(rc)) return rc;
+    tell(7, "chown refused by the sandbox, owner kept, reported as done");
+    errno = 0;
+    return 0;
+}
+int chown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("chown"))(p, u, g)); }
+int lchown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("lchown"))(p, u, g)); }
+int fchown(int fd, uid_t u, gid_t g) { return owner_kept(((int (*)(int, uid_t, gid_t))real("fchown"))(fd, u, g)); }
+int setpriority(int which, id_t who, int prio) {
+    int32_t rc = ((int (*)(int, id_t, int))real("setpriority"))(which, who, prio);
+    if (rc == 0 || (errno != EACCES && errno != EPERM)) return rc;
+    tell(8, "setpriority refused (RLIMIT_NICE), niceness kept, reported as done");
+    errno = 0;
+    return 0;
+}
+
+int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
+    int32_t rc = ((int (*)(int, int, int, void*, socklen_t*))real("getsockopt"))(fd, level, name, value, len);
+    if (rc != 0 || level != SOL_SOCKET || name != SO_PEERCRED || len == NULL || *len < sizeof(struct ucred)) return rc;
+    struct ucred* c = (struct ucred*)value;
+    if (c->pid != 0) return rc;
+    c->uid = 1000;   // AID_SYSTEM
+    c->gid = 1000;
+    tell(9, "a peer outside the sandbox (the broker) has the system's credentials");
+    return rc;
+}
+
+// init's part of init.zygote64.rc: a listening socket NAME at /dev/socket/NAME, its descriptor in ANDROID_SOCKET_NAME
+static void init_socket(const char* name) {
+    int32_t fd = socket(AF_UNIX, SOCK_STREAM, 0);   // not close-on-exec, as init hands it on
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    snprintf(a.sun_path, sizeof(a.sun_path), "/dev/socket/%s", name);
+    unlink(a.sun_path);
+    if (fd < 0 || bind(fd, (struct sockaddr*)&a, sizeof(a)) != 0 || listen(fd, 8) != 0) {
+        fprintf(stderr, "ahl-appzygote: socket %s: %s\n", a.sun_path, strerror(errno));
+        _exit(1);
+    }
+    char k[64], v[16];
+    snprintf(k, sizeof(k), "ANDROID_SOCKET_%s", name);
+    snprintf(v, sizeof(v), "%d", fd);
+    setenv(k, v, 1);
+}
+__attribute__((constructor)) static void zygote_sockets(void) {
+    if (getenv("AHL_ZYGOTE_SOCKETS") == NULL) return;
+    unsetenv("AHL_ZYGOTE_SOCKETS");   // the zygote's own, not its children's (they do not exec anyway)
+    init_socket("zygote");
+    init_socket("usap_pool_primary");
+}

@@ -5,8 +5,9 @@
 #    step of the list logged in its order with its duration, none failed; the stand-ins named there and no others;
 #  - the shell (uid 2000) installs the app hello through the unchanged PackageManagerService (cmd package install, a
 #    PackageInstaller session) and starts it through the unchanged ActivityManagerService (cmd activity start-activity):
-#    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), the app's own zygote forks it (today's app process,
-#    host ART), its ActivityThread attaches to AMS and the activity reaches onResume;
+#    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), AOSP's zygote in the app's sandbox forks it (device
+#    ART, box.sh appzygote), its ActivityThread attaches to AMS and the activity reaches onResume; its window's frames go to
+#    the unchanged SurfaceFlinger (the app's layer there has a buffer: dumpsys SurfaceFlinger);
 #  - the starter app (its stand-in) is a privileged app of /product the PackageManager scanned (broker/device-world.sh);
 #  - the shell's config sets and reads an app's settings through the provider of the system package AhlAppConfig, which
 #    the unchanged ActivityManager installed in the broker (installSystemProviders) and which hands the call to ahl.app_config;
@@ -37,8 +38,9 @@ sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt
 sh package list packages > $O/packages.txt 2>&1
 sh package list packages -f io.github.jimbambuli.apkstarter > $O/starter.txt 2>&1; sh package dump io.github.jimbambuli.apkstarter | grep -a -m1 'privateFlags=' >> $O/starter.txt 2>&1
 sh activity start-activity -W -n io.github.jimbambuli.ahl.hello/.Main > $O/start.txt 2>&1
-for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log && break; sleep 0.1; done
-grep -rhs 'HELLO on' $H/log > $O/hello.txt
+for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log $O/logcat.txt && break; sleep 0.1; done
+sleep 2; timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf.txt 2>&1   # its frames meanwhile
+grep -rhs 'HELLO on' $H/log $O/logcat.txt > $O/hello.txt
 # the starter's settings of an app (the shell's config: AMS -> AhlAppConfig's provider -> ahl.app_config)
 timeout 120 bash $B/box.sh am cmd config put io.github.jimbambuli.ahl.hello sdk 34 > $O/config.txt 2>&1
 timeout 120 bash $B/box.sh am cmd config get io.github.jimbambuli.ahl.hello >> $O/config.txt 2>&1
@@ -52,8 +54,9 @@ chk "every step of the list ran, in its order" "[ \"\$(cut -d' ' -f1 $O/steps.tx
 chk "no step failed" "! grep -q ' FAILED ' $O/steps.txt"
 chk "the shell installs the app through PackageManagerService" "grep -q '^Success' $O/install.txt && grep -qx 'package:io.github.jimbambuli.ahl.hello' $O/packages.txt"
 chk "the starter app is a privileged app of /product" "grep -qx 'package:/product/priv-app/ApkStarter/ApkStarter.apk=io.github.jimbambuli.apkstarter' $O/starter.txt && grep -q 'PRIVILEGED' $O/starter.txt"
-chk "ActivityManagerService starts its process through AHL's zygote socket" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked' $O/broker.log"
+chk "ActivityManagerService starts its process through AHL's zygote socket, AOSP's zygote forks it" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked by AOSP.s zygote' $O/broker.log"
 chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
+chk "the app's window has a buffer in SurfaceFlinger" "grep -A1 -E 'Layer \\[[0-9]+\\] .*io.github.jimbambuli.ahl.hello/io.github.jimbambuli.ahl.hello.Main#' $O/sf.txt | grep -qE '^ *visible reason=.*buffer=[0-9]+ frame=[1-9]'"
 chk "an app's settings through the system process' provider (AhlAppConfig, ahl.app_config)" "grep -qx 'sdk=34' $O/config.txt && grep -qx 'label=.*' $O/config.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
