@@ -1,9 +1,10 @@
 /*
  * AHL's Codec2 HAL: a vendor process of the device build as a device's codec HAL is (AOSP's example: frameworks/av/media/
  * codec2/hal/services/vendor.cpp), AOSP's AIDL ComponentStore unchanged as android.hardware.media.c2.IComponentStore/default
- * over a C2ComponentStore of the c2.ahl.* decoders. Decoding is on the GPU through the VA-API helper (native/vaapi.c), which
- * started this process with its control socket (box.sh hal); the store lists the decoders the helper decodes, MediaCodec
- * chooses them by the ranks of /vendor/etc/media_codecs.xml before the c2.android.* ones of media.swcodec.
+ * over a C2ComponentStore of the c2.ahl.* decoders and encoders. Decoding and encoding is on the GPU through the VA-API
+ * helper (native/vaapi.c), which started this process with its control socket (box.sh hal); the store lists the codecs the
+ * helper has on this GPU, MediaCodec chooses them by the ranks of /vendor/etc/media_codecs.xml before the c2.android.*
+ * ones of media.swcodec.
  *
  * NAMED DEVIATION (AHL draft 7.3 §11, §12.3): the GPU's side of this HAL is a glibc process outside its sandbox, the VA-API
  * helper, which starts it; a device's codec HAL reaches its hardware itself.
@@ -18,6 +19,7 @@
 #include <atomic>
 
 #include "Decoder.h"
+#include "Encoder.h"
 #include "Vaapi.h"
 
 namespace ahl::codec2 {
@@ -29,6 +31,8 @@ public:
         const uint32_t kinds = VaapiControl::get().kinds();
         for (const DecoderKind& d : decoderKinds())
             if (kinds & (1u << d.kind)) mDecoders.push_back(&d);
+        for (const EncoderKind& e : encoderKinds())
+            if (kinds & (1u << (AHL_VAAPI_ENCODES + e.kind))) mEncoders.push_back(&e);
     }
 
     C2String getName() const override { return "ahl.vaapi"; }
@@ -44,19 +48,28 @@ public:
             t->mediaType = d->mediaType;
             out.push_back(t);
         }
+        for (const EncoderKind* e : mEncoders) {
+            auto t = std::make_shared<C2Component::Traits>();
+            t->name = e->name;
+            t->domain = C2Component::DOMAIN_VIDEO;
+            t->kind = C2Component::KIND_ENCODER;
+            t->rank = 0x80;
+            t->mediaType = e->mediaType;
+            out.push_back(t);
+        }
         return out;
     }
 
     c2_status_t createComponent(C2String name, std::shared_ptr<C2Component>* const component) override {
-        const DecoderKind* d = find(name);
-        if (d == nullptr) return C2_NOT_FOUND;
-        *component = createDecoder(*d, mNextId++, mReflector);
+        if (const DecoderKind* d = find(name, mDecoders)) *component = createDecoder(*d, mNextId++, mReflector);
+        else if (const EncoderKind* e = find(name, mEncoders)) *component = createEncoder(*e, mNextId++, mReflector);
+        else return C2_NOT_FOUND;
         return C2_OK;
     }
     c2_status_t createInterface(C2String name, std::shared_ptr<C2ComponentInterface>* const interface) override {
-        const DecoderKind* d = find(name);
-        if (d == nullptr) return C2_NOT_FOUND;
-        *interface = createDecoderInterface(*d, mNextId++, mReflector);
+        if (const DecoderKind* d = find(name, mDecoders)) *interface = createDecoderInterface(*d, mNextId++, mReflector);
+        else if (const EncoderKind* e = find(name, mEncoders)) *interface = createEncoderInterface(*e, mNextId++, mReflector);
+        else return C2_NOT_FOUND;
         return C2_OK;
     }
 
@@ -75,14 +88,16 @@ public:
     }
 
 private:
-    const DecoderKind* find(const C2String& name) const {
-        for (const DecoderKind* d : mDecoders)
-            if (name == d->name) return d;
+    template <typename K>
+    static const K* find(const C2String& name, const std::vector<const K*>& kinds) {
+        for (const K* k : kinds)
+            if (name == k->name) return k;
         return nullptr;
     }
 
     const std::shared_ptr<C2ReflectorHelper> mReflector;
     std::vector<const DecoderKind*> mDecoders;
+    std::vector<const EncoderKind*> mEncoders;
     std::atomic<c2_node_id_t> mNextId{1};
 };
 

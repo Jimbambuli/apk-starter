@@ -64,7 +64,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     case "bytes": bytes(); break;
                     case "async": async(firstDecoder("video/avc"), DIR + "quad.mp4"); break;
                     case "remux": remux(DIR + "quad.mp4", DIR + "remux.mp4"); break;
-                    case "encode": encode(DIR + "enc.mp4"); break;
+                    case "encode":   // AOSP's software encoder, and the one by type if that is another (VA-API where the machine encodes)
+                        encode(DIR + "enc.mp4", "c2.android.avc.encoder");
+                        if (!"c2.android.avc.encoder".equals(firstEncoder("video/avc"))) encode(DIR + "enc-hw.mp4", firstEncoder("video/avc"));
+                        break;
                     case "insurface":
                         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
                             for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && !i.isAlias() && i.getSupportedTypes()[0].equals(t))
@@ -105,6 +108,11 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     static String firstDecoder(String mime) {
         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
             if (!i.isEncoder()) for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) return i.getName();
+        return null;
+    }
+    static String firstEncoder(String mime) {
+        for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
+            if (i.isEncoder()) for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) return i.getName();
         return null;
     }
     static boolean listed(String name) {
@@ -431,13 +439,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         log("noeos " + codec + " interval " + interval + " packets " + out);
     }
 
-    // ---- encoders + muxer (what a camera recording does): H.264 from I420 frames, AAC from PCM ----
-    void encode(String dst) throws Exception {
+    // ---- encoders + muxer (what a camera recording does): H.264 from I420 frames (by the video encoder name), AAC from PCM ----
+    void encode(String dst, String name) throws Exception {
         int w = 320, h = 240, fps = 30, nf = 30;
         MediaFormat vf = MediaFormat.createVideoFormat("video/avc", w, h);
         vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
         vf.setInteger(MediaFormat.KEY_BIT_RATE, 1000000); vf.setInteger(MediaFormat.KEY_FRAME_RATE, fps); vf.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        MediaCodec ve = MediaCodec.createEncoderByType("video/avc");
+        MediaCodec ve = MediaCodec.createByCodecName(name);
         ve.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); ve.start();
         MediaFormat af = MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, 1);
         af.setInteger(MediaFormat.KEY_BIT_RATE, 96000); af.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
