@@ -6,7 +6,8 @@
 #    the unchanged PackageManagerService and ActivityManagerService, is an xdg_toplevel of the desktop named as the app (app id
 #    = the package, ahl.DesktopTasks), and the screenshot shows hello's pixels (its background #2a7f62) there;
 #  - the task of a window comes from SurfaceFlinger's layers (the task id WMS sets, frameworks-native-0022): two tasks of hello
-#    (freeform, apart on the display) are two toplevels, each with its part of the display;
+#    (freeform, the desktop's product definition broker/etc/permissions/desktop-windows.xml; apart on the display) are two
+#    toplevels, each with its part of the display;
 #  - a click and a key of the desktop's seat arrive in hello (libahl_eventhub -> InputReader -> InputDispatcher -> the activity);
 #  - closing the windows on the desktop removes their tasks (ActivityTaskManagerService.removeTask): the activities end;
 #  - the time from the world's start (its first log line) to the first window shown.
@@ -45,10 +46,12 @@ drive() { python3 -I $B/appdrive.py $O $L $O $T/own/bin/fakein $P "$@"; }   # it
 F=$T/own/bin/fakein   # the desktop's seat: KWin's fake input
 shot() { spectacle -b -n -f -o $O/shot-$1.png > /dev/null 2>&1; python3 -I $B/windowshot.py $O/shot-$1.png 2a7f62 > $O/areas-$1.txt 2>&1; }
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
-sh settings put global enable_freeform_support 1 > $O/settings.txt 2>&1   # tasks as freeform windows: one beside the other
 # one task: a toplevel, hello's pixels, input
 sh activity start-activity -W --windowingMode 5 -n $P/.Main > $O/start-1.txt 2>&1
 waitfor 'HELLO onResume' 60 && waitfor 'hwc3-wayland: -> broker: shown' 20
+# AOSP's dialog of an inconsistent build at boot (ActivityTaskManagerService: here VINTF's check fails) is a system window: it
+# lies over the app's task (no window of its own yet) and takes its input; closed as the shell can close system dialogs
+grep -q 'Build fingerprint is not consistent' $L && sh activity broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > $O/dialog.txt 2>&1
 T1=$(task 1); [ -n "$T1" ] && sh activity task resize $T1 0 0 720 640 > $O/resize-1.txt 2>&1
 sleep 2; shot one
 read -r _ x y w h < <(grep -m1 '^area' $O/areas-one.txt)   # a click in the middle of hello's pixels, then the key A

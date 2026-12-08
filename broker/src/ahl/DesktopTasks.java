@@ -28,8 +28,10 @@ final class DesktopTasks {
 
     static final String SOCKET = "/dev/socket/desktop/tasks";   // device-world.sh makes the directory; box.sh hal gives it the composer
 
+    private static LocalSocket listening;   // kept: its descriptor is the server socket's (a collected LocalSocket closes it)
+
     static void serve(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx) throws java.io.IOException {
-        LocalSocket l = new LocalSocket(LocalSocket.SOCKET_STREAM);
+        LocalSocket l = listening = new LocalSocket(LocalSocket.SOCKET_STREAM);
         l.bind(new LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.FILESYSTEM));
         LocalServerSocket srv = new LocalServerSocket(l.getFileDescriptor());
         Thread t = new Thread(() -> {
