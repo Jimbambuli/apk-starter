@@ -36,13 +36,16 @@ system/etc/init/netbpfload.rc com.android.adbd
 # derive_classpath's platform fragments: BOOTCLASSPATH and SYSTEMSERVERCLASSPATH of /system (framework.jar, core-icu4j ...)
 platform-bootclasspath platform-systemserverclasspath
 # native services and HALs (AHL draft 7.1 §3): SurfaceFlinger, audioserver, keystore2 with their reference HALs
-surfaceflinger audioserver keystore2 plat_keystore2_key_contexts vendor_keystore2_key_contexts android.hardware.security.keymint-service.nonsecure android.hardware.graphics.allocator-service.minigbm gralloc.minigbm mapper.minigbm libahl_eventhub
+surfaceflinger audioserver mediametrics keystore2 plat_keystore2_key_contexts vendor_keystore2_key_contexts android.hardware.security.keymint-service.nonsecure android.hardware.graphics.allocator-service.minigbm gralloc.minigbm mapper.minigbm libahl_eventhub
 # the key layouts, character maps and input device configurations of a device (frameworks/base/data/keyboards/keyboards.mk):
 # the input reader's keyboards, Virtual.kcm of the virtual keyboard (KeyCharacterMap.load(VIRTUAL_KEYBOARD))
 keylayout_data keychars_data idc_data
 # GLES over ANGLE, Vulkan from SwiftShader (AHL draft 7.2 §11: the CPU until Venus is a part of the build)
 libEGL_angle libGLESv1_CM_angle libGLESv2_angle vulkan.pastel
-android.hardware.audio.service-aidl.example android.hardware.audio.effect.service-aidl.example
+# AOSP's reference audio effects HAL with its effect libraries and configuration: the vendor APEX com.android.hardware.audio
+# (audioserver's libaudiohal takes the AIDL core HAL only together with an AIDL effects HAL, FactoryHal.cpp); its core HAL is
+# AHL's (data/ahl_audio_hal.rc), its effects HAL started by data/ahl_audio_effect_hal.rc
+com.android.hardware.audio
 android.hardware.power-service.example android.hardware.health-service.example android.hardware.lights-service.example
 # the APEX packages of the boot and system server class paths (P6b, FW1: 29 of them with files in use)
 com.android.adservices com.android.appsearch com.android.art com.android.bt com.android.configinfrastructure
