@@ -321,7 +321,7 @@ final class Shell {
         android.os.Bundle in = new android.os.Bundle(), r;
         in.putString("name", new java.io.File(path).getName());
         in.putParcelable("fd", android.os.ParcelFileDescriptor.dup(java.io.FileDescriptor.in));
-        try { r = ctx.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "file", pkg, in); }
+        try { r = config("file", pkg, in); }
         catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
         android.net.Uri u = android.net.Uri.parse(r.getString("uri"));
         String type = r.getString("type");
@@ -342,10 +342,9 @@ final class Shell {
             String v = System.getenv("AHL_START_" + k.toUpperCase(java.util.Locale.ROOT));
             if (v != null && !v.isEmpty()) (k.equals("size") ? put : once).putString(k, v);
         }
-        android.net.Uri config = android.net.Uri.parse("content://" + AppConfig.AUTH);
         try {
-            if (!put.isEmpty()) ctx.getContentResolver().call(config, "put", pkg, put);
-            if (!once.isEmpty()) ctx.getContentResolver().call(config, "once", pkg, once);
+            if (!put.isEmpty()) config("put", pkg, put);
+            if (!once.isEmpty()) config("once", pkg, once);
         } catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
         android.os.Bundle o = null;
         String token = System.getenv("AHL_ACTIVATION");
