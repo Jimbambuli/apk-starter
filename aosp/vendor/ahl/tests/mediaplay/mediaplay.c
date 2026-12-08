@@ -1,7 +1,8 @@
 // ahl_mediaplay FILE OUTDIR: decodes the first video and the first audio track of FILE with the NDK's media API, as an app
 // does: AMediaExtractor for the samples, an AMediaCodec decoder by MIME type in ByteBuffer mode (no surface). The video
-// frames go to OUTDIR/video.i420 (planes without padding, for a comparison with a reference decoder), the sound is played
-// through an AAudio output stream (usage media). Prints per track the codec's name, the format and what was decoded, and
+// frames go to OUTDIR/video.i420 (planes without padding, for a comparison with a reference decoder), the decoded sound
+// to OUTDIR/audio.s16 (interleaved 16-bit PCM as the decoder gives it) and is played through an AAudio output stream
+// (usage media). Prints per track the codec's name, the format and what was decoded, and
 // for the sound the frames written and the stream's underruns. Exit status 0 if both tracks were decoded and played.
 #include <aaudio/AAudio.h>
 #include <fcntl.h>
@@ -188,6 +189,12 @@ int main(int argc, char** argv) {
     if (out != NULL) fclose(out);
     struct pcm pcm = {0};
     const int64_t sound = audio >= 0 ? decode(fd, st.st_size, (size_t)audio, NULL, &pcm) : -1;
+    snprintf(path, sizeof(path), "%s/audio.s16", argv[2]);
+    FILE* raw = sound > 0 ? fopen(path, "wb") : NULL;
+    if (raw != NULL) {
+        fwrite(pcm.data, sizeof(int16_t) * (size_t)pcm.channels, pcm.frames, raw);
+        fclose(raw);
+    }
     const int32_t played = sound > 0 ? play(&pcm) : 1;
     free(pcm.data);
     close(fd);
