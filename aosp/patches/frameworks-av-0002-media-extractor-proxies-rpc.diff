@@ -1,0 +1,184 @@
+diff --git a/media/libmedia/IDataSource.cpp b/media/libmedia/IDataSource.cpp
+--- a/media/libmedia/IDataSource.cpp
++++ b/media/libmedia/IDataSource.cpp
+@@ -41,6 +41,7 @@
+ 
+     virtual sp<IMemory> getIMemory() {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IDataSource::getInterfaceDescriptor());
+         remote()->transact(GET_IMEMORY, data, &reply);
+         sp<IBinder> binder = reply.readStrongBinder();
+@@ -49,6 +50,7 @@
+ 
+     virtual ssize_t readAt(off64_t offset, size_t size) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IDataSource::getInterfaceDescriptor());
+         data.writeInt64(offset);
+         data.writeInt64(size);
+@@ -66,6 +68,7 @@
+ 
+     virtual status_t getSize(off64_t* size) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IDataSource::getInterfaceDescriptor());
+         remote()->transact(GET_SIZE, data, &reply);
+         status_t err = reply.readInt32();
+@@ -75,12 +78,14 @@
+ 
+     virtual void close() {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IDataSource::getInterfaceDescriptor());
+         remote()->transact(CLOSE, data, &reply);
+     }
+ 
+     virtual uint32_t getFlags() {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IDataSource::getInterfaceDescriptor());
+         remote()->transact(GET_FLAGS, data, &reply);
+         return reply.readUint32();
+@@ -88,6 +93,7 @@
+ 
+     virtual String8 toString() {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IDataSource::getInterfaceDescriptor());
+         remote()->transact(TO_STRING, data, &reply);
+         return reply.readString8();
+diff --git a/media/libmedia/IMediaExtractor.cpp b/media/libmedia/IMediaExtractor.cpp
+--- a/media/libmedia/IMediaExtractor.cpp
++++ b/media/libmedia/IMediaExtractor.cpp
+@@ -53,6 +53,7 @@
+     virtual size_t countTracks() {
+         ALOGV("countTracks");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         status_t ret = remote()->transact(COUNTTRACKS, data, &reply);
+         size_t numTracks = 0;
+@@ -64,6 +65,7 @@
+     virtual sp<IMediaSource> getTrack(size_t index) {
+         ALOGV("getTrack(%zu)", index);
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         data.writeUint32(index);
+         status_t ret = remote()->transact(GETTRACK, data, &reply);
+@@ -77,6 +79,7 @@
+             size_t index, uint32_t flags) {
+         ALOGV("getTrackMetaData(%zu, %u)", index, flags);
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         data.writeUint32(index);
+         data.writeUint32(flags);
+@@ -90,6 +93,7 @@
+     virtual sp<MetaData> getMetaData() {
+         ALOGV("getMetaData");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         status_t ret = remote()->transact(GETMETADATA, data, &reply);
+         if (ret == NO_ERROR) {
+@@ -100,6 +104,7 @@
+ 
+     virtual status_t getMetrics(Parcel * reply) {
+         Parcel data;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         status_t ret = remote()->transact(GETMETRICS, data, reply);
+         if (ret == NO_ERROR) {
+@@ -111,6 +116,7 @@
+     virtual uint32_t flags() const {
+         ALOGV("flags");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         status_t ret = remote()->transact(FLAGS, data, &reply);
+         int flgs = 0;
+@@ -124,6 +130,7 @@
+         ALOGV("setMediaCas");
+ 
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         data.writeByteVector(casToken);
+ 
+@@ -136,6 +143,7 @@
+ 
+     virtual String8 name() {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         status_t ret = remote()->transact(NAME, data, &reply);
+         String8 nm;
+@@ -147,6 +155,7 @@
+ 
+     virtual status_t setEntryPoint(EntryPoint entryPoint) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         data.writeInt32(static_cast<int32_t>(entryPoint));
+         return remote()->transact(SETENTRYPOINT, data, &reply);
+@@ -154,6 +163,7 @@
+ 
+     virtual status_t setLogSessionId(const String8& logSessionId) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaExtractor::getInterfaceDescriptor());
+         data.writeString8(logSessionId);
+         return remote()->transact(SETLOGSESSIONID, data, &reply);
+diff --git a/media/libmedia/IMediaSource.cpp b/media/libmedia/IMediaSource.cpp
+--- a/media/libmedia/IMediaSource.cpp
++++ b/media/libmedia/IMediaSource.cpp
+@@ -75,6 +75,7 @@
+     virtual status_t start(MetaData *params) {
+         ALOGV("start");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaSource::getInterfaceDescriptor());
+         if (params) {
+             params->writeToParcel(data);
+@@ -94,6 +95,7 @@
+     virtual status_t stop() {
+         ALOGV("stop");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaSource::getInterfaceDescriptor());
+         status_t status = remote()->transact(STOP, data, &reply);
+         mMemoryCache.reset();
+@@ -104,6 +106,7 @@
+     virtual sp<MetaData> getFormat() {
+         ALOGV("getFormat");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaSource::getInterfaceDescriptor());
+         status_t ret = remote()->transact(GETFORMAT, data, &reply);
+         if (ret == NO_ERROR) {
+@@ -132,6 +135,7 @@
+             return BAD_VALUE;
+         }
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaSource::getInterfaceDescriptor());
+         data.writeUint32(maxNumBuffers);
+         if (options != nullptr) {
+@@ -201,6 +205,7 @@
+     virtual bool supportNonblockingRead() {
+         ALOGV("supportNonblockingRead");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaSource::getInterfaceDescriptor());
+         status_t ret = remote()->transact(SUPPORT_NONBLOCKING_READ, data, &reply);
+         if (ret == NO_ERROR) {
+@@ -212,6 +217,7 @@
+     virtual status_t pause() {
+         ALOGV("pause");
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(BpMediaSource::getInterfaceDescriptor());
+         return remote()->transact(PAUSE, data, &reply);
+     }
