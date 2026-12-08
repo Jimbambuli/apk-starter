@@ -2,7 +2,7 @@
 # default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
 group=2
 order=290
-files="appdrive.py e2e.sh nmfake.py"
+files="appdrive.py e2e.sh mutterseat.py nmfake.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-e2e   # from the world's start to its end in a test session: the app's window, input, https, its sound on its PipeWire node
   if guard $O env bash $TREE/broker/e2e.sh $TREE $O > $O.txt 2>&1; then echo "e2e      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "e2e      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed e2e; fi

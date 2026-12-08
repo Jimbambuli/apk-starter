@@ -1,0 +1,11 @@
+# smoke part e2emutter: the part e2e (e2e.sh) in a test session of GNOME's compositor (AHL_TEST_COMPOSITOR=mutter, mutter
+# --headless with a virtual monitor): the app's window, a key, https, its sound. bau sources it in its group in the order of
+# `order`; part() runs it under guard (limit: its bound in s, default 300)
+group=3
+order=291
+files="appdrive.py e2e.sh mutterseat.py nmfake.py"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-e2emutter
+  if ! command -v mutter > /dev/null; then echo "e2emutter FAILED (no mutter on this machine)"; failed e2emutter; return; fi
+  if guard $O env AHL_TEST_COMPOSITOR=mutter bash $TREE/broker/e2e.sh $TREE $O > $O.txt 2>&1; then echo "e2emutter ok $(( $(date +%s)-T0 )) s ($O)"; else echo "e2emutter FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed e2emutter; fi
+}

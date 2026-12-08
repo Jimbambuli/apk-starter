@@ -12,6 +12,9 @@ def call(path, iface, method, args=None, reply=None):
 path = call("/org/gnome/Mutter/RemoteDesktop", "org.gnome.Mutter.RemoteDesktop", "CreateSession", None, GLib.VariantType("(o)")).unpack()[0]
 S = "org.gnome.Mutter.RemoteDesktop.Session"
 call(path, S, "Start")
+# Mutter makes the session's virtual keyboard with its first key: Shift, which no window takes as input, gives the seat
+# its keyboard now (the focused window gets wl_keyboard.enter)
+for down in (True, False): call(path, S, "NotifyKeyboardKeycode", GLib.Variant("(ub)", (42, down)))
 print("ready", flush=True)
 for line in sys.stdin:
     w = line.split()
