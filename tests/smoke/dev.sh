@@ -46,7 +46,9 @@ broker() { ${AHL_BOX:-bash $B/box.sh} broker 2>> \$BL & BP=\$!; for i in \$(seq 
 am() { AHL_AM_URL=\$2 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.dev\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
 # a wait that times out: the broker's threads (ART's SIGQUIT dump) to the broker's log, for the cause
-dump() { local vm; vm=\$(grep -ao 'broker pid [0-9]*' \$BL | tail -1 | cut -d' ' -f3); [ -n "\$vm" ] && kill -QUIT \$vm 2>/dev/null; sleep 1; }
+# ART's thread dump of the broker into its log; waits for its end (mn f2 under load: the second given was not enough, the dump was cut)
+dump() { local vm n; vm=\$(grep -ao 'broker pid [0-9]*' \$BL | tail -1 | cut -d' ' -f3); [ -n "\$vm" ] || return; n=\$(grep -ac -- '----- end ' \$BL)
+  kill -QUIT \$vm 2>/dev/null; for i in \$(seq 300); do [ \$(grep -ac -- '----- end ' \$BL) -gt \$n ] && break; sleep 0.1; done; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; dump; return 1; }
 # more SECONDS PATTERN FILE: one more line than at "mark FILE"
 mark() { M=\$(wc -l < \$1); }
