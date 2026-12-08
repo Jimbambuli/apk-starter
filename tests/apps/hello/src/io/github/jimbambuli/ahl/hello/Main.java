@@ -52,6 +52,11 @@ public class Main extends Activity {
         vk.setOnClickListener(v -> startActivity(new android.content.Intent(this, Vk.class)));
         l.addView(label); l.addView(edit); l.addView(button); l.addView(note); l.addView(gl); l.addView(vk);
         setContentView(l);
+        // the window's bounds on the display whenever its size changes (a desktop's resize: no relaunch below the app's size buckets)
+        getWindow().getDecorView().addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)
+                log("window " + getWindowManager().getCurrentWindowMetrics().getBounds().toShortString() + " task " + getTaskId());
+        });
     }
 
     /** A notification whose click opens Hidden (PendingIntent of this app). */
@@ -199,7 +204,6 @@ public class Main extends Activity {
         catch (SecurityException e) { log("provider private: SecurityException"); }
         probeServices();
         probeComponents();
-        log("window " + getWindowManager().getCurrentWindowMetrics().getBounds().toShortString() + " task " + getTaskId());
         log("onResume wall " + System.currentTimeMillis());
         // headless: no window (finished before handleResumeActivity would add it); the process keeps running
         if (getIntent().getBooleanExtra("io.github.jimbambuli.ahl.headless", false)) finish();

@@ -18,6 +18,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   app:PACKAGE              later actions go to that package's windows, log and dump (e.g. a picker another app started)
   scale:F[=>LOGPATTERN]    the desktop's display scale becomes F (kscreen-doctor, as its display settings)
   resize:W,H[=>LOGPATTERN] the desktop resizes the app's newest window to a client area of W x H (KWin scripting)
+  move:X,Y                 the desktop moves the app's newest window: its frame's top left to X, Y (KWin scripting)
   minimize:0|1             the desktop minimises (1) or shows the app's windows again
   maximize:0|1             the desktop maximises (1) or restores the app's windows
   dragcolor:C1,C2[=>PAT]   a drag with the left button from the middle of color C1 (RRGGBB) to that of C2
@@ -192,6 +193,11 @@ def main():
                     'if (w) { const f = w.frameGeometry, c = w.clientGeometry; '
                     'w.frameGeometry = {x: f.x, y: f.y, width: %d + f.width - c.width, height: %d + f.height - c.height}; }' % (RC, w, h))
             step(a, not pat or wait_log(pat, since))
+        elif kind == "move":   # X,Y: the frame's top left in logical pixels
+            x, y = [int(v) for v in arg.split(",")]
+            kwin_js('const l = workspace.windowList().filter(w => ours(w, "%s")); const w = l[l.length - 1]; '
+                    'if (w) { const f = w.frameGeometry; w.frameGeometry = {x: %d, y: %d, width: f.width, height: f.height}; }' % (RC, x, y))
+            step(a, bool(geometry()))
         elif kind == "minimize":
             kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) { w.minimized = %s; if (!w.minimized) workspace.activeWindow = w; }' % (RC, "true" if arg == "1" else "false"))
             step(a, True)

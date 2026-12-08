@@ -20,9 +20,9 @@ import java.nio.charset.StandardCharsets;
  * frameworks-native-0022) as an xdg_toplevel and tells this class what the desktop does with the window; this is the part
  * of WMShell's window decoration on a device with a caption: closing the window removes the task
  * (ActivityTaskManagerService.removeTask, as the caption's close button), activating it focuses the task (setFocusedTask),
- * resizing it resizes the task (resizeTask, as the caption's drag); and of WMShell's desktop mode: a new freeform task that
- * lies on another goes beside it on the display (as large as the desktop's output, the bridge's display), because the bridge
- * shows each window's part of one composed display;
+ * resizing it resizes the task (resizeTask, as the caption's drag); and of WMShell's desktop mode: a new freeform task goes
+ * to a free place of the display (as large as the desktop's output, the bridge's display), because the bridge shows each
+ * window's part of one composed display;
  * the desktop is right (§9): a task Android brought to the front whose activation the desktop refused gives the focus back
  * to the active one. For a new task's window it names the app: the desktop's app id (the package, in a Flatpak with the
  * launcher's prefix, as the desktop entries name it: DesktopEntries) and the title (the app's label).
@@ -95,23 +95,36 @@ final class DesktopTasks {
         return i != null && i.configuration.windowConfiguration.getWindowingMode() == WindowConfiguration.WINDOWING_MODE_FREEFORM;
     }
 
-    /** a new freeform task on another visible one goes right of the rightmost of them, if the display has room there */
+    /**
+     * a new freeform task goes to the first free place of the display (top to bottom, left to right, at the edges of the other
+     * visible freeform tasks), so the tasks lie side by side; where none is free it stays where WMS put it (and covers another)
+     */
     private static void place(com.android.server.wm.ActivityTaskManagerService atm, int id) {
         ActivityManager.RunningTaskInfo me = info(atm, id);
         if (!freeform(me)) return;
         Rect b = me.configuration.windowConfiguration.getBounds(), max = me.configuration.windowConfiguration.getMaxBounds();
-        boolean covered = false;
-        int right = max.left;
+        java.util.List<Rect> others = new java.util.ArrayList<>();
+        java.util.TreeSet<Integer> xs = new java.util.TreeSet<>(), ys = new java.util.TreeSet<>();
+        xs.add(max.left);
+        ys.add(max.top);
         for (ActivityManager.RunningTaskInfo o : atm.getTasks(Integer.MAX_VALUE)) {
             if (o.taskId == id || !o.isVisible || !freeform(o)) continue;
             Rect ob = o.configuration.windowConfiguration.getBounds();
-            covered |= Rect.intersects(ob, b);
-            right = Math.max(right, ob.right);
+            others.add(ob);
+            xs.add(ob.right);
+            ys.add(ob.bottom);
         }
-        if (!covered || right + b.width() > max.right) return;
-        Rect to = new Rect(right, b.top, right + b.width(), b.bottom);
-        D.log("desktop tasks: task " + id + " " + b.toShortString() + " beside the others: " + to.toShortString());
-        atm.resizeTask(id, to, ActivityTaskManager.RESIZE_MODE_SYSTEM);
+        for (int y : ys) for (int x : xs) {
+            Rect to = new Rect(x, y, x + b.width(), y + b.height());
+            boolean free = max.contains(to);
+            for (Rect ob : others) free &= !Rect.intersects(ob, to);
+            if (!free) continue;
+            if (to.equals(b)) return;
+            D.log("desktop tasks: task " + id + " " + b.toShortString() + " placed: " + to.toShortString());
+            atm.resizeTask(id, to, ActivityTaskManager.RESIZE_MODE_SYSTEM);
+            return;
+        }
+        D.log("desktop tasks: task " + id + " " + b.toShortString() + ": no free place on the display " + max.toShortString());
     }
 
     /** the desktop's size of the window (W x H) is the task's, at its place on the display, within the display */
