@@ -43,6 +43,16 @@ setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$
   for i in $(seq 1800); do [ -e '$O'/done ] && break; kill -0 $w || break; sleep 0.1; done
   kill $w; wait $w' > $O/broker.log 2>&1 & BW=$!
 for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+# when audioserver's TimeCheck fires (a HAL call that does not return) or the app's tone fails: the threads of the audio HAL
+# and of audioserver as they stand (OUTDIR/stacks-*.txt), before the processes end
+stacks() {
+  [ -e $O/stacks-taken ] && return; echo "$1" > $O/stacks-taken
+  for p in $(pgrep -s $BW -x ahl_audio_hal) $(pgrep -s $BW -x audioserver); do
+    { echo "== $(cat /proc/$p/comm) pid $p: $1"; for t in /proc/$p/task/*; do echo "${t##*/} $(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; done
+      timeout 60 gdb -p $p -batch -nx -ex 'set pagination off' -ex 'thread apply all bt' 2>&1 | grep -v '^\[New LWP\|^warning:'; } > $O/stacks-$p.txt
+  done
+}
+( for i in $(seq 1800); do [ -e $O/done ] && break; grep -aq 'TimeCheck timeout' $O/logcat.txt 2>/dev/null && { stacks "TimeCheck"; break; }; sleep 0.1; done ) & TC=$!
 export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
@@ -60,6 +70,7 @@ parecord -d out.monitor --file-format=wav $O/out.wav & REC=$!
   --bind-try $V/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder --tmpfs /data --ro-bind $DV/test/bin/ahl_apptone /data/local/tmp/ahl_apptone \
   --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_apptone 8 440 > $O/apptone.txt 2>&1
 echo "rc $?" >> $O/apptone.txt
+grep -qx 'rc 0' $O/apptone.txt || stacks "the app's tone failed"
 wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
 python3 -I - $O/out.wav > $O/freq.txt <<'PY'
 import sys, wave, struct, math, cmath
@@ -85,7 +96,7 @@ chk "the app's own PipeWire node android.app.UID named after its package" "grep 
 chk "the app's node is linked to the sink while it plays" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
 chk "the recording has the tone: 440 Hz in at least 5 seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 5 ]"
 chk "its level is that of the default media volume (RMS 80 to 150)" "[ \$(awk '\$7 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq.txt | wc -l) -ge 5 ]"
-touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+touch $O/done; wait $TC; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; sleep 1
 chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
 kill $PW3 $PW2 $PW1 2>/dev/null; wait $PW3 $PW2 $PW1 2>/dev/null
