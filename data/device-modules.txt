@@ -11,6 +11,9 @@ com.android.virt SettingsProvider PackageInstaller ExtShared Shell ModuleMetadat
 am
 # an app's zygote (AOSP's, box.sh appzygote): what ZygoteInit.preloadSharedLibraries loads that the world lacks
 libcompiler_rt
+# JNI libraries of the system image that classes of a module's app load (base_system.mk): android.drm.DrmManagerClient in
+# MediaProvider's process (com.android.providers.media.module)
+libdrmframework_jni
 # the system's public libraries (libnativeloader: what an app's native code may link, e.g. the WebView provider's libandroid;
 # it preloads each, so every one the file names is there)
 public.libraries.android.txt

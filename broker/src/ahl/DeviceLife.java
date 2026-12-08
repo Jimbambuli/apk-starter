@@ -71,7 +71,9 @@ final class DeviceLife {
      *  above cached (ActivityManager importance: visible, a service, a receiver ...) or while the app has a task (a window,
      *  also one in the background). A cached process without a task is no work: AMS keeps it in case, and on a device lmkd ends
      *  it when memory is needed. The home app (the starter app) runs as long as the system does, as a device's launcher:
-     *  its process is work only while it has a task of its own, not the home task. */
+     *  its process is work only while it has a task of its own, not the home task. So does every package of the system's
+     *  partitions (system): the system binds and starts them itself (ExtServices, PermissionController, MediaProvider, the
+     *  boot receivers of the modules), on a device they run whether or not an app does. */
     private static void survey() throws Exception {
         user = ""; scheduled = ""; boot = AppConfig.background();
         if (boot) scheduled = "background";
@@ -81,18 +83,18 @@ final class DeviceLife {
         java.util.Set<String> tasks = new java.util.HashSet<>();
         for (ActivityManager.RunningTaskInfo t : ams.getTasks(Integer.MAX_VALUE))
             if (t.baseActivity != null && t.configuration.windowConfiguration.getActivityType() != android.app.WindowConfiguration.ACTIVITY_TYPE_HOME) tasks.add(t.baseActivity.getPackageName());
+        Map<String, Boolean> system = new HashMap<>();
         for (ActivityManager.RunningAppProcessInfo p : ams.getRunningAppProcesses()) {
             if ((p.flags & android.app.RunningAppProcessInfo.FLAG_PERSISTENT) != 0 || p.pkgList == null) continue;
             java.util.List<String> pkgs = java.util.Arrays.asList(p.pkgList);
-            boolean task = false;
-            for (String n : pkgs) task |= tasks.contains(n);
-            if (!task && (pkgs.contains(home) || p.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED)) continue;
+            boolean task = false, own = true;
+            for (String n : pkgs) { task |= tasks.contains(n); own &= system(n, system); }
+            if (!task && (own || pkgs.contains(home) || p.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED)) continue;
             user = "app process " + p.processName + " pid " + p.pid + (task ? " (a task)" : " (importance " + p.importance + ")");
             break;
         }
         if (user.isEmpty()) for (ActivityManager.RunningServiceInfo s : ams.getServices(Integer.MAX_VALUE, 0))
             if (s.foreground && (s.flags & ActivityManager.RunningServiceInfo.FLAG_PERSISTENT_PROCESS) == 0) { user = "foreground service " + s.service.flattenToShortString(); break; }
-        Map<String, Boolean> system = new HashMap<>();
         alarms(dumpBytes("alarm", "--proto"), system);
         jobs(dumpBytes("jobscheduler", "--proto"), system);
     }
@@ -110,14 +112,15 @@ final class DeviceLife {
                 && !pm.queryBroadcastReceivers(new Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(pkg), PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE).isEmpty();
     }
 
-    /** the system itself: "android", a package of the system's uid (SettingsProvider) or a persistent system app; they run as
-     *  long as the system does */
+    /** the system itself: "android", a package of the system's uid (SettingsProvider) or one whose code is on the system's
+     *  partitions (not an update of it under /data/app; the packages of the system zygote's shared sandbox); they run as
+     *  long as the system does, their alarms and jobs are the device's own */
     private static boolean system(String pkg, Map<String, Boolean> known) {
         return known.computeIfAbsent(pkg, p -> {
             try {
                 ApplicationInfo a = SystemServices.ctx.getPackageManager().getApplicationInfo(p, PackageManager.MATCH_ANY_USER);
-                int both = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_PERSISTENT;
-                return (a.flags & both) == both || a.uid == android.os.Process.SYSTEM_UID;
+                return (a.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == ApplicationInfo.FLAG_SYSTEM
+                        || a.uid == android.os.Process.SYSTEM_UID;
             } catch (PackageManager.NameNotFoundException e) { return true; }   // gone: its alarms and jobs with it
         });
     }
