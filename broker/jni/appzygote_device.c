@@ -30,8 +30,8 @@
 // The sandbox of the system's packages (AHL_UIDS, box.sh appzygote with AHL_APP_SHARED: one zygote for all of them, as on a
 // device) holds processes of several uids under the sandbox's one. As for an isolated process, the refused setresuid and
 // setresgid are where a process gets what its uid gives it on a device: getuid()/geteuid() and getgid()/getegid() report
-// them, and its service manager is the broker socket of its uid, /dev/socket/uid/UID. Nothing confines it to that socket:
-// the system's packages are one trust class here (NAMED DEVIATION, ahl.SystemZygote). To the zygote a peer inside the
+// them, and its service manager is the broker socket of its uid, /dev/socket/uid/UID. It cannot name another uid's:
+// the broker serves a socket only to a process forked for its uid (aosp/vendor/ahl/rpc: checked sandbox). To the zygote a peer inside the
 // sandbox is nobody (uid 9999), not the sandbox's uid (the system's): ZygoteConnection refuses it, as on a device.
 // The zygote's init sockets (init.zygote64.rc: socket zygote, socket usap_pool_primary): made here, at their fixed paths
 // (the zygote's descriptor check before each fork knows /dev/socket/ only), when AHL_ZYGOTE_SOCKETS is set; init passes
@@ -109,7 +109,13 @@ int setresuid(uid_t r, uid_t e, uid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresuid, r, e, s);   // bionic: a plain system call as well
     if (!refused(rc)) return rc;
     if (is_isolated(r)) isolate(r);
-    else if (shared) { own_uid = (int32_t)r; tell(0, "setresuid refused by the sandbox, the uid reported and its broker socket used"); }
+    else if (shared) {   // also for a program this process runs (its environment)
+        char v[16];
+        snprintf(v, sizeof(v), "%u", (uint32_t)r);
+        setenv("AHL_OWN_UID", v, 1);
+        own_uid = (int32_t)r;
+        tell(0, "setresuid refused by the sandbox, the uid reported and its broker socket used");
+    }
     else tell(0, "setresuid refused by the sandbox, the app's uid kept");
     errno = 0;
     return 0;
@@ -257,6 +263,8 @@ __attribute__((constructor)) static void zygote_sockets(void) {
     const char* v = getenv("AHL_UID");   // the zygote's views (Flatpak, above), kept by its children (forks), not in their environment
     if (v != NULL) { app_uid = (int32_t)strtol(v, NULL, 10); unsetenv("AHL_UID"); }
     if (getenv("AHL_UIDS") != NULL) { shared = 1; unsetenv("AHL_UIDS"); }
+    v = getenv("AHL_OWN_UID");   // a program run by a process of the shared sandbox: that process' uid
+    if (v != NULL) { shared = 1; own_uid = own_gid = (int32_t)strtol(v, NULL, 10); }
     v = getenv("AHL_WORLD");
     if (v != NULL && strlen(v) < sizeof(world)) { strcpy(world, v); world_len = strlen(world); unsetenv("AHL_WORLD"); }
     const char* sdk = getenv("AHL_SDK");

@@ -256,6 +256,13 @@ final class SystemServices {
         // AMS.postFinishBooting): AMS' entry of that path, once its boot animation counts as done. finishBooting gives phase
         // 1000 and unlocks user 0 (no credential, vold reports its storage unlocked: StandIns.Vold)
         steps.put("boot", () -> {
+            // The world starts with the app the user opens, not once a day as a device boots: ActivityManagerService ends
+            // the processes over its limit of cached ones (config_customizedMaxCachedProcesses, the product's overlay)
+            // from the start, not only 10 minutes after the unlock (OomAdjuster.shouldKillExcessiveProcesses,
+            // ActivityManagerConstants DEFAULT_NO_KILL_CACHED_PROCESSES_POST_BOOT_COMPLETED_DURATION_MILLIS). AOSP has the
+            // value as a device config flag only
+            android.provider.DeviceConfig.setProperty(android.provider.DeviceConfig.NAMESPACE_ACTIVITY_MANAGER,
+                    "no_kill_cached_processes_post_boot_completed_duration_millis", "0", false);
             ams.bootAnimationComplete();
             java.lang.reflect.Method m = com.android.server.am.ActivityManagerService.class.getDeclaredMethod("ensureBootCompleted");
             m.setAccessible(true);

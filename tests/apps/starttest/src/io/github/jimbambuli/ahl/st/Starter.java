@@ -70,6 +70,15 @@ public class Starter extends Activity {
                     break;
                 }
                 case "logs": logs.send(); log("logs sent"); break;
+                case "socket": {   // a program of this process at the broker socket of uid (the shared sandbox of the system's packages): does it get a service manager?
+                    ProcessBuilder pb = new ProcessBuilder("/system/bin/keystore_cli_v2", "list").redirectErrorStream(true);
+                    String uid = i.getStringExtra("uid");
+                    if (uid != null) pb.environment().put("AHL_OWN_UID", uid);
+                    java.lang.Process p = pb.start();
+                    String out = new String(p.getInputStream().readAllBytes());
+                    log("socket uid " + (uid == null ? "own" : uid) + " exit " + p.waitFor() + " " + out.replace('\n', ' ').trim());
+                    break;
+                }
                 default: break;
             }
         } catch (Exception e) { log(c + " " + e); }

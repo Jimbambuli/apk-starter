@@ -113,7 +113,8 @@ chk "clear: data, permission decisions; the process ended" 'grep -qx Success $O/
 n=$(new $L); $CLI $P -- --es cmd clear > /dev/null; sleep 2; n=$(new $L); $CLI $P > /dev/null
 chk "an app clears its own data" 'swait $L $n "ST create .*marker false" 15'
 $CLI shell grant $P android.permission.CAMERA; $CLI --remove $P > $O/remove.txt
-chk "--remove: data kept" 'grep -qx Success $O/remove.txt && ! $CLI --list | grep -q "^$P" && [ -e $APPS/$P/ce/files/marker ] && [ ! -e $E ]'
+n=$(new $BL); chk "--remove: data kept" 'grep -qx Success $O/remove.txt && ! $CLI --list | grep -q "^$P" && [ -e $APPS/$P/ce/files/marker ] && [ ! -e $E ]'
+chk "... the removed app's zygote ends with it" 'swait $BL $n "system zygote: AOSP.s zygote of uid ${U1##* } ended: its package was removed" 10'
 $CLI stop > /dev/null   # the kept data is known to the next broker, too
 chk "kept data is not another signer's" '[ $(rc $CLI --install $B/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
 n=$(new $L); chk "a reinstall finds it: uid, data, permissions" '[ $(rc $CLI $B/st2.apk) = 0 ] && swait $L $n "ST create .*marker true uid ${U1##* } camera true" 20'
@@ -156,6 +157,12 @@ chk "an APK opened with the starter (double click): content://, not installed" '
 # --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -a MAIN -c HOME` opens it
 SN=$(new $SL)
 chk "cmd activity start -a MAIN -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -a android.intent.action.MAIN -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && $CLI shell cmd role get-role-holders android.app.role.HOME > $O/role.txt 2>&1 && grep -qx "$S" $O/role.txt'
+# the system's packages share a sandbox: the broker socket of a uid serves only the processes forked for it. A program the
+# starter's stand-in runs (keystore_cli_v2: a client of the service manager) at its own uid's socket, then at the installer's
+SYS=$AHL_HOME/log/system.log; IU=$($CLI shell cmd package list packages -U com.android.packageinstaller | sed -n 's/.* uid:\([0-9]*\)$/\1/p')
+starter --es cmd socket; chk "a program of a system package has its service manager at the socket of its package's uid" 'swait $SL $SN "ST socket uid own exit" 30 && ! grep -q "rpc: pid [0-9]* refused" $SYS'
+starter --es cmd socket --es uid "$IU"; chk "... and none at the socket of another system package's uid (the installer's): refused" '[ -n "$IU" ] && swait $SL $SN "ST socket uid $IU exit" 30 && grep -q "rpc: pid [0-9]* refused at the socket of uid $IU: forked for uid " $SYS'
+since $SL 0 | grep -a "ST socket" | cut -c1-300 >> $O/socket.txt
 kill $PP
 cat $O/summary.txt
 [ $ok = 0 ]

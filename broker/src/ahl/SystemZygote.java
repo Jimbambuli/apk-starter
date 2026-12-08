@@ -148,6 +148,7 @@ final class SystemZygote {
             if (inner <= 0) { D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + ": the app's zygote answered " + inner); return -1; }
             // the zygote reports the pid in the app's own pid namespace; AMS needs the one Binder.getCallingPid gives here
             int pid = outerPid(z.pid, inner);
+            if (z.uids != null) Rpc.forked(pid, uid);   // the shared sandbox: whose socket this process may open
             if (child == null) z.forked.put(inner, pid);   // for its exit status (reportExits)
             AppLogs.forked(pid, pkg);
             D.log("system zygote: " + nice + (child != null ? " isolated uid " + uid + " of " + pkg + " (code " + child.app.packageName + ")" : " uid " + uid)
@@ -260,6 +261,7 @@ final class SystemZygote {
         String uids;       // the shared sandbox: the broker sockets of its uids, one per uid (/dev/socket/uid), else null
         private final java.util.Set<Integer> served = new java.util.HashSet<>();   // the uids with a socket in uids
         String sdk;        // the Android version its app sees (AppConfig "sdk"), null: the system's
+        String code;       // the app's code directory below /data/app its sandbox shows, null: none
         final java.util.Map<Integer, Integer> forked = new java.util.concurrent.ConcurrentHashMap<>();   // pid there -> pid here
         android.net.LocalSocket exits;   // the zygote's reports of its children's ends (reportExits)
 
@@ -268,17 +270,49 @@ final class SystemZygote {
         static synchronized AppZygote of(String pkg, int uid, String code, boolean inet, boolean staged) throws Exception {
             AppZygote z = BY_UID.get(uid);
             // the Android version is the zygote's (Build.VERSION, preloaded there): another one needs another zygote
-            if (z != null && z.process.isAlive() && java.util.Objects.equals(z.sdk, AppConfig.get(pkg, "sdk"))) return z;
+            // and it shows the code it was started with: an update's is at another place
+            if (z != null && z.process.isAlive() && java.util.Objects.equals(z.sdk, AppConfig.get(pkg, "sdk"))
+                    && java.util.Objects.equals(z.code, code)) return z;
+            removals();
             if (z != null && z.process.isAlive()) { z.process.destroyForcibly(); z.process.waitFor(); new java.io.File(z.socket).delete(); }
             if (z != null && z.exits != null) try { z.exits.close(); } catch (java.io.IOException e) { }
             z = new AppZygote();
             z.sdk = AppConfig.sdk(pkg);
+            z.code = code;
             z.sandbox = uid;
             Broker.serveUid(uid);   // the app's way to the broker: its service manager
             z.launch(pkg, uid, code, inet, staged, null);
             D.log("system zygote: AOSP's zygote of " + pkg + " uid " + uid + ": its socket " + z.ready + " ms after its start");
             BY_UID.put(uid, z);
             return z;
+        }
+
+        private static boolean removals;
+
+        /** A removed package's zygote ends with it, when no package of its uid is left: ActivityManagerService ends the
+         *  app's processes, as on a device, where nothing else of the app is left then; here its zygote and sandbox would be. */
+        private static void removals() {
+            if (removals) return;
+            removals = true;
+            android.content.IntentFilter f = new android.content.IntentFilter(android.content.Intent.ACTION_PACKAGE_REMOVED);
+            f.addDataScheme("package");
+            SystemServices.ctx.registerReceiverAsUser(new android.content.BroadcastReceiver() {
+                @Override public void onReceive(android.content.Context c, android.content.Intent i) {
+                    int uid = i.getIntExtra(android.content.Intent.EXTRA_UID, -1);
+                    if (i.getBooleanExtra(android.content.Intent.EXTRA_REPLACING, false) || uid < 0) return;
+                    if (c.getPackageManager().getPackagesForUid(uid) != null) return;
+                    LAUNCHER.execute(() -> end(uid));
+                }
+            }, android.os.UserHandle.ALL, f, null, null);
+        }
+
+        private static synchronized void end(int uid) {
+            AppZygote z = BY_UID.remove(uid);
+            if (z == null) return;
+            z.process.destroyForcibly();
+            if (z.exits != null) try { z.exits.close(); } catch (java.io.IOException e) { }
+            Broker.stopUid(uid);
+            D.log("system zygote: AOSP's zygote of uid " + uid + " ended: its package was removed");
         }
 
         /** The number of the shared sandbox (Rpc.serve) and its key: no app's uid. */
@@ -291,8 +325,9 @@ final class SystemZygote {
          * (box.sh appzygote with AHL_APP_SHARED): every package's data directory of user 0, the network (as the processes
          * of init's group inet), /data/app read only (as SELinux gives it to priv_app and platform_app). Each process has
          * the uid ActivityManagerService asked for (libahl_d_appzygote reports it) and reaches the broker at the socket of
-         * that uid (serve). NAMED DEVIATION: the packages in it are one trust class, the system image's code; what keeps
-         * them apart on a device (uid, SELinux domain) does not here.
+         * that uid (serve), which the broker gives to no process forked for another uid (Rpc.checked, Rpc.forked).
+         * NAMED DEVIATION: the packages in it share one mount, pid and network namespace and one uid of the kernel; what
+         * keeps their files and processes apart on a device (uid, SELinux domain) does not here.
          */
         static synchronized AppZygote system() throws Exception {
             AppZygote z = BY_UID.get(SYSTEM);
@@ -301,6 +336,7 @@ final class SystemZygote {
             z = new AppZygote();
             z.sandbox = SYSTEM;
             z.uids = Broker.sockDir + "/" + SYSTEM_NAME + ".uid";
+            Rpc.checked(SYSTEM);
             new java.io.File(z.uids).mkdirs();
             // the packages whose data the sandbox shows: those with their code on the system's partitions
             java.io.File list = new java.io.File(Broker.sockDir, SYSTEM_NAME + ".packages");
@@ -390,6 +426,7 @@ final class SystemZygote {
                         java.nio.ByteBuffer m = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.nativeOrder());
                         Integer here = z.forked.remove(m.getInt(4));
                         if (here == null) continue;
+                        if (z.uids != null) Rpc.forked(here, -1);
                         m.putInt(4, here);
                         try { out.getOutputStream().write(b); }
                         catch (java.io.IOException e) { D.log("system zygote: end of pid " + here + " not reported: " + e); }

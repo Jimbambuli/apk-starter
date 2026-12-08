@@ -4,4 +4,9 @@
     <!-- The desktop owns the wallpaper: no wallpaper service; apps get DisabledWallpaperManager, as on devices
          without one (SystemServiceRegistry) -->
     <bool name="config_enableWallpaperService">false</bool>
+    <!-- A desktop runs one or two apps at a time, and what an app needed ends with it: ActivityManagerService keeps
+         at most this many cached processes (ActivityManagerConstants: CUR_MAX_CACHED_PROCESSES, half of them empty
+         ones; OomAdjuster ends the others, "too many cached", "too many empty"). AOSP's default 1024 counts on lmkd,
+         which ends nothing here. Two empty ones stay for what is asked again at once (a provider, a bound service). -->
+    <integer name="config_customizedMaxCachedProcesses">4</integer>
 </resources>
