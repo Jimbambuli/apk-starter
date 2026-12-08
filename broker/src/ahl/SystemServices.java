@@ -285,6 +285,8 @@ final class SystemServices {
         // There is no home activity whose first idle ends the boot (ActivityTaskSupervisor.checkFinishBootingLocked ->
         // AMS.postFinishBooting): AMS' entry of that path, once its boot animation counts as done. finishBooting gives phase
         // 1000 and unlocks user 0 (no credential, vold reports its storage unlocked: StandIns.Vold)
+        // AHL: the product's upgrade steps of the settings of a world set up with an earlier version (ahl.SettingsUpgrade)
+        steps.put("settingsupgrade", () -> SettingsUpgrade.run(ctx));
         steps.put("boot", () -> {
             // The world starts with the app the user opens, not once a day as a device boots: ActivityManagerService ends
             // the processes over its limit of cached ones (config_customizedMaxCachedProcesses, the product's overlay)
@@ -299,7 +301,8 @@ final class SystemServices {
             m.setAccessible(true);
             m.invoke(ams);
         });
-        // AHL: Android's display follows the desktop session (idle, screen saver, locked), PowerManagerService's goToSleep and wakeUp
+        // AHL: Android's display follows the desktop session (idle, screen saver, locked, the machine's sleep), PowerManagerService's
+        // goToSleep and wakeUp; while Android keeps its display on, the desktop does not go idle
         steps.put("desktopidle", () -> DesktopIdle.start(ctx));
         return steps;
     }
