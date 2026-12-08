@@ -36,7 +36,7 @@ setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$
     sleep 0.1; done
   kill $w; wait $w' > $O/broker.log 2>&1 & BW=$!
 for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
-export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
+export AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 300 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 maps() { : > $O/maps-$1; for i in $(seq 100); do [ -e $O/maps-$1.txt ] && break; sleep 0.1; done; }
 declare -A PK=([hello]=io.github.jimbambuli.ahl.hello [work]=io.github.jimbambuli.ahl.work)

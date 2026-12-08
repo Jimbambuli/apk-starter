@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
  *   remove-all [-k]   every app the user installed
  *   uninstall [-k] PACKAGE   -k: its data stays (DELETE_KEEP_DATA) | clear PACKAGE | list [-3 | -t]
  *   start PACKAGE [URI] [-- INTENT-ARGS]   URI: the link (VIEW); INTENT-ARGS as those of `am start` (Intent.parseCommandArgs)
- *   shortcut PACKAGE ID   starts a shortcut of the app (the desktop entry of one the starter pinned)
  *   grant|revoke PACKAGE PERMISSION | grant|revoke --all-permissions PACKAGE
  *   setup aurora|microg   the starter app, to set it up
  *   config get PACKAGE | put PACKAGE KEY [VALUE] | once PACKAGE KEY VALUE... | menu PACKAGE on|off   (AppConfig)
@@ -29,7 +28,7 @@ import java.util.concurrent.TimeUnit;
  * Debugging (apk-starter-debug), as the shell's commands of the same names on Android:
  *   dumpsys SERVICE [ARGS]   Binder.dump of the broker's service (e.g. activity top, window windows)
  *   cmd SERVICE ARGS...      Binder.shellCommand of the broker's service (e.g. window dump-visible-window-views)
- *   instrument [-e KEY VALUE]... PACKAGE/RUNNER   as `am instrument -r -w` (Instrument)
+ *   instrument ARGS...       AOSP's `am instrument` (com.android.commands.am of /system/framework/am.jar)
  *   input tap X Y | input swipe X1 Y1 X2 Y2 [MS] | input keyevent KEY...   InputManager.injectInputEvent (InputShellCommand)
  */
 final class Shell {
@@ -79,6 +78,15 @@ final class Shell {
         }
         com.android.internal.appwidget.IAppWidgetService.Stub.asInterface(D.brokerSm.checkService("appwidget"))
                 .setBindAppWidgetPermission(pkg, user, op.equals("grantbind"));
+        return 0;
+    }
+
+    /** AOSP's am command in this process (its ServiceManager is the broker's): `am instrument ARGS`. */
+    static int instrument(String[] a) throws Exception {
+        ClassLoader am = new dalvik.system.PathClassLoader("/system/framework/am.jar", Shell.class.getClassLoader());
+        try { am.loadClass("com.android.commands.am.Am").getMethod("main", String[].class).invoke(null, (Object) a); }
+        catch (ClassNotFoundException e) { log("Error: no /system/framework/am.jar in the device world"); return 1; }
+        catch (java.lang.reflect.InvocationTargetException e) { if (e.getCause() instanceof Exception) throw (Exception) e.getCause(); throw e; }
         return 0;
     }
 
@@ -245,19 +253,12 @@ final class Shell {
                 int d = java.util.Arrays.asList(a).indexOf("--");
                 return start(pm, a[1], d != 2 && a.length > 2 ? a[2] : null, d > 0 ? java.util.Arrays.copyOfRange(a, d + 1, a.length) : new String[0]);
             }
-            case "shortcut": {   // a desktop entry of a pinned shortcut (ahl.Shortcuts): started as LauncherApps.startShortcut does
-                if (a.length != 3) { log("usage: shortcut PACKAGE ID"); return 2; }
-                android.content.pm.ILauncherApps l = android.content.pm.ILauncherApps.Stub.asInterface(D.brokerSm.checkService("launcherapps"));
-                if (l.startShortcut("com.android.shell", a[1], null, a[2], null, null, 0)) return 0;
-                log("Error: shortcut " + a[2] + " of " + a[1] + " not started"); return 1;
-            }
-            case "instrument": return Instrument.shell(a);
+            case "instrument": return instrument(a);
             case "shutdown":
                 try { android.os.IPowerManager.Stub.asInterface(D.brokerSm.checkService("power")).shutdown(false, a.length > 1 ? a[1] : "userrequested", false); }
                 catch (IllegalStateException e) { log("Error: " + e.getMessage()); return 1; }
                 return 0;
             case "dumpsys": case "cmd": {
-                // the broker's own service list (this process's ServiceManager answers "window" with a local stand-in)
                 android.os.IBinder b = a.length < 2 ? null : D.brokerSm.checkService(a[1]);
                 if (b == null) { log("Can't find service: " + (a.length < 2 ? "" : a[1])); return 1; }
                 String[] args = java.util.Arrays.copyOfRange(a, 2, a.length);
@@ -347,11 +348,8 @@ final class Shell {
             if (!put.isEmpty()) config("put", pkg, put);
             if (!once.isEmpty()) config("once", pkg, once);
         } catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
-        android.os.Bundle o = null;
-        String token = System.getenv("AHL_ACTIVATION");
-        if (token != null && !token.isEmpty()) { o = new android.os.Bundle(); o.putString(Am.ACTIVATION, token); }
         android.app.WaitResult w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
-                launch.getType(), null, null, 0, 0, null, o, 0);   // its type, as am start passes it
+                launch.getType(), null, null, 0, 0, null, null, 0);   // its type, as am start passes it
         if (w.result < 0) { log("Error: startActivity " + w.result); return 1; }
         if (w.result == android.app.ActivityManager.START_TASK_TO_FRONT) log("Warning: Activity not started, its current task has been brought to the front");
         if (w.result == android.app.ActivityManager.START_DELIVERED_TO_TOP) log("Warning: Activity not started, intent has been delivered to currently running top-most instance.");

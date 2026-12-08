@@ -16,95 +16,33 @@
 #          8 built for an old Android version, not confirmed
 #        apk-starter install [--allow-old-target] FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
-#        apk-starter shortcut PACKAGE ID   start a shortcut of the app (the entries of pinned shortcuts call this)
-#        (the broker ends by itself when nothing is left to do, ahl.Life)
+#        (the broker ends by itself when nothing is left to do, ahl.DeviceLife)
 #        apk-starter list | uninstall PACKAGE | clear PACKAGE (its data) | stop (end the broker and its apps) | debug [PACKAGE]
 #        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
-#        apk-starter boot                with the desktop session (ahl.Autostart): the broker, without a window
+#        apk-starter boot                the broker, without a window
 # The broker is never part of the command that starts it: natively a session of its own, in a Flatpak an instance of its
 # own (flatpak-spawn), which outlives the command's instance.
 # Data: AHL_HOME (default $XDG_DATA_HOME/ahl): reg/ (installed packages), apps/ (their data), broker/ (the broker's),
 # storage/ (shared storage), log/ (broker.log, PACKAGE.log ...), run/ (sockets, locks: nothing to keep); layout.sh.
-# The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (AHL_PULSE:
-# PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (AHL_INPUT: /dev/input), MIDI (AHL_MIDI: /dev/snd/seq), the camera (AHL_PIPEWIRE:
-# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (AHL_DESKTOP_DATA: $XDG_DATA_HOME, in a Flatpak "portal"), the entry that starts it with the
-# desktop session (AHL_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or AHL_TREE.
+# The broker gets from here what the Android world may use of the desktop, never more: PipeWire for the audio HAL
+# (AHL_PIPEWIRE: $XDG_RUNTIME_DIR/pipewire-0) and desktop entries (AHL_DESKTOP_DATA: $XDG_DATA_HOME, in a Flatpak "portal");
+# each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or AHL_TREE.
 set -e
 T=${AHL_TREE:-$(cd "$(dirname "$0")/.." && pwd)}; export AHL_TREE=$T   # for the broker command, which runs the resolved $AHL_B/apk-starter
 D=${XDG_DATA_HOME:-$HOME/.local/share}
 W=${AHL_HOME:-$D/ahl}; . $T/broker/layout.sh; ahl_layout $W
-export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$(readlink -f $T/broker)
-export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis) AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) AHL_WV=$(readlink -f $T/webview)
-[ -f $T/data/build.prop ] && export AHL_BUILD_PROPS="$(grep "^ro\.ahl\.build\.[a-z_]*=[^ ]*$" $T/data/build.prop | tr '\n' ' ')"   # what the tree is built from (bau)
+export AHL_B=$(readlink -f $T/broker) AHL_N=$(readlink -f $T/own)
 STARTER=io.github.jimbambuli.apkstarter VERSION=0.9.9 ALLOW_OLD=
 mkdir -p $AHL_REG $AHL_RUN $AHL_LOG
 
 running() { ! flock -n $W/broker.lock true; }
 
-# the system image's apps in the registry (as /system/priv-app): the starter (AHL_STARTER_APK or the tree's), file
-# picker and storage provider, permission dialogs, the SMS database (android.uid.phone), Telecom (android.uid.system), the carrier configurations
-# (CarrierConfig), the shell's package (android.uid.shell), MediaStore
-# (MediaProvider), DownloadManager (DownloadProvider), contacts and call log (ContactsProvider), the blocked numbers
-# (BlockedNumberProvider, android.uid.shared as ContactsProvider: "=PACKAGE" takes its uid), calendar (CalendarProvider),
-# the contacts and calendar apps (Contacts, Calendar), Credential Manager's selector (CredentialManager), the companion device dialogs (CompanionDeviceManager), the camera extensions' proxy
-# (CameraExtensionsProxy), the system's ringtone player (AhlRingtonePlayer), the WebView provider; privileged, fixed uids
-seed() {
-  local conf=$W/reg/packages.conf line pkg apk uid list l=() stamp old=
-  touch $conf
-  list=("$STARTER ${AHL_STARTER_APK:-$T/starter/apk-starter.apk} 10070"
-      "com.android.documentsui $T/system/priv-app/DocumentsUI.apk 10060"
-      "com.android.externalstorage $T/system/priv-app/ExternalStorageProvider.apk 10061"
-      "com.android.permissioncontroller $T/system/priv-app/PermissionController.apk 10062"
-      "com.android.intentresolver $T/system/priv-app/IntentResolver.apk 10063"
-      "com.android.providers.telephony $T/system/priv-app/TelephonyProvider.apk 1001"
-      "com.android.server.telecom $T/system/priv-app/Telecom.apk 1000"
-      "com.android.carrierconfig $T/system/priv-app/CarrierConfig.apk 10072"
-      "com.android.shell $T/system/priv-app/Shell.apk 2000"
-      "com.android.providers.media.module $T/system/priv-app/MediaProvider.apk 10065"
-      "com.android.providers.downloads $T/system/priv-app/DownloadProvider.apk 10066"
-      "com.android.providers.contacts $T/system/priv-app/ContactsProvider.apk 10067"
-      "com.android.providers.blockednumber $T/system/priv-app/BlockedNumberProvider.apk =com.android.providers.contacts"
-      "com.android.providers.calendar $T/system/priv-app/CalendarProvider.apk 10068"
-      "com.android.contacts $T/system/priv-app/Contacts.apk 10069"
-      "com.android.calendar $T/system/app/Calendar.apk 10071"
-      "com.android.credentialmanager $T/system/priv-app/CredentialManager.apk 10072"
-      "com.android.companiondevicemanager $T/system/app/CompanionDeviceManager.apk 10073"
-      "com.android.cameraextensions $T/system/app/CameraExtensionsProxy.apk 10074"
-      "io.github.jimbambuli.ahl.ringtoneplayer $T/system/priv-app/AhlRingtonePlayer.apk 10075"
-      "io.github.jimbambuli.apkstarter.desktop $T/broker/desktop.apk 10064"
-      "com.android.webview $T/webview/webview.apk 10050")
-  for line in "${list[@]}"; do read -r pkg apk uid <<< "$line"; l+=("$apk" $W/reg/$pkg/base.apk); done
-  # compared in full only when a file of either side is not what it was (or the version is another: a Flatpak's files have no times)
-  stamp() { version; stat -L -c '%n %s %Y %i' "${l[@]}" 2> /dev/null || true; }
-  stamp=$(stamp); [ -f $W/run/seed ] && old=$(< $W/run/seed)
-  for line in "${list[@]}"; do
-    read -r pkg apk uid <<< "$line"
-    [ -f "$apk" ] || continue
-    if [ "$stamp" != "$old" ]; then
-      mkdir -p $W/reg/$pkg
-      case $apk in
-        # 330 MB: not copied (box.sh AHL_WV: the tree's directory at this path in the sandboxes)
-        */webview.apk) [ -L $W/reg/$pkg/base.apk ] || { rm -f $W/reg/$pkg/base.apk; ln -s /system/webview/webview.apk $W/reg/$pkg/base.apk; };;
-        *) cmp -s "$apk" $W/reg/$pkg/base.apk || cp "$apk" $W/reg/$pkg/base.apk;;
-      esac
-    fi
-    if [[ $'\n'$(< $conf) != *$'\n'"$pkg "* ]]; then
-      case $uid in
-        =*) uid=$(awk -v p=${uid#=} '$1 == p {print $2}' $conf);;   # a shared user: the uid of the package it shares it with
-        *) while awk -v u=$uid '$2 == u {f=1} END {exit !f}' $conf; do uid=$((uid+1)); done;;   # a uid no package has
-      esac
-      [ -n "$uid" ] && echo "$pkg $uid priv" >> $conf
-    fi
-  done
-  [ "$stamp" = "$old" ] || stamp > $W/run/seed
-}
-
 # the installed version: the Flatpak's commit, natively the tree's components
-version() { if [ -f /.flatpak-info ]; then sed -n 's/^app-commit=//p' /.flatpak-info; else echo $AHL_A $AHL_S $AHL_B $AHL_J $AHL_N; fi; }
+version() { if [ -f /.flatpak-info ]; then sed -n 's/^app-commit=//p' /.flatpak-info; else cat $T/components.txt 2> /dev/null || echo $AHL_B; fi; }
 # is this the pid namespace of a Flatpak instance other than the caller's (its pid namespace: $1)?
 own_instance() { [ -f /.flatpak-info ] && [ "$(cat /proc/1/comm)" = bwrap ] && [ -n "$1" ] && [ "$(readlink /proc/self/ns/pid)" != "$1" ]; }
 
-# one start at a time. A new broker is not waited for: the command's client starts beside it (and waits for it: D.await),
+# one start at a time. A new broker is not waited for: the command's client starts beside it (and waits for it: box.sh am),
 # WAITER sees that it comes up
 WAITER=
 # a Unix socket's path has at most 107 bytes; the longest here: /run/zyg/UID/iso/UID.sock
@@ -115,7 +53,6 @@ start_broker_locked() {
   exec 9> $W/run/cmd.lock; flock -s 9   # held until this command ends: the broker stays; one that is ending ends first
   for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && { current && return 0; break; }; sleep 0.1; done   # starting, or ending
   rm -f $W/run/sock/shell.sock $W/run/shell/broker.sock $W/run/shell/failed   # of a broker that was killed
-  ahl_rotate $AHL_LOG/dexopt.log
   : > $AHL_LOG/broker.log
   local bp; launch
   export AHL_WAIT=1
@@ -139,7 +76,7 @@ launch() {
   fi
   bp=$!; disown
 }
-no_broker() { (failed 1 "$1") || true; tail -5 $AHL_LOG/broker.log >&2; touch $W/run/shell/failed; exit 1; }   # said before the client ends (D.await)
+no_broker() { (failed 1 "$1") || true; tail -5 $AHL_LOG/broker.log >&2; touch $W/run/shell/failed; exit 1; }   # said before the client ends (box.sh am)
 serving_or_failed() {
   local bp=$1 again=0
   mkdir -p $W/run/shell
@@ -147,7 +84,7 @@ serving_or_failed() {
     # flatpak-spawn only waits for the instance and holds this one open; KILL is not passed on
     [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $AHL_LOG/broker.log 2>/dev/null && { [ ! -f /.flatpak-info ] || kill -9 $bp 2>/dev/null || true; return 0; }
     # the instance was not even set up (jni/spawn.c --retry): again
-    if [ -f /.flatpak-info ] && ! kill -0 $bp 2>/dev/null && [ $again -lt 4 ] && grep -q '^error: ' $AHL_LOG/broker.log && ! grep -q dalvikvm64 $AHL_LOG/broker.log; then
+    if [ -f /.flatpak-info ] && ! kill -0 $bp 2>/dev/null && [ $again -lt 4 ] && grep -q '^error: ' $AHL_LOG/broker.log && ! grep -q '^D ' $AHL_LOG/broker.log; then
       again=$((again+1)); sleep 0.2; echo "apk-starter: again" >> $AHL_LOG/broker.log; launch; fi
     kill -0 $bp 2>/dev/null || no_broker "the Android services did not start, see $AHL_LOG/broker.log"
     sleep 0.1
@@ -169,26 +106,16 @@ current() {
 
 # the broker (start_broker): the lock is its own, held as long as it runs
 run_broker() {
-  seed
-  local p=${PULSE_SERVER#unix:} v; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native
-  [ -S "$p" ] && export AHL_PULSE=${AHL_PULSE-$p}
-  [ -d /dev/input ] && export AHL_INPUT=${AHL_INPUT-/dev/input}
-  [ -c /dev/snd/seq ] && export AHL_MIDI=${AHL_MIDI-/dev/snd/seq}
+  local v
   [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export AHL_PIPEWIRE=${AHL_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
   if [ -f /.flatpak-info ]; then v=portal; else v=$D; fi
   export AHL_DESKTOP_DATA=${AHL_DESKTOP_DATA-$v} AHL_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
-  if [ -f /.flatpak-info ]; then v=portal; else v=${XDG_CONFIG_HOME:-$HOME/.config}/autostart; fi
-  export AHL_AUTOSTART=${AHL_AUTOSTART-$v}
-  [ "${AHL_AUTOSTART#/}" = "$AHL_AUTOSTART" ] || mkdir -p "$AHL_AUTOSTART"
-  [ -e /dev/dri ] && export AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl}
-  for v in AHL_PULSE AHL_INPUT AHL_MIDI AHL_PIPEWIRE AHL_DESKTOP_DATA AHL_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
+  for v in AHL_PIPEWIRE AHL_DESKTOP_DATA; do [ -z "${!v}" ] && unset $v; done
   version > $W/run/version
-  # the broker in the device ART in the device world (AHL draft 7.1 §4, §18): in a Flatpak in this sandbox, natively in one of
+  # the broker in the device world (AHL draft 7.2 §4, §18): in a Flatpak in this sandbox, natively in one of
   # its own like it (world_sandbox)
   if [ -f /.flatpak-info ]; then bash $AHL_B/device-world.sh || true   # waited for: its sandbox ends with this process
   else world_sandbox || true; fi
-  # it never served: perhaps ART died of a damaged boot image (it only checks its headers); the next one makes a new one
-  grep -q 'broker: serving /' $AHL_LOG/broker.log || { v=${AHL_DEXOPT:-$W/run/ro/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
 }
 
 # Natively (development or AppImage mode, AHL draft 7.1 §6, §18) the device world gets a sandbox like the Flatpak's main
@@ -223,7 +150,7 @@ cmd() {   # its log: the last run of each command; 69: the broker ended meanwhil
 usage() { sed -n '/^# usage:/,/^#        (the broker/p' "$0" | sed '$d; s/^# \?//'; }
 wrong() { echo "apk-starter: $1" >&2; [ -n "$2" ] || usage >&2; exit 2; }
 # a start, with what this command says about it (ahl.Shell.launch)
-start_cmd() { AHL_ACTIVATION=$XDG_ACTIVATION_TOKEN AHL_START_SDK=$SDK AHL_START_SIZE=$SIZE AHL_START_DEBUG=$DEBUG cmd "$@"; }
+start_cmd() { AHL_START_SDK=$SDK AHL_START_SIZE=$SIZE AHL_START_DEBUG=$DEBUG cmd "$@"; }
 
 # install_files install|open FILE... [-- ARGS]: APK, its split APKs, or a bundle; the exit status says what failed
 install_files() {
@@ -332,7 +259,6 @@ case $1 in
     if own_instance "$2"; then kill -9 -1; fi;;
   boot) AHL_BOOT=1 start_broker; started;;
   ""|start) TELL=1; export AHL_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
-  shortcut) [ $# = 3 ] || wrong "shortcut PACKAGE ID"; start_broker; start_cmd shortcut "$2" "$3";;
   install) shift; [ "$1" != --allow-old-target ] || { ALLOW_OLD=1; shift; }; start_broker; install_files install "$@";;
   uninstall) start_broker; cmd uninstall "$2";;
   shell) start_broker; shift; cmd "$@";;

@@ -1,4 +1,4 @@
-/* setpriority() of every app process (in libahluid.so) and of the broker (libahlprio.so, with prio.c): one path for
+/* setpriority() of a glibc process of the Android world (libahlprio.so, with prio.c: the glibc HALs, box.sh hal): one path for
  * thread priorities (Process.setThreadPriority, Thread.setPriority's niceness, HandlerThread, native code). Lowering a
  * priority (a higher niceness) is the kernel's as before. A niceness below the thread's current one needs RLIMIT_NICE
  * (Android's init gives every process 40, a desktop 0) or CAP_SYS_NICE: where the kernel refuses it (EACCES), the

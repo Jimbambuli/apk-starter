@@ -258,12 +258,12 @@ final class SystemZygote {
             if (inet) pb.environment().put("AHL_APP_NET", "1"); else pb.environment().remove("AHL_APP_NET");
             if (z.sdk != null) { pb.environment().put("AHL_SDK", z.sdk); pb.environment().put("AHL_RELEASE", AppConfig.release(Integer.parseInt(z.sdk))); }
             else { pb.environment().remove("AHL_SDK"); pb.environment().remove("AHL_RELEASE"); }
-            pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(pkg)));
+            pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(D.logFile(pkg)));
             long t0 = System.nanoTime();
             z.process = pb.start();
             z.pid = pid(z.process);
             for (int i = 0; i < 300 && z.socket == null && z.process.isAlive(); i++) {
-                if (Zygote.FP) {   // its /dev/socket is SOCK.dev (box.sh appzygote), held open: a short socket path (108 bytes)
+                if (D.FP) {   // its /dev/socket is SOCK.dev (box.sh appzygote), held open: a short socket path (108 bytes)
                     java.io.File dev = new java.io.File(Broker.sockDir + "/" + uid + ".dev");
                     android.os.ParcelFileDescriptor dir = dev.isDirectory() ? android.os.ParcelFileDescriptor.open(dev, android.os.ParcelFileDescriptor.MODE_READ_ONLY) : null;
                     String s = dir == null ? null : "/proc/self/fd/" + dir.getFd() + "/zygote";

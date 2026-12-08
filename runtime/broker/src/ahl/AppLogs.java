@@ -12,12 +12,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The log of each app as a file of the desktop (AHL_LOG/PACKAGE.log, Zygote.log) on the device-ART path. There an app
+ * The log of each app as a file of the desktop (AHL_LOG/PACKAGE.log, D.logFile). An app
  * logs to logd as on a device (RuntimeInit sends System.out and System.err there, too); one logcat of the world follows
  * the app buffers (`-v threadtime`), and each line of an app process goes to the file of its package. The process is
  * told by its pid, as ahl.SystemZygote forked it or ActivityManagerService has it (getRunningAppProcesses): logd knows a writer by its credentials,
  * and an app's sandbox maps its uid only inside, so logd sees the desktop user's uid for every process of the world.
- * The user reads the file there, and the starter's open_logs and recordings take it from there, as on the host-ART path.
+ * The user reads the file there, and the starter's open_logs and recordings take it from there.
  * The lines of this process (system_server's: PackageManagerService, ActivityManagerService ...) go to AHL_LOG/system.log.
  */
 final class AppLogs {
@@ -63,7 +63,7 @@ final class AppLogs {
                 if (pkg.isEmpty()) continue;
                 OutputStream o = files.get(pkg);
                 try {
-                    if (o == null) files.put(pkg, o = new FileOutputStream(Zygote.log(pkg), true));
+                    if (o == null) files.put(pkg, o = new FileOutputStream(D.logFile(pkg), true));
                     o.write((l + "\n").getBytes(StandardCharsets.UTF_8));
                     o.flush();
                 } catch (IOException e) {

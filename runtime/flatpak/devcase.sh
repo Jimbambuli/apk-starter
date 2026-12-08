@@ -1,5 +1,5 @@
 #!/bin/bash
-# devcase.sh OUTDIR CASE: a case of the device-ART path in the installed Flatpak (FP_REF, default io.github.Jimbambuli.ApkStarter//test099),
+# devcase.sh OUTDIR CASE: a case in the installed Flatpak (FP_REF, default io.github.Jimbambuli.ApkStarter//test099),
 #   with the manifest's permissions, on the caller's (private) session bus with its own flatpak-portal: the broker as apk-starter
 #   starts it (broker/device-world.sh, AHL_HOME a short /tmp dir: socket paths), then devcase-in.sh's steps of CASE (AHL draft 7.2 §13, §18):
 #   zyg    hello installed through PackageManagerService, started through ActivityManagerService: AOSP's zygote in the app's portal

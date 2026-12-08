@@ -5,5 +5,5 @@ order=310
 files="appdrive.py gui.sh notifyd.py pid.sh"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-pid      # a process of an app with the broker's pid in the app's pid namespace gets no rights from it
-  if guard $O env bash $TREE/broker/pid.sh $TREE $O > $O.txt 2>&1; then echo "pid      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pid      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pid; fi
+  open_part pid || if guard $O env bash $TREE/broker/pid.sh $TREE $O > $O.txt 2>&1; then echo "pid      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pid      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pid; fi
 }

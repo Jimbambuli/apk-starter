@@ -21,8 +21,6 @@ import java.util.Map;
  * changes and calls to exported objects come back as oneway transactions to {@link #HOST} and go to ahl.Dbus's handlers.
  */
 final class DesktopBridge {
-    /** the device-ART broker: ahl.Dbus goes through the bridge */
-    static final boolean ON = System.getenv("AHL_DEVICE_ART") != null;
     static final String NAME = "ahl.desktop";
     private static final int ATTACH = 1;
     static final int CONNECT = 1, CLOSE = 2, CALL = 3, SUBSCRIBE = 4, UNSUBSCRIBE = 5, WATCH = 6, EXPORT = 7, UNEXPORT = 8,
@@ -86,7 +84,7 @@ final class DesktopBridge {
             // (device-world.sh: /system is a mount point for the broker, AHL_PATHS); a glibc process: no loader variables
             String bin = System.getenv("AHL_TREE") + "/device/host/bin/ahl_desktop_bridge";
             ProcessBuilder pb = new ProcessBuilder(bin, sock, System.getenv("AHL_B") + "/libahl_dbusbridge.so").redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log("desktop")));
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(D.logFile("desktop")));
             pb.environment().remove("LD_PRELOAD");
             pb.environment().remove("LD_LIBRARY_PATH");
             pb.environment().put("AHL_DESKTOP_TOKEN", token);

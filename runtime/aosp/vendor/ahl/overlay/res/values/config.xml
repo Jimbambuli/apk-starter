@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="default_root_uri" translatable="false">content://com.android.externalstorage.documents/root/primary</string>
-</resources>

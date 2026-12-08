@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * broker only asks them, through their own interfaces, whether anything is left to do. Nothing is left when
  * ActivityManagerService has no app process (persistent system apps aside: the system's own), no foreground service runs and
  * no alarm (AlarmManagerService) or job (JobScheduler) of an app falls due within WINDOW_MS. After IDLE_MS of that the broker
- * ends, unless a command holds cmd.lock (as Life.end) or the starter keeps it in the background (AppConfig). App processes end
+ * ends, unless a command holds cmd.lock or the starter keeps it in the background (AppConfig). App processes end
  * as AMS ends them (ProcessList). Alarms and jobs that fall due after the end wait for the next start of the broker.
  */
 final class DeviceLife {
@@ -146,16 +146,20 @@ final class DeviceLife {
         } finally { android.system.Os.close(fd); }
     }
 
-    /** Nothing left to do: as Life.end, a command that holds cmd.lock keeps the broker; checked again at the next poll. */
+    /** Nothing left to do: a command that holds cmd.lock (box.sh am) keeps the broker; checked again at the next poll. */
     private static void end() {
-        int l = Life.nLock(System.getenv("AHL_RUN") + "/cmd.lock");
+        int l = nLock(System.getenv("AHL_RUN") + "/cmd.lock");
         if (l < 0) return;
         D.log("broker: nothing to do for " + IDLE_MS / 1000 + " s, ends");
         String bridge = Broker.sockDir + "/desktop.sock";   // the desktop bridge's (DesktopBridge), beside the shell's
         Rpc.stop(bridge);
         new java.io.File(bridge).delete();
-        Life.halt();
+        new java.io.File(Broker.SHELL).delete();
+        Rpc.stop(Broker.sockDir + "/shell.sock");
+        Runtime.getRuntime().halt(0);
     }
+    /** flock(LOCK_EX | LOCK_NB) on the file: its descriptor, or -1 (jni/lock_device.c) */
+    private static native int nLock(String path);
 
     /** protobuf's wire format, as far as reading the dump goes */
     private static final class Proto {

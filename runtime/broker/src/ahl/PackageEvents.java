@@ -7,7 +7,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 
 /**
- * What the desktop side does when the unchanged PackageManager installs or removes an app (device-ART path), as a launcher
+ * What the desktop side does when the unchanged PackageManager installs or removes an app, as a launcher
  * does it on a device: a receiver of PACKAGE_ADDED and PACKAGE_REMOVED (all users) writes or removes the app's desktop entry
  * (DesktopEntries) and logs the installation with its installer (getInstallSourceInfo). On its own thread: the entry's icon
  * is drawn there.

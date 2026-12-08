@@ -6,7 +6,7 @@ files="appdrive.py gui.sh notifyd.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-arm64    # the same app installed with --abi arm64-v8a: its arm64 library through Digitalis
   # ... and its Vulkan test on a SurfaceView (NDK Vulkan from arm64 code: Berberis proxy -> libahl_vulkan -> Mesa)
-  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "abi=arm64-v8a" \
+  open_part arm64 || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "abi=arm64-v8a" \
       "click:Vulkan=>HELLO vulkan .* 30 frames" > $O.txt 2>&1 \
       && grep -q 'HELLO native arm64 via snprintf add 42 dir /data/app-lib/io.github.jimbambuli.ahl.hello/arm64' $O/app.log
   then echo "arm64    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "arm64    FAILED ($O.txt)"; grep -a 'HELLO native\|nbshim\|berberis' $O/app.log | head; failed arm64; fi

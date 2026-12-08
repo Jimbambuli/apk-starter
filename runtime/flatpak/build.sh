@@ -9,13 +9,13 @@
 #   and committed again; default WORK/state and WORK/repo); FB_NO_INSTALL=1: only the repo, not the user installation (the bundle or a pull from the repo delivers it)
 set -e
 T=$(readlink -f $1); WK=$(mkdir -p $2 && readlink -f $2); BR=${3:-master}; F=$(cd $(dirname $0) && pwd -P); ID=io.github.Jimbambuli.ApkStarter
-for d in art system broker java own webview bionic digitalis data device venus; do [ -d $T/$d ] || { echo "tree: $d missing"; exit 2; }; done
+for d in broker own webview data device venus; do [ -d $T/$d ] || { echo "tree: $d missing"; exit 2; }; done
 C=$WK/tree; [ "$T" != "$C" ] || { echo "tree: not WORK/tree itself"; exit 2; }; rm -rf $C; mkdir -p $C
 for e in $T/*; do n=${e##*/}; if [ -d $e ]; then mkdir -p $C/$n && cp -a --reflink=auto $(readlink -f $e)/. $C/$n/; else cp -L $e $C/$n; fi; done
 [ -n "$FB_STARTER" ] && mkdir -p $C/starter && cp $FB_STARTER $C/starter/apk-starter.apk
 INST=--install; [ -n "$FB_NO_INSTALL" ] && INST=
 S=$WK/stage; mkdir -p $S/src; ST=${FB_STATE:-$WK/state}; RP=${FB_REPO:-$WK/repo}; mkdir -p $ST
-cp $F/$ID.yml $F/$ID.metainfo.xml $F/$ID.desktop $F/$ID.svg $S/; cp $F/src/mkroot.sh $F/src/hostlibs.sh $F/src/apk-starter.sh $F/src/ahl-box.sh $S/src/
+cp $F/$ID.yml $F/$ID.metainfo.xml $F/$ID.desktop $F/$ID.svg $S/; cp $F/src/hostlibs.sh $F/src/apk-starter.sh $F/src/ahl-box.sh $S/src/
 ln -sfn $C $S/tree
 # flatpak-builder from the distribution, else Flathub's org.flatpak.Builder (flatpak install --user flathub org.flatpak.Builder; no package needed)
 # the Builder app has a user installation of its own (its XDG_DATA_HOME): it is pointed to the user's, where the Sdk and the Platform are

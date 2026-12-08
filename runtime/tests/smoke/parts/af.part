@@ -5,5 +5,5 @@ order=380
 files="af.sh appdrive.py gui.sh notifyd.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-af       # autofill and Credential Manager (AOSP's AutofillManagerService, CredentialManagerService)
-  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/af.sh $TREE $O > $O.txt 2>&1; then echo "af       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "af       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed af; fi
+  open_part af || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/af.sh $TREE $O > $O.txt 2>&1; then echo "af       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "af       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed af; fi
 }
