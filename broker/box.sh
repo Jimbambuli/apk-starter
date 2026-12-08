@@ -87,6 +87,10 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   sd=; if [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_SOCKETS" ]; then sv=$(basename $sock .sock); sd=$DW/socket/init-${sv#hal-}
     [ -z "$IN" ] && { mkdir -p $sd; for n in $AHL_HAL_SOCKETS; do ln -sfn ${sd##*/}/$n $DW/socket/$n; done; }; fi
   hn=(); [ $role = hal ] && [ -n "$AHL_HAL_NET" ] && hn=(--share-net)
+  # the environment init gives every service: init.environ.rc's exports and the class paths (derive_classpath; artd checks
+  # BOOTCLASSPATH and DEX2OATBOOTCLASSPATH, file_utils.cc)
+  ie=(); [ $role = hal ] && [ -n "$DW" ] && for f in $DV/init.environ.rc $DW/classpath.env; do
+    while read -r k n v; do [ "$k" = export ] && ie+=("$n=$v"); done < $f; done
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev); [ -n "$sd" ] && hb+=(--bind $sd /dev/socket)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
@@ -98,6 +102,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     [ -n "$VS" ] && hb+=(--bind $VS/vtest /dev/socket/venus)
+    for v in "${ie[@]}"; do hb+=(--setenv "${v%%=*}" "${v#*=}"); done
     exec bwrap --die-with-parent --new-session --unshare-all "${hn[@]}" --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --forward-fd=200); [ -n "${hn[*]}" ] || fs+=(--no-network); [ -n "$sd" ] && fs+=(--sandbox-expose-path=$sd)
@@ -124,7 +129,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
   [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
-  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
+  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
   wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
 fi
