@@ -7,6 +7,9 @@
 #    PackageInstaller session) and starts it through the unchanged ActivityManagerService (cmd activity start-activity):
 #    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), the app's own zygote forks it (today's app process,
 #    host ART), its ActivityThread attaches to AMS and the activity reaches onResume;
+#  - fonts: the app mod (tests/apps/modtest), started the same way, gets the system font map of the unchanged
+#    FontManagerService with bindApplication: it opens the few fonts it draws with (CJK, emoji, Arabic, Thai through the
+#    fallback of fonts.xml/font_fallback.xml, serif and monospace families) and cannot write the map;
 #  - the starter app (its stand-in) is a privileged app of /product the PackageManager scanned (broker/device-world.sh);
 #  - the shell's config sets and reads an app's settings through the provider of the system package AhlAppConfig, which
 #    the unchanged ActivityManager installed in the broker (installSystemProviders) and which hands the call to ahl.app_config;
@@ -34,26 +37,32 @@ for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kil
 export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
+sh package install -S $(stat -c %s $B/mod.apk) < $B/mod.apk >> $O/install.txt 2>&1
 sh package list packages > $O/packages.txt 2>&1
 sh package list packages -f io.github.jimbambuli.apkstarter > $O/starter.txt 2>&1; sh package dump io.github.jimbambuli.apkstarter | grep -a -m1 'privateFlags=' >> $O/starter.txt 2>&1
 sh activity start-activity -W -n io.github.jimbambuli.ahl.hello/.Main > $O/start.txt 2>&1
 for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log && break; sleep 0.1; done
 grep -rhs 'HELLO on' $H/log > $O/hello.txt
+sh activity start-activity -W -n io.github.jimbambuli.ahl.mod/.Main > $O/start-mod.txt 2>&1   # its checks 1.5 s after onCreate
+for i in $(seq 300); do grep -rqs 'MOD font map' $H/log && break; sleep 0.1; done
+grep -rhs 'MOD font' $H/log > $O/fonts.txt
 # the starter's settings of an app (the shell's config: AMS -> AhlAppConfig's provider -> ahl.app_config)
 timeout 120 bash $B/box.sh am cmd config put io.github.jimbambuli.ahl.hello sdk 34 > $O/config.txt 2>&1
 timeout 120 bash $B/box.sh am cmd config get io.github.jimbambuli.ahl.hello >> $O/config.txt 2>&1
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 grep -v '^#' $B/system-services.txt | awk '$1 == "step" {print $2}' > $O/list.txt
 # a failed step or install: the broker's threads (ART's dump on SIGQUIT goes to the log), for the cause
-{ grep -q ' FAILED ' $O/steps.txt || ! grep -q '^Success' $O/install.txt; } && pkill -QUIT -s $BW -f 'ahl.D broker' && sleep 3
+{ grep -q ' FAILED ' $O/steps.txt || [ "$(grep -c '^Success' $O/install.txt)" != 2 ]; } && pkill -QUIT -s $BW -f 'ahl.D broker' && sleep 3
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 chk "the broker serves in the device ART after the list's steps" "grep -q 'broker: serving /' $O/broker.log && grep -q 'system services: [0-9]* steps after' $O/broker.log"
 chk "every step of the list ran, in its order" "[ \"\$(cut -d' ' -f1 $O/steps.txt)\" = \"\$(cat $O/list.txt)\" ]"
 chk "no step failed" "! grep -q ' FAILED ' $O/steps.txt"
-chk "the shell installs the app through PackageManagerService" "grep -q '^Success' $O/install.txt && grep -qx 'package:io.github.jimbambuli.ahl.hello' $O/packages.txt"
+chk "the shell installs the apps through PackageManagerService" "[ \$(grep -c '^Success' $O/install.txt) = 2 ] && grep -qx 'package:io.github.jimbambuli.ahl.hello' $O/packages.txt && grep -qx 'package:io.github.jimbambuli.ahl.mod' $O/packages.txt"
 chk "the starter app is a privileged app of /product" "grep -qx 'package:/product/priv-app/ApkStarter/ApkStarter.apk=io.github.jimbambuli.apkstarter' $O/starter.txt && grep -q 'PRIVILEGED' $O/starter.txt"
 chk "ActivityManagerService starts its process through AHL's zygote socket" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked' $O/broker.log"
 chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
+chk "fonts: the app opens few fonts, all there through the fallback (FontManagerService's map)" "grep -q 'MOD fonts few glyphs true true true true true serif true mono true cjk true' $O/fonts.txt"
+chk "... the system font map is nobody's to write" "grep -q 'MOD font map refused' $O/fonts.txt"
 chk "an app's settings through the system process' provider (AhlAppConfig, ahl.app_config)" "grep -qx 'sdk=34' $O/config.txt && grep -qx 'label=.*' $O/config.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
