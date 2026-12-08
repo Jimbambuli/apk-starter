@@ -7,6 +7,9 @@
 app_process libandroid_servers libalarm_jni libmedia_jni libvintf_jni libwebviewchromium_loader libsoundpool libaudioeffect_jni libfdtrack aconfigd-system framework-minus-apex framework-res services ext framework-graphics.impl framework-location.impl
 telephony-common voip-common ims-common framework-ondeviceintelligence-platform.impl com.android.location.provider.impl
 com.android.virt SettingsProvider PackageInstaller ExtShared Shell ModuleMetadata
+# the WebView provider (AOSP's prebuilt Chromium WebView of the device build, product app) and the feature that has the
+# system start WebViewUpdateService and apps use a WebView (SystemServer, WebViewFactory.isWebViewSupported)
+webview android.software.webview.prebuilt.xml
 # the starter's settings of an app: the provider of the system process that hands its calls to the broker (aosp/vendor/ahl/appconfig)
 AhlAppConfig
 platform.xml privapp-permissions-platform.xml framework-sysconfig.xml init.environ.rc linker libahl_d_rt_device
