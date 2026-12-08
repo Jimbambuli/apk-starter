@@ -17,10 +17,13 @@ render_server() {
       $vn/bin/virgl_test_server --venus --socket-path=vtest > $d/server.log 2>&1 &
   else
     # it ends with the process that started it (the service's or app's spawn, the init role): spawn holds fd 200's other end
-    # (jni/spawn.c --retry) and dies with its parent; the portal's --watch-bus alone misses a sandbox whose bus ends first
+    # (jni/spawn.c --retry) and dies with its parent; the portal's --watch-bus alone misses a sandbox whose bus ends first.
+    # Every process of the sub-sandbox ends with its shell (kill -1 in its own pid namespace): the portal's --watch-bus
+    # signals the shell alone, and the server outlived it (FLAT2 f1)
     $AHL_TREE/broker/spawn - - --retry flatpak-spawn --sandbox --watch-bus --no-network --sandbox-flag=share-gpu --forward-fd=200 \
       --sandbox-expose-path=$d --sandbox-expose-path=$vc $(printf -- '--env=%s ' "${ve[@]}") /bin/bash -c "echo >&200; cd $d
-        $vn/bin/virgl_test_server --venus --socket-path=vtest 200>&- & s=\$!; read -r -u 200 & r=\$!; wait -n; kill -KILL \$s \$r" > $d/server.log 2>&1 &
+        trap 'kill -KILL -1' EXIT INT TERM HUP; $AHL_TREE/broker/spawn - - $vn/bin/virgl_test_server --venus --socket-path=vtest 200>&- &
+        read -r -u 200 & wait -n" > $d/server.log 2>&1 &
   fi
   for i in $(seq 100); do [ -S $d/vtest ] && return 0; sleep 0.05; done
   echo "render server $d: no socket: $(tail -3 $d/server.log)" >&2; return 1

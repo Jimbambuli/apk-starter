@@ -7,10 +7,16 @@
 #   net    systest's step net on a fake NetworkManager (tests/smoke/nmfake.py) as the system bus: DnsResolver in ahl_resolv, https
 #   web    the WebView test app: AOSP's WebView provider, its renderer an isolated process of the app
 #   dex    hello's install dexopt by artd (dex2oat), its odex/vdex
-#   audio  audioserver, AudioService and the audio HAL on a private PipeWire (AHL_PIPEWIRE), an app's bus
+#   audio  audioserver, AudioService and the audio HAL on a private PipeWire (AHL_PIPEWIRE), an app's bus, its AudioTrack
+#          plays (systest's step audio) through its own node of the PipeWire graph
+#   starter the real starter app as the world's privileged app of /product (the Flatpak's, or FP_STARTER_APK): the
+#          PackageManagerService comes up beside AOSP's PackageInstaller, the starter holds the role HOME
 #   Results OUTDIR/summary.txt; exit 0 if all checks hold. Every process of the Flatpak must have ended afterwards.
+#   env FP_APKS: the test apps (the broker directory of the bau tree the Flatpak was built from; the product has none of them)
 O=$(mkdir -p $1 && readlink -f $1); C=$2; F=$(cd $(dirname $0) && pwd -P); S=$F/../tests/smoke
 REF=${FP_REF:-io.github.Jimbambuli.ApkStarter//test099}; ID=${REF%//*} BR=${REF#*//}
+mkdir -p $O/apk; for a in hello systest web ststarter; do cp ${FP_APKS:?the test apps}/$a.apk $O/apk/ || exit 2; done
+[ -n "$FP_STARTER_APK" ] && cp $FP_STARTER_APK $O/apk/starter.apk
 cp $F/devcase-in.sh $O/in.sh; HT=$(mktemp -d /tmp/ahl-dev.XXXXXX)
 t0=$(date +%s)
 timeout -k 5 ${FMAX:-400} dbus-run-session -- bash -c '
@@ -52,12 +58,13 @@ case $C in
     chk "the app resolves names (InetAddress, the network's, DnsResolver)" "grep -q 'SYS net dns example.org -> [1-9][0-9]* addresses' $O/app.txt && grep -q 'SYS net dns via network [1-9][0-9]* addresses' $O/app.txt"
     chk "the app fetches https://example.org/ with 200" "grep -q 'SYS net https https://example.org/ -> 200 ' $O/app.txt";;
   audio)
-    U=$(grep -o 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]*' $O/broker.log | head -1 | awk '{print $NF}')
+    U=$(grep -o 'system zygote: io.github.jimbambuli.ahl.systest uid [0-9]*' $O/broker.log | head -1 | awk '{print $NF}')
     chk "audioserver starts as a native service of the list (uid audioserver)" "grep -q 'hals: started audioserver (/system/bin/audioserver) as uid 1041' $O/broker.log"
     chk "AudioService runs as the list's step audio, no stand-in audio" "grep -q 'system services: step audio ok' $O/broker.log && ! grep -q 'stand-in: audio ' $O/broker.log"
     chk "audioserver reaches the audio HAL on the private PipeWire (its modules)" "grep -q 'hals: started vendor.audio-hal-ahl' $O/broker.log && grep -q 'IModule/default added by uid 1041' $O/broker.log"
-    chk "the audio HAL is a client of the private PipeWire" "grep -q 'ahl_audio_hal' $O/pwdump.json"
-    chk "an app's uid gets a bus of the HAL (AOSP's dynamic audio policy, ahl.AppAudio)" "grep -q 'app audio: uid [0-9]* on bus[0-9]*' $O/broker.log && grep -q 'setVendorParameters: bus[0-9]* is app uid' $O/log/vendor.audio-hal-ahl.log";;
+    chk "the app's uid gets a bus of the HAL (AOSP's dynamic audio policy, ahl.AppAudio)" "[ -n '$U' ] && grep -q 'app audio: uid $U on bus[0-9]*' $O/broker.log && grep -q 'setVendorParameters: bus[0-9]* is app uid $U' $O/log/vendor.audio-hal-ahl.log"
+    chk "the app's AudioTrack plays (1.5 s written, its head moved)" "grep -qE 'SYS audio track wrote 72000 head [1-9]' $O/app.txt"
+    chk "while it plays, the app's own PipeWire node android.app.UID" "[ -n '$U' ] && grep -q '\"node.name\": \"android.app.$U\"' $O/pwdump.json";;
   web)
     chk "the provider is AOSP's WebView of /product" "grep -qx 'package:/product/app/webview/webview.apk=com.android.webview' $O/provider.txt"
     chk "the shell installs the app through PackageManagerService" "grep -q '^Success' $O/install.txt"
@@ -66,6 +73,10 @@ case $C in
     chk "the page is drawn (its background colour)" "grep -q 'WEB pixels .* background #e0f2f1' $O/web.txt"
     chk "the renderer is an isolated process of the app, forked by its zygote for the WebView zygote" "grep -q 'system zygote: com.android.webview:sandboxed_process0:[^ ]* isolated uid 99[0-9]* of io.github' $O/broker.log"
     chk "the provider's own process runs (its services)" "grep -q 'system zygote: com.android.webview:webview_service uid [0-9]* seq [0-9]* forked by AOSP.s zygote' $O/broker.log";;
+  starter)
+    chk "the PackageManagerService comes up with the starter app (one uninstaller: AOSP's PackageInstaller)" "grep -q 'system services: step pms ok' $O/broker.log"
+    chk "every step of the system services ok" "grep -q 'system services: step' $O/broker.log && ! grep -q 'system services: step .* FAILED' $O/broker.log"
+    chk "the starter app holds the role HOME" "grep -aq 'role holder, package: io.github.jimbambuli.apkstarter, role: android.app.role.HOME' $O/logcat.txt";;
   dex)
     chk "hello: installed through PackageManagerService" "grep -q '^Success' $O/install-hello.txt"
     chk "hello: its code next to the APK (oat/x86_64/base.odex, base.vdex)" "grep -q '/oat/x86_64/base.odex [1-9]' $O/oat-hello.txt && grep -q '/oat/x86_64/base.vdex [1-9]' $O/oat-hello.txt"
