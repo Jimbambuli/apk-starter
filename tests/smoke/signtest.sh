@@ -17,12 +17,14 @@ apk() { ls $REG/*/$P-*/base.apk 2> /dev/null | head -1; }   # where PackageManag
 again() { $CLI stop > /dev/null 2>&1; S=$(new $SYS); $CLI --list > $O/list.txt 2>&1; cp $SYS $O/system-$1.log; }
 listed() { grep -q "^$P" $O/list.txt; }
 collected() { since $SYS $S | grep -q "/$P-[^ ]* changed; collecting certs"; }
-deleted() { since $SYS $S | grep -q "Deleting invalid package at .*/$P-"; }
+# InstallPackageHelper names the directory it scanned and deletes: the one /data/app/~~X that holds PACKAGE-Y
+deleted() { local d=${A%/*/base.apk}; d=${d%/*}; since $SYS $S | grep -qF "Deleting invalid package at /data/app/${d##*/}"; }
 dump() { $CLI shell dumpsys package $P > $O/dump.txt 2>&1; }
 $CLI --install $SA/st.apk > $O/install.txt 2>&1; A=$(apk)
 chk "installed, its signer recorded" 'grep -qx Success $O/install.txt && [ -n "$A" ] && dump && grep -q "signatures:\[[0-9a-f]\{8\}" $O/dump.txt && grep -q "versionCode=1 " $O/dump.txt'
 again 1; chk "not again while its file stays" 'listed && ! collected'
-# (APEXes are left out: the world decompresses them at each start, /system/apex/decompressed, so their files are new each time)
+# (APEXes are left out: PackageManager keeps no setting of an APEX in packages.xml, Settings.writeLPr, so it collects their
+# certificates at every start, as on a device)
 chk "no system app is verified again" '! since $SYS $S | grep -v "\.apex changed" | grep -q "^.* /\(system\|product\|vendor\)/.* changed; collecting certs"'
 touch $A; again 2; chk "another modification time: verified" 'listed && collected'
 again 3; chk "... once" 'listed && ! collected'
