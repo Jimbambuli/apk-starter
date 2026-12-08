@@ -50,11 +50,15 @@ AL=$WL/$P.log
 # the first decoder by type holds its last frame on the SurfaceView: the screenshot, then the app goes on
 waitfor 'MEDIA surface c2[^ ]* holding the last frame' 240 && sleep 0.5
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1; touch $M/shot-done
-# AVSYNC measurement: the clocks of the machine, and every process whose time namespace is not the machine's (offsets)
+# the clocks of the machine, and every process whose time namespace is not the machine's (none: the world's clocks are the
+# machine's; the app writes its own at the MediaCodec + AudioTrack player)
 { echo "host $(python3 -I -c 'import time; print("wall", time.time_ns() // 1000000, "ms monotonic", time.monotonic_ns(), "ns boottime", time.clock_gettime_ns(time.CLOCK_BOOTTIME), "ns")') zone $(readlink /etc/localtime | sed "s,.*zoneinfo/,,") TZ=${TZ:-}"
   for p in /proc/[0-9]*; do [ "$(readlink $p/ns/time 2>/dev/null)" = "$(readlink /proc/self/ns/time)" ] || [ ! -r $p/ns/time ] || echo "$(cat $p/comm) $(tr '\n' ' ' < $p/timens_offsets)"; done; } > $O/clocks.txt 2>&1
+# while the MediaCodec + AudioTrack player plays: the sound server's quantum per node (QUANT), AudioFlinger's threads
+# after it (HAL frame count, timestamp stats)
+waitfor 'MEDIA avplayer c2' 300 && timeout 10 pw-top -b -n 3 > $O/pw-top.txt 2>&1
+waitfor 'MEDIA avplayer shown' 60 && dumpsys media.audio_flinger > $O/audioflinger.txt 2>&1
 waitfor 'MEDIA done' 300
-dumpsys media.audio_flinger > $O/audioflinger.txt 2>&1   # AVSYNC measurement
 kill $REC $HS; wait $REC $HS 2>/dev/null
 cp $AL $O/app.log; mkdir -p $O/files; cp $M/*.mp4 $M/*.bin $O/files/ 2>/dev/null; rm -f $O/files/perf-*
 world_stop
@@ -125,6 +129,8 @@ chk "MediaPlayer plays the file on the SurfaceView to its end" "grep -q 'MEDIA p
 chk "MediaPlayer plays an http source to its end: mediaserver reads through the app's IMediaHTTPService and IMediaHTTPConnection over the RPC binder (frameworks-native-0027)" "grep -q 'MEDIA http prepared duration 3[0-9][0-9][0-9] video 640x480' $AL && grep -q 'MEDIA http completed true' $AL && grep -q 'GET /quad.mp4' $O/http.log"
 chk "MediaRecorder records the app's Surface (H.264 in MP4); its maximal duration comes back to the app (IMediaRecorderClient over the RPC binder, frameworks-native-0027)" "grep -q 'MEDIA recorder max duration reached true' $AL && grep -qE 'REC h264,[1-9][0-9]' $O/files.txt"
 chk "the MediaCodec + AudioTrack player shows the video by the audio clock" "grep -q 'MEDIA avplayer shown [5-9][0-9] ' $AL"
+Z=$(sed -n 's/.* zone \([^ ]*\) TZ=.*/\1/p' $O/clocks.txt)
+chk "the system's time zone is the desktop's (${Z:-?}), the world's clocks are the machine's (no time namespace)" "[ -n '$Z' ] && grep -q 'MEDIA avsync clocks .* zone $Z ' $AL && [ \$(wc -l < $O/clocks.txt) = 1 ]"
 chk "both are heard in the private PipeWire's sink: 520 Hz, then 780 Hz" "grep -q 'OUT .*520Hz.*780Hz' $O/check.txt"
 grep -oE 'MEDIA perf c2.*' $AL | awk '{ for (i = 1; i <= NF; i++) if ($i == "frames") f = $(i + 1); else if ($i == "wall") w = $(i + 1)
   printf "time   1080p60 %s on the Surface at full speed: %.2f ms per frame (%s)\n", $3, w / (f ? f : 1), $0 }' >> $O/times.txt
