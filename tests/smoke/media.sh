@@ -50,6 +50,9 @@ AL=$WL/$P.log
 # the first decoder by type holds its last frame on the SurfaceView: the screenshot, then the app goes on
 waitfor 'MEDIA surface c2[^ ]* holding the last frame' 240 && sleep 0.5
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1; touch $M/shot-done
+# AVSYNC measurement: the clocks of the machine, and every process whose time namespace is not the machine's (offsets)
+{ echo "host $(python3 -I -c 'import time; print("wall", time.time_ns() // 1000000, "ms monotonic", time.monotonic_ns(), "ns boottime", time.clock_gettime_ns(time.CLOCK_BOOTTIME), "ns")') zone $(readlink /etc/localtime | sed "s,.*zoneinfo/,,") TZ=${TZ:-}"
+  for p in /proc/[0-9]*; do [ "$(readlink $p/ns/time 2>/dev/null)" = "$(readlink /proc/self/ns/time)" ] || [ ! -r $p/ns/time ] || echo "$(cat $p/comm) $(tr '\n' ' ' < $p/timens_offsets)"; done; } > $O/clocks.txt 2>&1
 waitfor 'MEDIA done' 300
 dumpsys media.audio_flinger > $O/audioflinger.txt 2>&1   # AVSYNC measurement
 kill $REC $HS; wait $REC $HS 2>/dev/null

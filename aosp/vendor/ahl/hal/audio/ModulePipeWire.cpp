@@ -55,6 +55,11 @@ ndk::ScopedAStatus ModulePipeWire::calculateBufferSizeFrames(const AudioFormatDe
         *bufferSizeFrames = sampleRateHz / 2;   // 1/2 of a second
         return ndk::ScopedAStatus::ok();
     }
+    // PCM: one period of the sound server, in whole mixer bursts of 16 frames (as Module rounds)
+    if (const int32_t frames = soundServerPeriodFrames(sampleRateHz); format.type == AudioFormatType::PCM && frames > 0) {
+        *bufferSizeFrames = (frames + 15) & ~15;
+        return ndk::ScopedAStatus::ok();
+    }
     return Module::calculateBufferSizeFrames(format, latencyMs, sampleRateHz, bufferSizeFrames);
 }
 
@@ -97,15 +102,16 @@ ndk::ScopedAStatus ModulePipeWire::createMmapBuffer(const AudioPortConfig& portC
     return ndk::ScopedAStatus::ok();
 }
 
-// The period of a stream: the buffer AudioFlinger's mixer writes per cycle, and with it the step of an AudioTrack's position.
-// ModulePrimary takes 85 ms for a virtual device without a clock of its own; here the sound server paces the stream (its
-// transfer waits for the graph), as a sound card does, so the period is that of a hardware output: 20 ms, AudioFlinger's
-// normal sink buffer (kMinNormalSinkBufferSizeMs), which Module rounds to 1024 frames at 44.1 and 48 kHz, PipeWire's
-// default quantum. With 85 ms (4096 frames) an app's audio clock advanced in steps of 170 to 210 ms.
+// The period of a stream (the buffer AudioFlinger's mixer writes per cycle, the step of an AudioTrack's position) is the
+// sound server's: its graph's quantum at the stream's rate, as a sound card's period. ModulePrimary's 85 ms are for a
+// virtual device without a clock; with them an app's audio clock advanced in steps of 170 to 210 ms. Without the sound
+// server (no stream starts then) the reference HAL's values.
 int32_t ModulePipeWire::getNominalLatencyMs(const AudioPortConfig& portConfig) {
     static constexpr int32_t kLowLatencyMs = 10;
-    static constexpr int32_t kStandardLatencyMs = 20;
-    return hasMmapFlag(portConfig.flags.value()) ? kLowLatencyMs : kStandardLatencyMs;
+    if (hasMmapFlag(portConfig.flags.value())) return kLowLatencyMs;
+    const int32_t rate = portConfig.sampleRate.has_value() ? portConfig.sampleRate.value().value : 0;
+    const int32_t frames = soundServerPeriodFrames(rate);
+    return frames > 0 ? (frames * 1000 + rate - 1) / rate : Module::getNominalLatencyMs(portConfig);
 }
 
 // The app buses as Automotive's configurations declare theirs: per bus a mix port with the primary output's PCM

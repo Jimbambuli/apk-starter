@@ -659,6 +659,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         // in write, each frame's lag behind the clock at its release and behind the audio heard (getTimestamp)
         StringBuilder steps = new StringBuilder(), lags = new StringBuilder(), heard = new StringBuilder();
         long lastHead = 0, lastHeadNs = System.nanoTime(), maxBlockNs = 0, sumBlockNs = 0; int blocks = 0;
+        log("avsync clocks wall " + System.currentTimeMillis() + " ms monotonic " + System.nanoTime() + " ns uptime " + SystemClock.uptimeMillis()
+                + " ms boottime " + SystemClock.elapsedRealtimeNanos() + " ns zone " + java.util.TimeZone.getDefault().getID() + " date " + new java.util.Date());
+        final java.util.concurrent.ConcurrentHashMap<Long, Long> releasedNs = new java.util.concurrent.ConcurrentHashMap<>();
+        final StringBuilder latched = new StringBuilder();
+        android.os.HandlerThread rht = new android.os.HandlerThread("avrendered"); rht.start();
+        vd.setOnFrameRenderedListener((mc, pts, ns) -> { Long r = releasedNs.get(pts); if (r != null) synchronized (latched) { if (latched.length() == 0) latched.append(" first ").append(ns).append(" released ").append(r).append(':'); latched.append(' ').append((ns - r) / 1000000); } },
+                new android.os.Handler(rht.getLooper()));
         android.media.AudioTimestamp ts = new android.media.AudioTimestamp();
         MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
         boolean vIn = false, aIn = false, vOut = false, aOut = false; long written = 0; int shown = 0, late = 0;
@@ -682,13 +689,15 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             if (pendingV >= 0 && (pendingPts <= clockUs || aOut)) {
                 lags.append(' ').append((clockUs - pendingPts) / 1000);
                 if (tr.getTimestamp(ts)) heard.append(' ').append((ts.framePosition * 1000000L / rate + (System.nanoTime() - ts.nanoTime) / 1000 - pendingPts) / 1000);
-                if (clockUs - pendingPts > 100000 && !aOut) { vd.releaseOutputBuffer(pendingV, false); late++; lags.append('L'); } else { vd.releaseOutputBuffer(pendingV, true); shown++; }
+                if (clockUs - pendingPts > 100000 && !aOut) { vd.releaseOutputBuffer(pendingV, false); late++; lags.append('L'); } else { releasedNs.put(pendingPts, System.nanoTime()); vd.releaseOutputBuffer(pendingV, true); shown++; }
                 pendingV = -1;
             }
         }
         long end = SystemClock.elapsedRealtime() + 2000;
         while (tr.getPlaybackHeadPosition() < written && SystemClock.elapsedRealtime() < end) SystemClock.sleep(20);
         tr.stop(); tr.release(); vd.stop(); vd.release(); ad.stop(); ad.release(); vx.release(); ax.release();
+        rht.quitSafely();
+        synchronized (latched) { log("avsync release to latch (OnFrameRendered, ms)" + latched); }
         log("avsync clock steps (ms/frames)" + steps);
         log("avsync write blocked max " + maxBlockNs / 1000000 + " ms total " + sumBlockNs / 1000000 + " ms, " + blocks + " writes over 10 ms");
         log("avsync lag behind the clock at release (ms, L late)" + lags);

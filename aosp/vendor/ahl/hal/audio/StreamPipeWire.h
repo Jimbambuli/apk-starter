@@ -9,6 +9,9 @@
 
 namespace aidl::android::hardware::audio::core {
 
+// the sound server's period in frames at sampleRateHz, 0 if it is not reached
+int32_t soundServerPeriodFrames(int32_t sampleRateHz);
+
 // the module's microphone mute (IModule::setMicMute): input streams deliver silence while it is set
 void setInputMuted(bool muted);
 
@@ -26,6 +29,7 @@ class StreamPipeWire : public StreamCommonImpl {
     ::android::status_t start() override;
     ::android::status_t transfer(void* buffer, size_t frameCount, size_t* actualFrameCount,
                                  int32_t* latencyMs) override;
+    ::android::status_t refinePosition(StreamDescriptor::Position* position) override;
     void shutdown() override;
 
   private:
