@@ -1,5 +1,6 @@
-// ahl_mediaplay FILE OUTDIR: decodes the first video and the first audio track of FILE with the NDK's media API, as an app
-// does: AMediaExtractor for the samples, an AMediaCodec decoder by MIME type in ByteBuffer mode (no surface). The video
+// ahl_mediaplay FILE OUTDIR [VIDEO_CODEC]: decodes the first video and the first audio track of FILE with the NDK's media API,
+// as an app does: AMediaExtractor for the samples, an AMediaCodec decoder by MIME type (the video one by name if VIDEO_CODEC
+// is given) in ByteBuffer mode (no surface). The video
 // frames go to OUTDIR/video.i420 (planes without padding, for a comparison with a reference decoder), the decoded sound
 // to OUTDIR/audio.s16 (interleaved 16-bit PCM as the decoder gives it) and is played through an AAudio output stream
 // (usage media). Prints per track the codec's name, the format and what was decoded, and
@@ -54,6 +55,8 @@ static void write_i420(FILE* out, const uint8_t* b, AMediaFormat* f) {
     }
 }
 
+static const char* video_codec;   // VIDEO_CODEC, or NULL
+
 // decodes track `track` of fd; video frames to `video` (may be NULL), sound to `pcm` (may be NULL); returns the frames decoded
 static int64_t decode(int fd, off64_t size, size_t track, FILE* video, struct pcm* pcm) {
     AMediaExtractor* ex = AMediaExtractor_new();
@@ -62,7 +65,8 @@ static int64_t decode(int fd, off64_t size, size_t track, FILE* video, struct pc
     const char* mime = NULL;
     AMediaFormat_getString(in, AMEDIAFORMAT_KEY_MIME, &mime);
     AMediaExtractor_selectTrack(ex, track);
-    AMediaCodec* codec = AMediaCodec_createDecoderByType(mime);
+    AMediaCodec* codec = video != NULL && video_codec != NULL ? AMediaCodec_createCodecByName(video_codec)
+                                                              : AMediaCodec_createDecoderByType(mime);
     if (codec == NULL) { printf("mediaplay: no decoder for %s\n", mime); return -1; }
     char* name = NULL;
     AMediaCodec_getName(codec, &name);
@@ -164,7 +168,8 @@ static int32_t play(const struct pcm* pcm) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3) { fprintf(stderr, "usage: ahl_mediaplay FILE OUTDIR\n"); return 2; }
+    if (argc < 3) { fprintf(stderr, "usage: ahl_mediaplay FILE OUTDIR [VIDEO_CODEC]\n"); return 2; }
+    video_codec = argc > 3 ? argv[3] : NULL;
     const int32_t fd = open(argv[1], O_RDONLY | O_CLOEXEC);
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0) { printf("mediaplay: cannot open %s\n", argv[1]); return 1; }
