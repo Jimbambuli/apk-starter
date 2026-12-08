@@ -262,6 +262,9 @@ failed() { FAILED_PARTS+=("$1"); echo "$1" >> $LOGD/failed-parts; [ -n "$KEEP_GO
 guard() {
   local o=$1 part lim=300 r; shift; part=${o##*/smoke-}; [ "$part" = "$o" ] && part=${o##*/}
   case $part in win|files) lim=600;; esac
+  # a fresh OUTDIR: bau keeps its log directory, and a part that waits for a line of its app's log must not find the last run's
+  # (8.12.: smoke-broker/log/...hello.log of the run before let the broker part end before the app ran)
+  [ -e $o ] && { weg $o > /dev/null || return 1; }
   mkdir -p $o; WD_RUN=${WD_RUN:-part} WD_KEEP_OUTPUT=1 WD_WATCH="$o $o.txt" WD_MARK=$o bash $R/tools/wd.sh 90 $lim $o/wd.log -- "$@" 3>&-; r=$?
   [ $r = 124 ] && echo "hang: $part: $(tail -1 $o/wd.log)" >&3
   return $r
