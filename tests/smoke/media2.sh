@@ -10,7 +10,11 @@
 #    in mediaextractor, AMediaCodec decodes in the app's process through CCodec against media.swcodec (c2.android.avc.decoder,
 #    c2.android.aac.decoder), AAudio plays the sound through audioserver;
 #  - all 90 video frames decoded, bit-exact against the host's ffmpeg (SHA-256 of the I420 frames), the frames' count and
-#    decoding time in the summary;
+#    decoding time in the summary; MediaCodec chooses by type AHL's hardware decoder c2.ahl.avc.decoder (aosp/vendor/ahl/hal/
+#    codec2: AOSP's AIDL ComponentStore in a vendor process, VA-API in its glibc helper) where the machine's VA-API driver
+#    decodes H.264, else AOSP's c2.android.avc.decoder; for each of H.264, HEVC, VP9 and AV1 the driver decodes a 1080p
+#    stream by c2.ahl.TYPE.decoder (by type) and by AOSP's software decoder (by name), both bit-exact, the time per frame
+#    of each in the summary;
 #  - the sound: AOSP's AAC decoder (in media.swcodec, its output blocks from the bufferpool media.swcodec makes for the app)
 #    decodes the whole track; its PCM is the same as ffmpeg's with the same decoder library (libfdk_aac) up to the last
 #    AAC frame; the app's AAudio stream reaches the private PipeWire on the app's own node
@@ -59,15 +63,64 @@ for i in $(seq 300); do grep -q "app audio: uid $U on bus" $O/broker.log && brea
 V=$H/run/device
 parecord -d out.monitor --file-format=wav $O/out.wav & REC=$!
 ( sleep 3; pw-cli ls Node > $O/nodes.txt 2>&1; pw-link -l > $O/links.txt 2>&1 ) & DUMP=$!
-mkdir -p $O/play; chmod 777 $O/play
-[ -n "$U" ] && [ -S $H/run/sock/$U.sock ] && timeout 90 bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL \
-  --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $V/linkerconfig /linkerconfig \
-  --proc /proc --dev /dev --ro-bind $V/props /dev/__properties__ --bind $H/run/sock/$U.sock /dev/socket/rpc_servicemanager \
-  --bind-try $V/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --tmpfs /data \
-  --ro-bind $DV/test/bin/ahl_mediaplay /data/local/tmp/ahl_mediaplay --ro-bind $O/a.mp4 /data/local/tmp/a.mp4 --bind $O/play /data/local/tmp/out \
-  --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_mediaplay /data/local/tmp/a.mp4 /data/local/tmp/out > $O/mediaplay.txt 2>&1
-echo "rc $?" >> $O/mediaplay.txt
+play() {   # play FILE NAME [VIDEO_CODEC|- [p010]]: ahl_mediaplay in a process of the app, its files to $O/NAME, its output to $O/NAME.txt
+  mkdir -p $O/$2; chmod 777 $O/$2
+  [ -n "$U" ] && [ -S $H/run/sock/$U.sock ] && timeout 90 bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL \
+    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $V/linkerconfig /linkerconfig \
+    --proc /proc --dev /dev --ro-bind $V/props /dev/__properties__ --bind $H/run/sock/$U.sock /dev/socket/rpc_servicemanager \
+    --bind-try $V/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --tmpfs /data \
+    --ro-bind $DV/test/bin/ahl_mediaplay /data/local/tmp/ahl_mediaplay --ro-bind $1 /data/local/tmp/in.mp4 --bind $O/$2 /data/local/tmp/out \
+    --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_mediaplay /data/local/tmp/in.mp4 /data/local/tmp/out $3 $4 > $O/$2.txt 2>&1
+  echo "rc $?" >> $O/$2.txt
+}
+play $O/a.mp4 play; cp $O/play.txt $O/mediaplay.txt
 wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
+# the hardware decoders (AHL's Codec2 HAL on VA-API, AHL draft 7.3 §7): the HAL logs what its helper decodes; where the
+# machine's VA-API driver decodes H.264, MediaCodec chooses c2.ahl.avc.decoder by type for the file above. For each type the
+# driver decodes (H.264, HEVC, VP9, AV1) a 1080p stream (2 s) by c2.ahl.TYPE.decoder (chosen by type) and by AOSP's
+# software decoder (by name), both bit-exact against ffmpeg, with the time per frame of each
+VA=$(sed -n 's/.*VA-API helper decodes mask 0x\([0-9a-f]*\).*/\1/p' $O/logcat.txt | tail -1)
+HW=0; [ -n "$VA" ] && [ $(( 0x$VA & 1 )) = 1 ] && HW=1
+chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
+hwtype() {   # hwtype BIT TYPE MIME FILE SOFTWARE_DECODER FFMPEG_ENCODER_ARGS...
+  local bit=$1 t=$2 mime=$3 f=$O/$4 sw=$5; shift 5
+  if [ -z "$VA" ] || [ $(( 0x$VA >> bit & 1 )) = 0 ]; then echo "1080p $t: not decoded by the machine's VA-API driver" >> $O/hwtypes.txt; return; fi
+  $F -f lavfi -i "testsrc2=s=1920x1080:r=30:d=2" "$@" -pix_fmt yuv420p $f
+  local ref=$(ffmpeg -hide_banner -loglevel error -i $f -map 0:v:0 -fps_mode passthrough -f rawvideo -pix_fmt yuv420p - | sha256sum | cut -c1-64)
+  play $f hw-$t; play $f sw-$t $sw
+  local ghw=$(sha256sum < $O/hw-$t/video.i420 2>/dev/null | cut -c1-64) gsw=$(sha256sum < $O/sw-$t/video.i420 2>/dev/null | cut -c1-64)
+  rm -f $O/hw-$t/video.i420 $O/sw-$t/video.i420   # 187 MB each
+  chk "1080p $t: MediaCodec chooses c2.ahl.$t.decoder (VA-API) by type, all 60 frames bit-exact against ffmpeg" "grep -q 'mediaplay: c2.ahl.$t.decoder $mime: 60 frames in' $O/hw-$t.txt && [ -n '$ref' ] && [ '$ghw' = '$ref' ]"
+  chk "1080p $t: $sw (software) decodes all 60 frames, bit-exact against ffmpeg" "grep -q 'mediaplay: $sw $mime: 60 frames in' $O/sw-$t.txt && [ '$gsw' = '$ref' ]"
+  for c in hw-$t sw-$t; do sed -n 's/.*mediaplay: \(c2[^ ]*\) video\/[^:]*: \([0-9]*\) frames in \([0-9]*\) ms.*/1080p \1: \2 frames in \3 ms/p' $O/$c.txt \
+    | awk '{ printf "%s, %.2f ms per frame\n", $0, $6 / ($3 ? $3 : 1) }' >> $O/hwtypes.txt; done
+}
+hwtype 0 avc video/avc b-avc.mp4 c2.android.avc.decoder -c:v libx264 -profile:v high -bf 3
+hwtype 1 hevc video/hevc b-hevc.mp4 c2.android.hevc.decoder -c:v libx265 -preset ultrafast -x265-params bframes=3:log-level=error -tag:v hvc1
+hwtype 2 vp9 video/x-vnd.on2.vp9 b-vp9.webm c2.android.vp9.decoder -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 4M
+hwtype 3 av1 video/av01 b-av1.mp4 c2.android.av1.decoder -c:v libsvtav1 -preset 10
+# 10 bit (HEVC Main10, VP9 profile 2, AV1 profile 0 with 10 bit) where the driver decodes it: asked for P010
+# (COLOR_FormatYUVP010) the hardware decoder gives the 10-bit samples bit-exact against ffmpeg (yuv420p10le), as AOSP's
+# software decoder by name does (it has no HEVC Main10); asked for nothing (YUV420Flexible) it gives 8 bit, by the
+# video processor rounded (at most 1 off the 10-bit sample / 4, probe MED4 p2): all 60 frames
+hwtype10() {   # hwtype10 BIT TYPE MIME FILE SOFTWARE_DECODER|- FFMPEG_ENCODER_ARGS...
+  local bit=$(( $1 + 4 )) t=$2 mime=$3 f=$O/$4 sw=$5; shift 5
+  if [ -z "$VA" ] || [ $(( 0x$VA >> bit & 1 )) = 0 ]; then echo "1080p $t: not decoded by the machine's VA-API driver" >> $O/hwtypes.txt; return; fi
+  $F -f lavfi -i "testsrc2=s=1920x1080:r=30:d=2" "$@" -pix_fmt yuv420p10le $f
+  local ref=$(ffmpeg -hide_banner -loglevel error -i $f -map 0:v:0 -fps_mode passthrough -f rawvideo -pix_fmt yuv420p10le - | sha256sum | cut -c1-64)
+  play $f hw-$t - p010; play $f hw8-$t
+  local ghw=$(sha256sum < $O/hw-$t/video.i420 2>/dev/null | cut -c1-64) gsw=
+  if [ $sw != - ]; then play $f sw-$t $sw p010; gsw=$(sha256sum < $O/sw-$t/video.i420 2>/dev/null | cut -c1-64); fi
+  rm -f $O/hw-$t/video.i420 $O/hw8-$t/video.i420 $O/sw-$t/video.i420
+  chk "1080p $t: c2.ahl.${t%10}.decoder (VA-API) by type gives all 60 frames as P010, bit-exact against ffmpeg" "grep -q 'mediaplay: c2.ahl.${t%10}.decoder $mime: 60 frames in' $O/hw-$t.txt && grep -q 'color-format: int32(54)' $O/hw-$t.txt && [ -n '$ref' ] && [ '$ghw' = '$ref' ]"
+  chk "1080p $t: c2.ahl.${t%10}.decoder without a color format gives all 60 frames with 8 bit" "grep -q 'mediaplay: c2.ahl.${t%10}.decoder $mime: 60 frames in' $O/hw8-$t.txt"
+  [ $sw != - ] && chk "1080p $t: $sw (software) gives all 60 frames as P010, bit-exact against ffmpeg" "grep -q 'mediaplay: $sw $mime: 60 frames in' $O/sw-$t.txt && [ '$gsw' = '$ref' ]"
+  for c in hw-$t sw-$t; do [ -f $O/$c.txt ] && sed -n 's/.*mediaplay: \(c2[^ ]*\) video\/[^:]*: \([0-9]*\) frames in \([0-9]*\) ms.*/1080p 10 bit \1: \2 frames in \3 ms/p' $O/$c.txt \
+    | awk '{ printf "%s, %.2f ms per frame\n", $0, $8 / ($5 ? $5 : 1) }' >> $O/hwtypes.txt; done
+}
+hwtype10 1 hevc10 video/hevc b-hevc10.mp4 - -c:v libx265 -preset ultrafast -x265-params bframes=3:log-level=error -tag:v hvc1
+hwtype10 2 vp910 video/x-vnd.on2.vp9 b-vp910.webm c2.android.vp9.decoder -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 4M
+hwtype10 3 av110 video/av01 b-av110.mp4 c2.android.av1.decoder -c:v libsvtav1 -preset 10
 python3 -I - $O/out.wav > $O/freq.txt <<'PY'
 import sys, wave, struct, math, cmath
 w = wave.open(sys.argv[1]); r = w.getframerate(); ch = w.getnchannels(); d = w.readframes(w.getnframes())
@@ -95,15 +148,17 @@ print('pcm %s: the first %d of %d frames equal (SHA-256 %s / %s); decoder %d fra
       % ('same' if same == n // 4 and n > 0 else 'differs', same, n // 4, h(got[:n]), h(ref[:n]), len(got) // 4, len(ref) // 4))
 PY
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
-chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 GOT=$(sha256sum < $O/play/video.i420 2>/dev/null | cut -c1-64)
 chk "mediaextractor, mediaserver and media.swcodec start as native services of the list" "grep -q 'hals: started mediaextractor (/system/bin/mediaextractor) as uid 1040' $O/broker.log && grep -q 'hals: started media (/system/bin/mediaserver) as uid 1013' $O/broker.log && grep -q 'hals: started media.swcodec (/apex/com.android.media.swcodec/bin/mediaswcodec) as uid 1046' $O/broker.log"
 chk "media.swcodec registers AOSP's software codecs as the AIDL Codec2 store" "grep -q 'Software Codec2 service created and registered' $O/logcat.txt"
 chk "no step failed" "[ -s $O/steps.txt ] && ! grep -q ' FAILED ' $O/steps.txt"
 chk "the app is installed and started through PMS and AMS" "grep -q '^Success' $O/install.txt && grep -q 'system zygote: $PKG uid $U seq [0-9]* forked' $O/broker.log"
 chk "the app's MediaExtractor finds both tracks (in mediaextractor)" "grep -q 'track 0 .*video/avc' $O/mediaplay.txt && grep -q 'track 1 .*audio/mp4a-latm' $O/mediaplay.txt"
-chk "AOSP's software H.264 decoder decodes all 90 frames in the app's process" "grep -q 'mediaplay: c2.android.avc.decoder video/avc: 90 frames in' $O/mediaplay.txt"
+chk "the Codec2 HAL of AHL is started through its VA-API helper and reports what it decodes" "[ -n '$VA' ] && grep -q 'hals: started vendor.media.c2-ahl (/vendor/bin/hw/ahl_codec2_hal)' $O/broker.log"
+DEC=c2.android.avc.decoder; [ $HW = 1 ] && DEC=c2.ahl.avc.decoder
+chk "MediaCodec chooses $DEC for H.264 by type and decodes all 90 frames in the app's process" "grep -q 'mediaplay: $DEC video/avc: 90 frames in' $O/mediaplay.txt"
 chk "the frames are bit-exact (SHA-256 of the I420 frames as ffmpeg decodes them)" "[ -n '$REF' ] && [ '$GOT' = '$REF' ]"
+cat $O/hwtypes.txt >> $O/summary.txt 2>/dev/null
 chk "AOSP's software AAC decoder decodes the whole track in the app's process" "grep -q 'mediaplay: c2.android.aac.decoder audio/mp4a-latm: [0-9]* audio frames in [0-9]* ms (first after [0-9]* ms)$' $O/mediaplay.txt"
 chk "the PCM is the same as ffmpeg's with libfdk_aac (up to the last AAC frame)" "grep -q '^pcm same' $O/pcm.txt"
 chk "the app plays it through AAudio without underruns" "grep -q 'mediaplay: [0-9]* frames played, 0 underruns' $O/mediaplay.txt"

@@ -1,58 +1,69 @@
 #!/bin/bash
-# Smoke test "af": autofill through AOSP's AutofillManagerService (unchanged, in the broker) with the test app
-# io.github.jimbambuli.ahl.af: a login form and its own autofill service, chosen as the user's autofill service
-# (Settings.Secure autofill_service, as the settings app writes it), in gui.sh.
-#   fill  the service is bound, its fill request carries the form's views and hints (the activity's AssistStructure), the
-#         dropdown with its dataset (AutoFillUI's FillUi, drawn by the broker, shown over the app's window), a tap fills both fields
-#   cred  Credential Manager (AOSP's CredentialManagerService): a component that is no enabled provider, a password request
-#         without any provider ends in TYPE_NO_CREDENTIAL
-# usage: af.sh TREE OUTDIR [PART...]    exit 0 if every check passed (OUTDIR/summary.txt)
-T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); shift 2; PARTS=${*:-fill save cred}
-rm -f $O/summary.txt
-export AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl}
-AF=io.github.jimbambuli.ahl.af
+# Smoke test "af": autofill and Credential Manager through AOSP's AutofillManagerService and CredentialManagerService
+# (unchanged, steps autofill and credential of data/system-services.txt; the product declares FEATURE_AUTOFILL and
+# FEATURE_CREDENTIALS) with the test app io.github.jimbambuli.ahl.af (tests/apps/aftest), in the device world started as
+# sysserv.sh starts it (broker/device-world.sh, no desktop session):
+#   fill  the app's own autofill service, chosen as the user's autofill service (Settings.Secure autofill_service through the
+#         shell's `settings`, as the settings app writes it), is bound; its fill request carries the form's views and hints
+#         (the activity's AssistStructure); the dropdown with its dataset (AutoFillUI's FillUi) is a window of the system
+#         process in WindowManagerService
+#   cred  Credential Manager: a component that is no enabled provider, a password request without any provider ends in
+#         TYPE_NO_CREDENTIAL
+# Not checked here (open): a tap on the dropdown and the save dialog, windows of the system process,
+# which the Wayland bridge does not show on the desktop (it shows the apps' tasks).
+# usage: af.sh TREE OUTDIR    exit 0 if every check passed (OUTDIR/summary.txt)
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$T/broker; AF=io.github.jimbambuli.ahl.af
+: > $O/summary.txt; rm -f $O/done
+H=$(mktemp -d /tmp/ahl-af.XXXXXX)   # short: its sockets' paths have at most 108 bytes
+mkdir -p $O/xdg $O/home; chmod 700 $O/xdg
+export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/session_bus
+unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY AHL_RUN
+SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
+  --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
+  --dev-bind-try /dev/udmabuf /dev/udmabuf --dev-bind-try /dev/dri /dev/dri --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H
+  --setenv AHL_STARTER_APK /app/ahl/broker/ststarter.apk)   # as sysserv.sh (apk-starter's world_sandbox)
+for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
+setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$!
+  for i in $(seq 300); do [ -S /dev/socket/logdr ] && break; sleep 0.1; done
+  env -i /system/bin/logcat -b all > '$O'/logcat.txt 2>&1 &
+  for i in $(seq 1800); do [ -e '$O'/done ] && break; kill -0 $w || break; sleep 0.1; done
+  kill $w; wait $w' > $O/broker.log 2>&1 & BW=$!
+for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+export AHL_B=$B; . $B/layout.sh; ahl_layout $H
+sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS
+L="$H/log/$AF.log $O/logcat.txt"   # the app's System.err: its log file (box.sh appzygote) and logd
+waitfor() { for i in $(seq $(( $2 * 10 ))); do grep -qE "$1" $L && return 0; sleep 0.1; done; return 1; }
+sh package install -S $(stat -c %s $B/af.apk) < $B/af.apk > $O/install.txt 2>&1
+timeout 60 bash $B/box.sh am cmd dumpsys autofill > $O/autofill.txt 2>&1
+timeout 60 bash $B/box.sh am cmd dumpsys credential > $O/credential.txt 2>&1
+# fill: the user's choice, then the form
+sh settings put secure autofill_service $AF/.Fill > $O/setting.txt 2>&1; sh settings get secure autofill_service >> $O/setting.txt 2>&1
+sh activity start-activity -W -n $AF/.Login --es url enabled,fill > $O/start-fill.txt 2>&1
+waitfor 'AF service fill request' 30 && waitfor 'AF done' 10; sleep 2
+timeout 60 bash $B/box.sh am cmd dumpsys window windows > $O/windows.txt 2>&1
+# cred: a second form, in a new process (-S: the same intent would only bring the task to the front)
+n=$(cat $L 2>/dev/null | grep -c 'AF done')
+sh activity start-activity -S -W -n $AF/.Login --es url cred > $O/start-cred.txt 2>&1
+for i in $(seq 300); do [ $(cat $L 2>/dev/null | grep -c 'AF done') -gt $n ] && break; sleep 0.1; done
+touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
+mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; L="$O/log/$AF.log $O/logcat.txt"
 chk() { if grep -qE -- "$2" $3 2>/dev/null; then echo "ok   $1"; else echo "FAIL $1   ($2)"; fi >> $O/summary.txt; }
 no() { if grep -qE -- "$2" $3 2>/dev/null; then echo "FAIL $1   ($(grep -E -- "$2" $3 | head -1 | cut -c1-200))"; else echo "ok   $1"; fi >> $O/summary.txt; }
-# the user's choice, once the broker serves: the shell's `settings put` (SettingsProvider's command, as the settings app writes it)
-setting() {
-  cat > $O/$1-setting.sh <<IN
-for i in \$(seq 300); do grep -q 'broker: serving /' $O/$1/broker.log 2>/dev/null && break; sleep 0.1; done
-env -u WAYLAND_DISPLAY bash $B/box.sh am cmd cmd settings put secure autofill_service $AF/.Fill
-env -u WAYLAND_DISPLAY bash $B/box.sh am cmd cmd settings get secure autofill_service
-IN
-}
-for part in $PARTS; do case $part in
-fill)
-  setting fill
-  AHL_GUI_HELPER="bash $O/fill-setting.sh" AHL_AM_URL="enabled,fill" \
-    bash $B/gui.sh $T $O/fill $B/af.apk $AF 10192 "" "waitlog:AF enabled" "waitlog:AF service fill request" "waitlog:WIN system window" wait:1 shot:popup \
-      "tap:WIN system window [0-9]+ .* center dp ([0-9]+) ([0-9]+)=>AF text af-user af-pass" shot:filled > $O/fill.txt 2>&1
-  L=$O/fill/app.log
-  chk "the shell sets the autofill service" "$AF/.Fill" $O/fill/helper.log
-  chk "AutofillManager: enabled, the app's chosen service" "AF enabled true supported true own true service ComponentInfo\{$AF/$AF.Fill\}" $L
-  chk "the service is bound" 'AF service connected' $L
-  chk "its fill request: the activity's views with their hints" "AF service fill request $AF/.Login views [0-9]+ hints username password" $L
-  chk "the dropdown: the broker's FillUi over the app's window" 'WIN system window [0-9]+ "Autofill UI"' $L
-  chk "... a click on the dataset fills both fields" 'AF text af-user af-pass' $L
-  no "no failure" 'FAILED' $L
-  no "the service runs without unimplemented calls" 'UNIMPLEMENTED' $O/fill/broker.log;;
-save)
-  setting save
-  AHL_GUI_HELPER="bash $O/save-setting.sh" AHL_AM_URL="enabled,fill,filled,save" \
-    bash $B/gui.sh $T $O/save $B/af.apk $AF 10192 "" "waitlog:AF service fill request" "waitlog:WIN system window 1 .* center dp" wait:1 \
-      "tap:WIN system window 1 .* center dp ([0-9]+) ([0-9]+)=>AF filled af-user af-pass" "waitlog:AF committed" "waitlog:WIN system window 2 frame dp" \
-      wait:1 shot:save "tap:WIN system window 2 frame dp [0-9]+ [0-9]+ ([0-9]+) ([0-9]+)@-40,-24=>AF service save request" > $O/save.txt 2>&1
-  L=$O/save/app.log
-  chk "a commit with a changed password: the save dialog (SaveUi) over the app's window" 'WIN system window 2 "' $L
-  chk "... its positive button: the service's save request with the values" 'AF service save request.* af-user af-new' $L
-  no "no failure" 'FAILED' $L
-  no "the service runs without unimplemented calls" 'UNIMPLEMENTED' $O/save/broker.log;;
-cred)
-  AHL_SYSAPPS=1 AHL_AM_URL="cred" bash $B/gui.sh $T $O/cred $B/af.apk $AF 10192 "" "waitlog:AF done" > $O/cred.txt 2>&1
-  L=$O/cred/app.log
-  chk "CredentialManager: the service is there, the app's component is no enabled provider" 'AF cred manager true enabled false' $L
-  chk "a password request without providers: TYPE_NO_CREDENTIAL" 'AF cred error android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL' $L
-  no "no failure" 'FAILED' $L
-  no "the service runs without unimplemented calls" 'UNIMPLEMENTED' $O/cred/broker.log;;
-esac; done
+chk "the shell installs the app through PackageManagerService" '^Success' $O/install.txt
+no "the services are there (autofill, credential)" "Can't find service" "$O/autofill.txt $O/credential.txt"
+chk "the shell sets the autofill service" "$AF/.Fill" $O/setting.txt
+chk "AutofillManager: enabled, the app's chosen service" "AF enabled true supported true own true service ComponentInfo\{$AF/$AF.Fill\}" $L
+chk "the service is bound" 'AF service connected' $L
+chk "its fill request: the activity's views with their hints" "AF service fill request $AF/.Login views [0-9]+ hints username password" $L
+chk "the dropdown: FillUi's window of the system process in WindowManagerService" 'Window\{[0-9a-f]+ u0 Autofill UI\}' $O/windows.txt
+chk "CredentialManager: the service is there, the app's component is no enabled provider" 'AF cred manager true enabled false' $L
+chk "a password request without providers: TYPE_NO_CREDENTIAL" 'AF cred error android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL' $L
+no "no failure" 'AF FAILED' $L
+no "the services run without unimplemented calls" 'UNIMPLEMENTED' $O/broker.log
+no "no step of the list failed" 'system services: step [a-z_]* FAILED' $O/broker.log
+no "no linker refusal" 'not accessible for the namespace' $O/broker.log
+if pgrep -s $BW > /dev/null; then echo "FAIL every process ended with the broker" >> $O/summary.txt; else echo "ok   every process ended with the broker" >> $O/summary.txt; fi
+findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 cat $O/summary.txt; ! grep -q '^FAIL' $O/summary.txt

@@ -12,6 +12,7 @@ system/tools/aidl system-tools-aidl-0002-java-interface-rpc-proxies.diff
 build/soong build-soong-0001-java-aidl-rpc.diff
 system/core system-core-0002-host-ashmem-memfd.diff
 frameworks/av frameworks-av-0002-media-extractor-proxies-rpc.diff
+frameworks/av frameworks-av-0003-media-player-client-proxy-rpc.diff
 frameworks/native frameworks-native-0007-rpc-uds-service-manager-serves.diff
 frameworks/native frameworks-native-0008-host-parcel-system-header.diff
 bionic bionic-0001-properties-owner-own-uid.diff

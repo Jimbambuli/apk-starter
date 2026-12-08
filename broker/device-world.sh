@@ -58,9 +58,23 @@ for part in "" system vendor product system_ext odm; do p=${part:+$part.}
   [ -n "$(g ro.${p}build.fingerprint)" ] || [ -z "$(g ro.${p}build.id)" ] && continue
   echo "ro.${p}build.fingerprint=$(g ro.product.${p}brand)/$(g ro.product.${p}name)/$(g ro.product.${p}device):$(g ro.${p}build.version.release_or_codename)/$(g ro.${p}build.id)/$(g ro.${p}build.version.incremental):$(g ro.${p}build.type)/$(g ro.${p}build.tags)"
 done >> $V/props1.txt
+# the system's language is the desktop's (AndroidRuntime's readLocale: persist.sys.locale, which init loads on a device from
+# the persistent properties): LANGUAGE's first entry where LC_ALL, LC_MESSAGES or LANG name a locale, else that locale; none
+# for C/POSIX (the device build's ro.product.locale then)
+posix_tag() { local v=${1%%[.@]*}; [ -n "$v" ] && [ "$v" != C ] && [ "$v" != POSIX ] && echo ${v//_/-}; }
+loc=$(posix_tag "${LC_ALL:-${LC_MESSAGES:-$LANG}}") || loc=
+if [ -n "$loc" ]; then for l in ${LANGUAGE//:/ }; do t=$(posix_tag $l) && { loc=$t; break; }; done; echo persist.sys.locale=$loc >> $V/props1.txt; fi
 # the patch levels the KeyMint HAL reports (on a device: the vendor build.prop and the bootloader's bootconfig): the system's
 { v=$(g ro.build.version.security_patch); [ -n "$(g ro.vendor.build.security_patch)" ] || echo "ro.vendor.build.security_patch=$v"
   [ -n "$(g ro.vendor.boot_security_patch)" ] || echo "ro.vendor.boot_security_patch=$v"; } >> $V/props1.txt
+# init's ro.vendor.api_level (property_initialize_ro_vendor_api_level), where the vendor build.prop has none: the lower of
+# the board's (ro.board.api_level, if ro.board.first_api_level is set) and the product's first api level as a vendor api
+# level (AVendorSupport_getVendorApiLevelOf: up to 34 the same, from 35 on 202404, 202504, ...); Codec2 reads it (P010)
+[ -n "$(g ro.vendor.api_level)" ] || { f=$(g ro.product.first_api_level); f=${f:-$(g ro.build.version.sdk)}
+  [ -n "$f" ] && [ "$f" -ge 35 ] && f=$(( 202404 + (f - 35) * 100 ))
+  b=; [ -n "$(g ro.board.first_api_level)" ] && { b=$(g ro.board.api_level); b=${b:-$(g ro.board.first_api_level)}; }
+  [ -n "$b" ] && { [ -z "$f" ] || [ "$b" -lt "$f" ]; } && f=$b
+  [ -n "$f" ] && echo "ro.vendor.api_level=$f"; } >> $V/props1.txt
 awk -F= '/^[^#].*=/{k=$1; if(!(k in v)) o[++n]=k; v[k]=$0} END{for(i=1;i<=n;i++) print v[o[i]]}' $V/props1.txt > $V/props.txt
 cd /
 env -i PATH=/system/bin /system/bin/ahl_property_area serve < $V/props.txt 2>> $AHL_LOG/device.log &

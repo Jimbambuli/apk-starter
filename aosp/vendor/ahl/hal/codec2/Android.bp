@@ -1,0 +1,45 @@
+// AHL's Codec2 HAL (AHL draft 7.3 §7, §11): a vendor process of the device build (bionic) with AOSP's AIDL ComponentStore
+// unchanged and the c2.ahl.* decoders, which decode on the GPU through the VA-API helper (glibc, native/vaapi.c; protocol
+// ahl_vaapi.h). Its rc file and VINTF fragment install with it; the codec list ranks its decoders before the software ones.
+cc_binary {
+    name: "ahl_codec2_hal",
+    vendor: true,
+    relative_install_path: "hw",
+    init_rc: ["ahl_codec2_hal.rc"],
+    vintf_fragments: ["ahl_codec2_hal.xml"],
+    required: ["ahl_media_codecs.xml"],
+    defaults: [
+        "android.hardware.graphics.common-ndk_shared",
+        "libcodec2-aidl-defaults",
+    ],
+    srcs: [
+        "main.cpp",
+        "Decoder.cpp",
+        "Vaapi.cpp",
+    ],
+    header_libs: [
+        "libcodec2_soft_common_headers",
+        "media_plugin_headers",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "libcodec2_soft_common",
+        "libcutils",
+        "liblog",
+        "libsfplugin_ccodec_utils",
+        "libstagefright_foundation",
+        "libui",
+        "libutils",
+    ],
+    cflags: ["-Wall", "-Werror"],
+}
+
+// The codec list of the vendor partition (Codec2InfoBuilder reads /vendor/etc/media_codecs.xml after the APEX's): the
+// decoders of this HAL, ranked before the c2.android.* ones
+prebuilt_etc {
+    name: "ahl_media_codecs.xml",
+    vendor: true,
+    src: "media_codecs.xml",
+    filename: "media_codecs.xml",
+}
