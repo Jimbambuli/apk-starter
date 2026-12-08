@@ -18,7 +18,7 @@ again() { $CLI stop > /dev/null 2>&1; S=$(new $SYS); $CLI --list > $O/list.txt 2
 listed() { grep -q "^$P" $O/list.txt; }
 collected() { since $SYS $S | grep -q "/$P-[^ ]* changed; collecting certs"; }
 # InstallPackageHelper names the directory it scanned and deletes: the one /data/app/~~X that holds PACKAGE-Y
-deleted() { local d=${A%/*/base.apk}; d=${d%/*}; since $SYS $S | grep -qF "Deleting invalid package at /data/app/${d##*/}"; }
+deleted() { local d=${A%/*/base.apk}; since $SYS $S | grep -qF "Deleting invalid package at /data/app/${d##*/}"; }
 dump() { $CLI shell dumpsys package $P > $O/dump.txt 2>&1; }
 $CLI --install $SA/st.apk > $O/install.txt 2>&1; A=$(apk)
 chk "installed, its signer recorded" 'grep -qx Success $O/install.txt && [ -n "$A" ] && dump && grep -q "signatures:\[[0-9a-f]\{8\}" $O/dump.txt && grep -q "versionCode=1 " $O/dump.txt'
