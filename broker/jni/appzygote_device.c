@@ -26,6 +26,9 @@
 // The zygote's init sockets (init.zygote64.rc: socket zygote, socket usap_pool_primary): made here, at their fixed paths
 // (the zygote's descriptor check before each fork knows /dev/socket/ only), when AHL_ZYGOTE_SOCKETS is set; init passes
 // them as ANDROID_SOCKET_<name> as well. Every first use of a deviation is logged once per process (tag ahl-appzygote).
+// The Android version the app sees (the starter's setting "sdk", ahl.AppConfig), when the broker names one: AHL_SDK and
+// AHL_RELEASE give ro.build.version.sdk, and ro.build.version.release and release_or_codename, to every reader in the
+// zygote and its children (Build.VERSION, preloaded in the zygote: before its <clinit>); the property area stays the world's.
 // Inside a Flatpak (box.sh appzygote in a portal sub-sandbox, AHL draft 7.2 §18) two more views, set by the sandbox:
 //   AHL_UID     the portal maps no uid, every process has the user's: getuid()/geteuid()/getgid()/getegid() report the app's
 //               uid (as libahluid), and a peer inside the sandbox (SO_PEERCRED pid != 0) has the app's credentials, so that
@@ -43,6 +46,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/system_properties.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -193,6 +197,30 @@ int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
     return rc;
 }
 
+// the app's view of the build's version (above): name -> value, and the prop_info the world's area has for each name
+static const char* own_name[3] = {"ro.build.version.sdk", "ro.build.version.release", "ro.build.version.release_or_codename"};
+static char own_value[3][PROP_VALUE_MAX];
+static const prop_info* own_info[3];
+static int32_t own(const char* name) {
+    for (uint32_t i = 0; i < 3; i++) if (own_value[i][0] != '\0' && strcmp(name, own_name[i]) == 0) return (int32_t)i;
+    return -1;
+}
+const prop_info* __system_property_find(const char* name) {
+    const prop_info* pi = ((const prop_info* (*)(const char*))real("__system_property_find"))(name);
+    int32_t i = own(name);
+    if (i >= 0) own_info[i] = pi;
+    return pi;
+}
+void __system_property_read_callback(const prop_info* pi, void (*cb)(void*, const char*, const char*, uint32_t), void* cookie) {
+    for (uint32_t i = 0; i < 3; i++) if (pi != NULL && pi == own_info[i]) { cb(cookie, own_name[i], own_value[i], 0); return; }
+    ((void (*)(const prop_info*, void (*)(void*, const char*, const char*, uint32_t), void*))real("__system_property_read_callback"))(pi, cb, cookie);
+}
+int __system_property_get(const char* name, char* value) {
+    int32_t i = own(name);
+    if (i >= 0) { strcpy(value, own_value[i]); return (int)strlen(value); }
+    return ((int (*)(const char*, char*))real("__system_property_get"))(name, value);
+}
+
 // init's part of init.zygote64.rc: a listening socket NAME at /dev/socket/NAME, its descriptor in ANDROID_SOCKET_NAME
 static void init_socket(const char* name) {
     int32_t fd = socket(AF_UNIX, SOCK_STREAM, 0);   // not close-on-exec, as init hands it on
@@ -213,6 +241,12 @@ __attribute__((constructor)) static void zygote_sockets(void) {
     if (v != NULL) { app_uid = (int32_t)strtol(v, NULL, 10); unsetenv("AHL_UID"); }
     v = getenv("AHL_WORLD");
     if (v != NULL && strlen(v) < sizeof(world)) { strcpy(world, v); world_len = strlen(world); unsetenv("AHL_WORLD"); }
+    const char* sdk = getenv("AHL_SDK");
+    const char* release = getenv("AHL_RELEASE");
+    if (sdk != NULL && release != NULL && strlen(sdk) < PROP_VALUE_MAX && strlen(release) < PROP_VALUE_MAX) {
+        strcpy(own_value[0], sdk); strcpy(own_value[1], release); strcpy(own_value[2], release);
+    }
+    unsetenv("AHL_SDK"); unsetenv("AHL_RELEASE");
     if (getenv("AHL_ZYGOTE_SOCKETS") == NULL) return;
     unsetenv("AHL_ZYGOTE_SOCKETS");   // the zygote's own, not its children's (they do not exec anyway)
     init_socket("zygote");

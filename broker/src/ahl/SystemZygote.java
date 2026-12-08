@@ -236,13 +236,17 @@ final class SystemZygote {
         String socket;     // its /dev/socket/zygote, seen from here
         android.os.ParcelFileDescriptor dev;   // in a Flatpak: its /dev/socket, open (socket is below it)
         String isolated;   // the broker sockets of its isolated processes, one per uid (box.sh appzygote: /dev/socket/isolated)
+        String sdk;        // the Android version its app sees (AppConfig "sdk"), null: the system's
 
         /** inet: the app's processes are in init's group inet (ActivityManagerService's --setgroups has AID_INET for an app
          *  with INTERNET): the network in its sandbox (box.sh appzygote) */
         static synchronized AppZygote of(String pkg, int uid, String code, boolean inet) throws Exception {
             AppZygote z = BY_UID.get(uid);
-            if (z != null && z.process.isAlive()) return z;
+            // the Android version is the zygote's (Build.VERSION, preloaded there): another one needs another zygote
+            if (z != null && z.process.isAlive() && java.util.Objects.equals(z.sdk, AppConfig.get(pkg, "sdk"))) return z;
+            if (z != null && z.process.isAlive()) { z.process.destroyForcibly(); z.process.waitFor(); new java.io.File(z.socket).delete(); }
             z = new AppZygote();
+            z.sdk = AppConfig.sdk(pkg);
             Broker.serveUid(uid);   // the app's way to the broker: its service manager
             z.isolated = Broker.sockDir + "/" + uid + ".iso";
             new java.io.File(z.isolated).mkdirs();
@@ -250,6 +254,8 @@ final class SystemZygote {
                     Broker.sockDir + "/" + uid + ".sock");
             if (code != null) pb.environment().put("AHL_APP_CODE", code); else pb.environment().remove("AHL_APP_CODE");
             if (inet) pb.environment().put("AHL_APP_NET", "1"); else pb.environment().remove("AHL_APP_NET");
+            if (z.sdk != null) { pb.environment().put("AHL_SDK", z.sdk); pb.environment().put("AHL_RELEASE", AppConfig.release(Integer.parseInt(z.sdk))); }
+            else { pb.environment().remove("AHL_SDK"); pb.environment().remove("AHL_RELEASE"); }
             pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(pkg)));
             long t0 = System.nanoTime();
             z.process = pb.start();
