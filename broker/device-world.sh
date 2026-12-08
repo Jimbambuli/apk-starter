@@ -58,6 +58,12 @@ for part in "" system vendor product system_ext odm; do p=${part:+$part.}
   [ -n "$(g ro.${p}build.fingerprint)" ] || [ -z "$(g ro.${p}build.id)" ] && continue
   echo "ro.${p}build.fingerprint=$(g ro.product.${p}brand)/$(g ro.product.${p}name)/$(g ro.product.${p}device):$(g ro.${p}build.version.release_or_codename)/$(g ro.${p}build.id)/$(g ro.${p}build.version.incremental):$(g ro.${p}build.type)/$(g ro.${p}build.tags)"
 done >> $V/props1.txt
+# the system's language is the desktop's (AndroidRuntime's readLocale: persist.sys.locale, which init loads on a device from
+# the persistent properties): LANGUAGE's first entry where LC_ALL, LC_MESSAGES or LANG name a locale, else that locale; none
+# for C/POSIX (the device build's ro.product.locale then)
+posix_tag() { local v=${1%%[.@]*}; [ -n "$v" ] && [ "$v" != C ] && [ "$v" != POSIX ] && echo ${v//_/-}; }
+loc=$(posix_tag "${LC_ALL:-${LC_MESSAGES:-$LANG}}") || loc=
+if [ -n "$loc" ]; then for l in ${LANGUAGE//:/ }; do t=$(posix_tag $l) && { loc=$t; break; }; done; echo persist.sys.locale=$loc >> $V/props1.txt; fi
 # the patch levels the KeyMint HAL reports (on a device: the vendor build.prop and the bootloader's bootconfig): the system's
 { v=$(g ro.build.version.security_patch); [ -n "$(g ro.vendor.build.security_patch)" ] || echo "ro.vendor.build.security_patch=$v"
   [ -n "$(g ro.vendor.boot_security_patch)" ] || echo "ro.vendor.boot_security_patch=$v"; } >> $V/props1.txt

@@ -136,8 +136,9 @@ final class StandIns {
      *  data of user 0 has one place: AHL_APPS/PKG/ce and de, which its sandbox binds as /data/user/0/PKG and
      *  /data/user_de/0/PKG (box.sh zygote); here those two paths are links to them, so that the services see the app's own
      *  data. createAppData and createAppDataBatched make the directories (and answer their inodes), destroyAppData removes
-     *  them, clearAppData empties them, rmPackageDir removes
-     *  a package's code directory under /data/app (installd's checks: validate_apk_path); other users' data stays under
+     *  them (all of user 0's: AHL_APPS/PKG), clearAppData empties them, rmPackageDir removes a package's code directory
+     *  under /data/app (installd's checks: validate_apk_path), createOatDirs and linkFile prepare a session that inherits
+     *  an installed package's files (install -p); other users' data stays under
      *  /data, which no app sees. Every other call as a stand-in */
     static final class Installd extends StandIn {
         Installd(java.util.Set<String> zero) { super("installd", "android.os.IInstalld", zero); }
@@ -153,6 +154,8 @@ final class StandIns {
                         int user = data.readInt(), fl = data.readInt();
                         if ((fl & 1) != 0) remove(user, pkg, false);   // FLAG_STORAGE_DE
                         if ((fl & 2) != 0) remove(user, pkg, true);    // FLAG_STORAGE_CE
+                        // all of user 0's data: the app's place goes with it, the root of its sandbox's /data too (box.sh appzygote)
+                        if (user == 0 && (fl & 3) == 3) deleteTree(java.nio.file.Paths.get(System.getenv("AHL_APPS"), pkg));
                         D.log("stand-in: installd destroyAppData " + pkg + " user " + user + " flags " + fl);
                         reply.writeNoException();
                         return true;
@@ -190,6 +193,40 @@ final class StandIns {
                         reply.writeNoException();
                         return true;
                     }
+                    case "createOatDirs": {
+                        // as InstalldNativeService::createOatDirs (a session that inherits an installed package's compiled
+                        // code links it into its staging directory): the oat directory and its sub-directories, mode 0771;
+                        // no chown, the sandbox maps one uid
+                        data.enforceInterface("android.os.IInstalld");
+                        String pkg = data.readString(), oat = data.readString();
+                        java.util.List<String> subs = data.createStringArrayList();
+                        if (!apkPath(oat, 2)) { reply.writeException(new android.os.ServiceSpecificException(0, "Invalid path " + oat)); return true; }
+                        java.nio.file.Path d = java.nio.file.Paths.get(oat);
+                        prepareDir(d);
+                        for (String sub : subs) {
+                            java.nio.file.Path s = java.nio.file.Paths.get(sub);
+                            if (s.isAbsolute()) { reply.writeException(new android.os.ServiceSpecificException(0, "Invalid oat sub directory " + sub)); return true; }
+                            java.nio.file.Path c = d;
+                            for (java.nio.file.Path part : s) {
+                                if (part.toString().equals("..")) { reply.writeException(new android.os.ServiceSpecificException(0, "Invalid oat sub directory " + sub)); return true; }
+                                prepareDir(c = c.resolve(part));
+                            }
+                        }
+                        D.log("stand-in: installd createOatDirs " + pkg + " " + oat + " " + subs);
+                        reply.writeNoException();
+                        return true;
+                    }
+                    case "linkFile": {
+                        // as InstalldNativeService::linkFile: a hard link of an inherited file into the session's directory
+                        data.enforceInterface("android.os.IInstalld");
+                        String pkg = data.readString(), rel = data.readString(), from = data.readString() + "/" + rel, to = data.readString() + "/" + rel;
+                        if (!apkPath(from, 4) || !apkPath(to, 4)) { reply.writeException(new android.os.ServiceSpecificException(0, "Invalid path " + (apkPath(from, 4) ? to : from))); return true; }
+                        try { java.nio.file.Files.createLink(java.nio.file.Paths.get(to), java.nio.file.Paths.get(from)); }
+                        catch (java.io.IOException e) { reply.writeException(new android.os.ServiceSpecificException(0, "Failed to link from " + from + " to " + to + ": " + e)); return true; }
+                        if (SEEN.add("installd/linkFile")) D.log("stand-in: installd linkFile " + pkg + " " + rel);
+                        reply.writeNoException();
+                        return true;
+                    }
                     case "getAppSize": getAppSize(data, reply); return true;
                     default: return super.onTransact(code, data, reply, flags);
                 }
@@ -214,6 +251,28 @@ final class StandIns {
             if (SEEN.add("installd/" + m)) D.log("stand-in: installd " + m + " (" + args.length + " packages)");
             reply.writeNoException();
             if (m.equals("createAppData")) reply.writeTypedObject(res[0], 0); else reply.writeTypedArray(res, 0);
+        }
+
+        /** installd's validate_apk_path (maxSubdirs 2) and validate_apk_path_subdirs (4): under one of the APK directories
+         *  of /data, no "..", at most maxSubdirs directories below it */
+        private static boolean apkPath(String p, int maxSubdirs) {
+            for (String dir : new String[] {"/data/app/", "/data/app-staging/", "/data/app-private/", "/data/app-ephemeral/"}) {
+                if (!p.startsWith(dir)) continue;
+                String[] w = p.substring(dir.length()).split("/", -1);
+                int n = 0;
+                for (int i = 0; i < w.length; i++) {
+                    if (w[i].equals("..")) return false;
+                    if (i < w.length - 1 && !w[i].isEmpty()) n++;
+                }
+                return n <= maxSubdirs;
+            }
+            return false;
+        }
+
+        /** fs_prepare_dir with mode 0771 (S_IRWXU | S_IRWXG | S_IXOTH), without the owner */
+        private static void prepareDir(java.nio.file.Path d) throws java.io.IOException {
+            if (!java.nio.file.Files.isDirectory(d, java.nio.file.LinkOption.NOFOLLOW_LINKS)) java.nio.file.Files.createDirectory(d);
+            java.nio.file.Files.setPosixFilePermissions(d, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwx--x"));
         }
 
         /** As InstalldNativeService::getAppSize without quotas (the internal volume, user 0's data where the app's sandbox
