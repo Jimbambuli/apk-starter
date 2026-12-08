@@ -1,4 +1,3 @@
-frameworks/base frameworks-base-0005-proxies-parcel-obtain-binder.diff
 frameworks/base frameworks-base-0009-parcel-marshall-rpc-without-objects.diff
 frameworks/base frameworks-base-0013-attribution-source-pid-namespace.diff
 frameworks/base frameworks-base-0015-debug-vmap-stack-without-kernel-config.diff
@@ -8,10 +7,6 @@ frameworks/base frameworks-base-0018-own-pid-named-from-another-pid-namespace.di
 frameworks/base frameworks-base-0019-access-state-written-at-shutdown.diff
 frameworks/native frameworks-native-0001-rpc-binder.diff
 frameworks/native frameworks-native-0006-rpc-append-fd-index.diff
-art art-0008-artd-java-proxies-rpc.diff
-system/tools/aidl system-tools-aidl-0001-java-rpc-proxies.diff
-system/tools/aidl system-tools-aidl-0002-java-interface-rpc-proxies.diff
-build/soong build-soong-0001-java-aidl-rpc.diff
 system/core system-core-0002-host-ashmem-memfd.diff
 frameworks/native frameworks-native-0007-rpc-uds-service-manager-serves.diff
 frameworks/native frameworks-native-0008-host-parcel-system-header.diff
@@ -20,12 +15,10 @@ system/core system-core-0004-property-info-owner-own-uid.diff
 frameworks/native frameworks-native-0009-rpc-session-not-after-fork.diff
 frameworks/native frameworks-native-0010-rpc-shutdown-ends-outgoing.diff
 frameworks/native frameworks-native-0011-rpc-forwarder-stability.diff
-frameworks/native frameworks-native-0012-libgui-transaction-state-rpc.diff
 system/libhwbinder system-libhwbinder-0001-no-driver-without-hidl.diff
 system/core system-core-0005-ashmem-memfd-without-compat-ioctl.diff
 external/minigbm external-minigbm-0001-udmabuf-backend.diff
 frameworks/native frameworks-native-0013-inputflinger-event-hub-library.diff
-frameworks/native frameworks-native-0014-binder-safe-interface-rpc.diff
 frameworks/native frameworks-native-0015-rpc-oneway-numbering-new-sender-node.diff
 frameworks/native frameworks-native-0016-rpc-calling-sid.diff
 frameworks/native frameworks-native-0017-rpc-frozen-state-callback-unsupported.diff
@@ -33,6 +26,7 @@ frameworks/native frameworks-native-0022-surfaceflinger-task-id-to-composer.diff
 frameworks/native frameworks-native-0023-rpc-connections-as-kernel-binder.diff
 frameworks/native frameworks-native-0024-unique-ids-across-pid-namespaces.diff
 frameworks/native frameworks-native-0027-rpc-parcel-written-for-the-session-at-transact.diff
+frameworks/native frameworks-native-0028-rpc-parcels-of-no-session-without-kernel-binder.diff
 device/generic/goldfish device-generic-goldfish-0001-hwc3-wayland-frame-composer.diff
 external/selinux external-selinux-0001-userspace-policy.diff
 packages/modules/Connectivity packages-modules-Connectivity-0001-no-clat-without-bpf-filesystem.diff
