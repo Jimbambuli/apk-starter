@@ -80,8 +80,15 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # a service init lets reach all of /data (capabilities DAC_OVERRIDE: artd, AHL_HAL_ALL_DATA from ahl.Hals): the world's /data
   # and the registry its /data/app points to
   ad=(); [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_ALL_DATA" ] && ad=($(readlink -f $AHL_SYS) $(readlink -f $AHL_REG))
+  # init's sockets of a service (rc "socket NAME", AHL_HAL_SOCKETS from ahl.Hals: netd.rc's dnsproxyd for ahl_resolv): it makes
+  # them itself at /dev/socket/NAME (android_get_control_socket compares that path), so its /dev/socket is a directory of
+  # the world's (DW/socket/init-SERVICE), and the world's /dev/socket/NAME points there; a service of init's group inet
+  # (AHL_HAL_NET) has the network
+  sd=; if [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_SOCKETS" ]; then sv=$(basename $sock .sock); sd=$DW/socket/init-${sv#hal-}
+    [ -z "$IN" ] && { mkdir -p $sd; for n in $AHL_HAL_SOCKETS; do ln -sfn ${sd##*/}/$n $DW/socket/$n; done; }; fi
+  hn=(); [ $role = hal ] && [ -n "$AHL_HAL_NET" ] && hn=(--share-net)
   if [ -z "$FP" ]; then
-    hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
+    hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev); [ -n "$sd" ] && hb+=(--bind $sd /dev/socket)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
     [ -n "${ad[*]}" ] && hb+=(--bind ${ad[0]} /data --bind ${ad[1]} ${ad[1]})
     # /dev/hwbinder as on a device without HIDL services (hwservicemanager.disabled): libhidl only checks it is there and
@@ -91,9 +98,9 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     [ -n "$VS" ] && hb+=(--bind $VS/vtest /dev/socket/venus)
-    exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
+    exec bwrap --die-with-parent --new-session --unshare-all "${hn[@]}" --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
-    fs=(--sandbox --watch-bus --no-network --forward-fd=200)
+    fs=(--sandbox --watch-bus --forward-fd=200); [ -n "${hn[*]}" ] || fs+=(--no-network); [ -n "$sd" ] && fs+=(--sandbox-expose-path=$sd)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
     [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
     [ -n "$VS" ] && fs+=(--sandbox-expose-path=$VS)
@@ -113,6 +120,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # (bwrap) stays while any process of it is left. The portal's --watch-bus does not do it either: it misses a spawn whose
   # bus ends first, a sub-sandbox outlives the portal, and where it acts it kills only this shell: spawn's parent-death
   # signal takes the HAL along then.
+  [ -n "$sd" ] && ln -sfn $sd /dev/socket   # its sockets (above)
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
   [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
@@ -127,19 +135,25 @@ fi
 # the app's broker socket SOCK as its service manager, its data at /data (code as the PackageManagerService installed it:
 # AHL_APP_CODE), its own render server at /dev/socket/venus (graphics: Venus, §11), only the app's uid mapped, no
 # capabilities. libahl_d_appzygote: what the sandbox refuses of the zygote's specialization, and init's sockets.
+# The network only for an app of init's group inet (INTERNET, AHL_APP_NET=1 from ahl.SystemZygote), as on a device: the
+# machine's network and the resolver of bionic's processes, DnsResolver's /dev/socket/dnsproxyd (ahl_resolv; netd.rc
+# makes it for group inet only).
+# Inside a Flatpak this role is not built yet (a portal sub-sandbox with the world as symlinks, APPART2 §5b): it ends at once
+# with that message (tests/smoke/new-path-open.txt); ahl.SystemZygote does not start it there.
 if [ "$role" = appzygote ]; then
   pkg=$1 uid=$2 sock=$3; DV=$(readlink -f $AHL_TREE/device) DW=$R/device; d=$AHL_APPS/$pkg
   [ -n "$FP" ] && { echo "box.sh appzygote: not built for the Flatpak yet" >&2; exit 2; }
+  net=() dns=(); [ "$AHL_APP_NET" = 1 ] && net=(--share-net) dns=(--bind-try $DW/socket/dnsproxyd /dev/socket/dnsproxyd)
   mkdir -p $d/root/app $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/root/dalvik-cache $d/root/misc $d/ce $d/de
   code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
   . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
   ENV=(); while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DV/init.environ.rc
   while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DW/classpath.env
-  exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid \
+  exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid "${net[@]}" \
     --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
     --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind $DW/props /dev/__properties__ \
     --bind $d/root /data "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
-    --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus \
+    --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" \
     --chdir / --clearenv --setenv PATH /system/bin:/vendor/bin "${ENV[@]}" --setenv LD_PRELOAD /system/lib64/libahl_d_appzygote.so \
     --setenv AHL_ZYGOTE_SOCKETS 1 /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
 fi

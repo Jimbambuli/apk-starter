@@ -79,24 +79,29 @@ final class SystemZygote {
 
     private static int start(List<String> args) {
         try {
-            int uid = -1; long seq = -1; String nice = null, pkg = null;
+            int uid = -1; long seq = -1; String nice = null, pkg = null; boolean inet = false;
             for (String a : args) {
                 if (a.startsWith("--setuid=")) uid = Integer.parseInt(a.substring(9));
+                else if (a.startsWith("--setgroups=")) inet = java.util.Arrays.asList(a.substring(12).split(",")).contains("3003");   // AID_INET: INTERNET
                 else if (a.startsWith("--nice-name=")) nice = a.substring(12);
                 else if (a.startsWith("--package-name=")) pkg = a.substring(15);
                 else if (a.startsWith("seq=")) seq = Long.parseLong(a.substring(4));
             }
             if (pkg == null) pkg = nice;
+            if (new java.io.File("/.flatpak-info").exists()) {   // box.sh appzygote: tests/smoke/new-path-open.txt
+                D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: AOSP's zygote in a Flatpak's portal sub-sandbox is not built yet");
+                return -1;
+            }
             android.content.pm.ApplicationInfo ai = SystemServices.ctx.getPackageManager().getApplicationInfo(pkg, 0);
             if (ai.sourceDir == null || !ai.sourceDir.startsWith("/data/app/")) {
                 D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: no app of its own (" + ai.sourceDir + ")");
                 return -1;
             }
             String code = new java.io.File(ai.sourceDir).getParent().substring("/data/app/".length());   // ~~X/PKG-Y
-            final String p = pkg; final int u = uid;
+            final String p = pkg; final int u = uid; final boolean n = inet;
             // the app's zygote dies with the thread that started it (its sandbox's parent-death signal): one that lives as
             // long as the broker, not this connection's
-            AppZygote z = LAUNCHER.submit(() -> AppZygote.of(p, u, code)).get();
+            AppZygote z = LAUNCHER.submit(() -> AppZygote.of(p, u, code, n)).get();
             // the request as ActivityManagerService made it, without what the app's sandbox does instead: the shared storage
             // (MountEmulatedStorage bind-mounts /mnt/user/N; box.sh gives the app its storage view)
             List<String> fwd = new ArrayList<>();
@@ -121,7 +126,9 @@ final class SystemZygote {
         long pid;          // the sandbox (bwrap) as this process sees it
         String socket;     // its /dev/socket/zygote, seen from here
 
-        static synchronized AppZygote of(String pkg, int uid, String code) throws Exception {
+        /** inet: the app's processes are in init's group inet (ActivityManagerService's --setgroups has AID_INET for an app
+         *  with INTERNET): the network in its sandbox (box.sh appzygote) */
+        static synchronized AppZygote of(String pkg, int uid, String code, boolean inet) throws Exception {
             AppZygote z = BY_UID.get(uid);
             if (z != null && z.process.isAlive()) return z;
             z = new AppZygote();
@@ -129,6 +136,7 @@ final class SystemZygote {
             ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("AHL_B") + "/box.sh", "appzygote", pkg, String.valueOf(uid),
                     Broker.sockDir + "/" + uid + ".sock");
             pb.environment().put("AHL_APP_CODE", code);
+            if (inet) pb.environment().put("AHL_APP_NET", "1"); else pb.environment().remove("AHL_APP_NET");
             pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(pkg)));
             long t0 = System.nanoTime();
             z.process = pb.start();
