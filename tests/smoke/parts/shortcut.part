@@ -1,0 +1,9 @@
+# smoke part shortcut: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=1
+order=385
+files="shortcut.sh"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-shortcut   # an app's pinned shortcut (AOSP's ShortcutService, LauncherAppsService), confirmed by the default launcher
+  if guard $O env bash $TREE/broker/shortcut.sh $TREE $O > $O.txt 2>&1; then echo "shortcut ok $(( $(date +%s)-T0 )) s ($O)"; else echo "shortcut FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed shortcut; fi
+}

@@ -60,6 +60,7 @@ step wms                :1724-1764 WindowManagerService, input start, windowMana
 #                       task's window from the Wayland bridge (ahl.DesktopTasks, as WMShell's caption on a device)
 step pinner             :1787-1789 PinnerService (WebViewUpdateService pins the provider through it: SystemImpl.pinWebviewIfRequired)
 step inputmethod        startOtherServices InputMethodManagerService
+step accessibility      :1887-1889 AccessibilityManagerService (an app's accessibility service: window content, gestures, global actions)
 step displayready       startOtherServices MakeDisplayReady
 step storage            :1912 StorageManagerService
 step storagestats       :1922 StorageStatsService
@@ -81,10 +82,16 @@ step notification       :2342 NotificationManagerService
 step audio              :2440-2442 AudioService (the app buses of AHL's audio HAL with it: ahl.AppAudio)
 step jobscheduler       :2548 JobSchedulerService
 step mediasession       startOtherServices MediaSessionService
+step shortcut           :2837-2842 ShortcutService, LauncherAppsService (an app's shortcuts; the default launcher confirms a pin request)
+step mediaprojection    :2865-2866 MediaProjectionManagerService (an app's screen capture; the consent dialog is SystemUI's
+#                       config_mediaProjectionPermissionDialogComponent, not in the device world)
 step colordisplay       startOtherServices ColorDisplayService
 step grammatical        startOtherServices GrammaticalInflectionService
 step stats              :2950 StatsCompanion (service-statsd.jar)
+step autofill           :3049-3053 AutofillManagerService (FEATURE_AUTOFILL: the product's android.software.autofill.xml)
+step credential         :3055-3065 CredentialManagerService (FEATURE_CREDENTIALS: the product's android.software.credentials.xml)
 step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.jar)
+step sensitivecontent   :3311-3316 SensitiveContentProtectionManagerService (a window with sensitive content during a screen capture)
 step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, systemReady of the services
 step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
 #

@@ -172,6 +172,7 @@ final class SystemServices {
         });
         steps.put("pinner", () -> ssm.startService(com.android.server.pinner.PinnerService.class));
         steps.put("inputmethod", () -> ssm.startService("com.android.server.inputmethod.InputMethodManagerService$Lifecycle"));
+        steps.put("accessibility", () -> ssm.startService("com.android.server.accessibility.AccessibilityManagerService$Lifecycle"));
         steps.put("displayready", () -> wm.displayReady());
         steps.put("storage", () -> ssm.startService("com.android.server.StorageManagerService$Lifecycle"));
         steps.put("storagestats", () -> ssm.startService("com.android.server.usage.StorageStatsService$Lifecycle"));
@@ -215,11 +216,31 @@ final class SystemServices {
         });
         steps.put("jobscheduler", () -> ssm.startService("com.android.server.job.JobSchedulerService"));
         steps.put("mediasession", () -> ssm.startService(com.android.server.media.MediaSessionService.class));
+        steps.put("shortcut", () -> {   // LauncherAppsService uses ShortcutService
+            ssm.startService("com.android.server.pm.ShortcutService$Lifecycle");
+            ssm.startService("com.android.server.pm.LauncherAppsService");
+        });
+        steps.put("mediaprojection", () -> ssm.startService("com.android.server.media.projection.MediaProjectionManagerService"));
         steps.put("colordisplay", () -> ssm.startService(com.android.server.display.color.ColorDisplayService.class));
         steps.put("grammatical", () -> ssm.startService("com.android.server.grammaticalinflection.GrammaticalInflectionService"));
         steps.put("stats", () -> ssm.startServiceFromJar("com.android.server.stats.StatsCompanion$Lifecycle",
                 "/apex/com.android.os.statsd/javalib/service-statsd.jar"));
+        steps.put("autofill", () -> {
+            if (ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOFILL))
+                ssm.startService("com.android.server.autofill.AutofillManagerService");
+        });
+        steps.put("credential", () -> {
+            if (ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CREDENTIALS)
+                    && (Boolean) call("android.provider.DeviceConfig", "getBoolean", new Class<?>[] {String.class, String.class, boolean.class},
+                            "credential_manager", "enable_credential_manager", true))   // NAMESPACE_CREDENTIAL, DEVICE_CONFIG_ENABLE_CREDENTIAL_MANAGER
+                ssm.startService("com.android.server.credentials.CredentialManagerService");
+        });
         steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
+        steps.put("sensitivecontent", () -> {
+            if ((Boolean) call("android.permission.flags.Flags", "sensitiveNotificationAppProtection", new Class<?>[0])
+                    || (Boolean) call("android.view.flags.Flags", "sensitiveContentAppProtection", new Class<?>[0]))
+                ssm.startService("com.android.server.SensitiveContentProtectionManagerService");
+        });
         steps.put("ready", () -> {
             com.android.internal.widget.ILockSettings ls = com.android.internal.widget.ILockSettings.Stub.asInterface(android.os.ServiceManager.getService("lock_settings"));
             if (ls != null) ls.systemReady();
