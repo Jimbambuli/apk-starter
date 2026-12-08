@@ -76,18 +76,21 @@
             android:targetActivity=".MainActivity"
             android:permission="android.permission.INSTALL_PACKAGES"
             android:exported="true" />
-        <!-- the system's package installer -->
+        <!-- the starter's questions before installs and uninstalls. Without a priority: the system's package installer and
+             uninstaller is AOSP's PackageInstaller, a system app of the device world beside this privileged one; a second
+             uninstaller of the same priority stops the PackageManagerService at boot ("There must be exactly one
+             uninstaller", getRequiredUninstallerLPr) -->
         <activity
             android:name=".ConfirmActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Starter.Confirm">
-            <intent-filter android:priority="1">
+            <intent-filter>
                 <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <intent-filter android:priority="1">
+            <intent-filter>
                 <action android:name="android.intent.action.DELETE" />
                 <action android:name="android.intent.action.UNINSTALL_PACKAGE" />
                 <category android:name="android.intent.category.DEFAULT" />
