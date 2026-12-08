@@ -198,7 +198,7 @@ if [ "$role" = appzygote ]; then
   fi
   data=(--bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg) sm=(--bind $sock /dev/socket/rpc_servicemanager)
   if [ ${#PK[@]} = 0 ]; then mkdir -p $d/root/user/0/$pkg $d/root/user_de/0/$pkg
-  else data=() sm=(--bind $sock /dev/socket/uid --setenv AHL_UIDS 1)
+  else data=() sm=(--bind $sock /dev/socket/uid)
     for p in "${PK[@]}"; do mkdir -p $AHL_APPS/$p/ce $AHL_APPS/$p/de $d/root/user/0/$p $d/root/user_de/0/$p; data+=(--bind $AHL_APPS/$p/ce /data/user/0/$p --bind $AHL_APPS/$p/de /data/user_de/0/$p); done; fi
   net=() dns=(); [ "$AHL_APP_NET" = 1 ] && net=(--share-net) dns=(--bind-try $DW/socket/dnsproxyd /dev/socket/dnsproxyd)
   code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
@@ -211,7 +211,7 @@ if [ "$role" = appzygote ]; then
     --bind $d/root /data --ro-bind-try $d/root/system /data/system "${code[@]}" "${data[@]}" \
     "${sm[@]}" --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" "${iso[@]}" \
     --chdir / --clearenv --setenv PATH /system/bin:/vendor/bin "${NE[@]}" --setenv LD_PRELOAD /system/lib64/libahl_d_appzygote.so \
-    --setenv AHL_ZYGOTE_SOCKETS 1 ${AHL_SDK:+--setenv AHL_SDK $AHL_SDK --setenv AHL_RELEASE $AHL_RELEASE} /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
+    --setenv AHL_ZYGOTE_SOCKETS 1 ${AHL_APP_SHARED:+--setenv AHL_UIDS 1} ${AHL_SDK:+--setenv AHL_SDK $AHL_SDK --setenv AHL_RELEASE $AHL_RELEASE} /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
 fi
 # box.sh am [cmd] COMMAND...   the shell client (ahl.Shell, AHL draft 7.2 §4): app_process64 of the device world with
 # broker.dex, in a sandbox of its own with the device's layout as a native service has it (/system, /vendor, /apex, the
