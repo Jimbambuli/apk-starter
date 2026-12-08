@@ -72,7 +72,7 @@ chk "the broker dies meanwhile: said, with its log" '[ $c = 1 ] && grep -q "the 
 $CLI stop > /dev/null; n=$(new $L)
 chk "--sdk 34: this start" '[ $(rc $CLI --sdk 34 $P) = 0 ] && swait $L $n "ST create sdk 34 release 14" 20'
 chk "--sdk of a level there is none: 2" '[ $(rc $CLI --sdk 99 $P) = 2 ]'
-n=$(new $L); chk "--size: remembered" '[ $(rc $CLI --size 700x500 $P -- --es cmd kill) = 0 ]; sleep 2; n=$(new $L); $CLI $P > /dev/null; swait $L $n "ST create .*config 700x500" 20'
+# (--size: the part startersize)
 n=$(new $L); $CLI shell config put $P mouse 1; $CLI shell config put $P sdk 35 > /dev/null; $CLI $P -- --es cmd kill > /dev/null; sleep 2; n=$(new $L)
 chk "sdk setting" '$CLI $P > /dev/null; swait $L $n "ST create sdk 35 release 15" 20'
 swait $L $n 'TIME first_frame' 20; sleep 1
