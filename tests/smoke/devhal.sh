@@ -80,7 +80,9 @@ chk "RPC binder: calls with a reply are answered while a oneway call is handled,
 chk "RPC binder: a process takes further calls while a thread of it is in a callback that calls back (one incoming thread would not)" \
   "grep -q '^rpcbinder nested: 20 incoming .*: further calls taken at once' $O/rpcbinder.txt && grep -q '^rpcbinder nested: 1 incoming .*waiting there.*: further calls not taken' $O/rpcbinder.txt && grep -qx 'rc 0' $O/rpcbinder.txt"
 chk "RPC binder: a hand-written proxy's Parcel (no target named, or made for another session) arrives as written: number, binders, file descriptor" \
-  "grep -qx 'rpcbinder hand-written: a Parcel without a target: arrived as written; a Parcel of another session: arrived as written' $O/rpcbinder.txt"
+  "grep -q '^rpcbinder hand-written: a Parcel without a target: arrived as written; a Parcel of another session: arrived as written; ' $O/rpcbinder.txt"
+chk "... and does not carry a proxy of another session into the target's session (refused, as from a proxy that marks its Parcel)" \
+  "grep -q '^rpcbinder hand-written: .*; a proxy of another session in it: refused\$' $O/rpcbinder.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 # the HAL processes: their launchers (bwrap, spawn) name their socket (the world's /dev/socket/hal-NAME.sock), and what runs under those
 tree() { local p; for p in "$@"; do echo $p; tree $(pgrep -P $p); done; }

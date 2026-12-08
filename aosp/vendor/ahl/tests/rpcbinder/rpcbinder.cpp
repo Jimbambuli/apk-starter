@@ -14,7 +14,10 @@
  * hand-written: a proxy written by hand for the kernel's binder fills its Parcel without naming the target
  * (Parcel::markForBinder): interface token, a number, a binder of this process, the target's own proxy, a file
  * descriptor (ECHO). The call has to arrive as it was written (aosp/patches/frameworks-native-0027). The same with a
- * Parcel made for another session, as the Parcels of a process with a default session are.
+ * Parcel made for another session, as the Parcels of a process with a default session are. A proxy of another session in
+ * such a Parcel does not get into the target's session: the call is refused, as it is from a proxy that marks its Parcel
+ * (a process that forwards, RpcSession::setForwardForeignBinders, sends its forwarder instead; this one does not). And
+ * what the writing again costs: the time of a call with a marked and with an unmarked Parcel, without and with a binder.
  *
  * exit 0 if all of that holds; one line per case on stdout.
  */
@@ -283,14 +286,49 @@ bool handWritten(const sp<IBinder>& service, const sp<IBinder>& other) {
             reply.readBool(&byte) == OK && number == kNumber && called && same == (proxy != nullptr) && byte;
 }
 
+// An unmarked Parcel with a proxy of another session (`foreign`) is not sent to `service`.
+bool foreignProxyRefused(const sp<IBinder>& service, const sp<IBinder>& foreign) {
+    Parcel data, reply;
+    return data.writeInterfaceToken(kInterface) == OK && data.writeStrongBinder(foreign) == OK &&
+            service->transact(SET_CALLBACK, data, &reply) != OK;
+}
+
+// the mean time in ns of a call SET_CALLBACK (with a binder) or COUNT (without), its Parcel marked for the service or not
+int64_t callNs(const sp<IBinder>& service, bool marked, bool withBinder) {
+    constexpr int32_t kCalls = 2000;
+    const sp<IBinder> local = sp<BBinder>::make();
+    const auto t = std::chrono::steady_clock::now();
+    for (int32_t i = 0; i < kCalls; ++i) {
+        Parcel data, reply;
+        if (marked) data.markForBinder(service);
+        data.writeInterfaceToken(kInterface);
+        data.writeInt32(i);
+        if (withBinder) data.writeStrongBinder(local);
+        if (service->transact(withBinder ? SET_CALLBACK : COUNT, data, &reply) != OK) return -1;
+    }
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t).count() / kCalls;
+}
+
 bool handWritten(const std::string& dir) {
     Pair p, q;
     if (!p.connect(dir, "hand", RpcSession::kConnections) || !q.connect(dir, "other", RpcSession::kConnections)) return false;
     const bool unmarked = handWritten(p.remote, nullptr);
     const bool foreign = handWritten(p.remote, q.remote);
-    printf("rpcbinder hand-written: a Parcel without a target: %s; a Parcel of another session: %s\n",
-           unmarked ? "arrived as written" : "not sent", foreign ? "arrived as written" : "not sent");
-    return unmarked && foreign;
+    const bool refused = foreignProxyRefused(p.remote, q.remote);
+    const sp<IBinder> callback = p.service->callback();
+    const bool kept = callback == nullptr || callback->remoteBinder() == nullptr ||
+            callback->remoteBinder() != q.remote->remoteBinder();   // the service never got it
+    printf("rpcbinder hand-written: a Parcel without a target: %s; a Parcel of another session: %s; a proxy of another "
+           "session in it: %s\n",
+           unmarked ? "arrived as written" : "not sent", foreign ? "arrived as written" : "not sent",
+           refused && kept ? "refused" : "sent");
+    const int64_t plainMarked = callNs(p.remote, true, false), plainUnmarked = callNs(p.remote, false, false);
+    const int64_t binderMarked = callNs(p.remote, true, true), binderUnmarked = callNs(p.remote, false, true);
+    printf("rpcbinder cost: ns per call, Parcel marked / unmarked: without objects %lld / %lld, with a binder %lld / %lld\n",
+           static_cast<long long>(plainMarked), static_cast<long long>(plainUnmarked),
+           static_cast<long long>(binderMarked), static_cast<long long>(binderUnmarked));
+    return unmarked && foreign && refused && kept && plainMarked > 0 && plainUnmarked > 0 && binderMarked > 0 &&
+            binderUnmarked > 0;
 }
 }  // namespace
 
