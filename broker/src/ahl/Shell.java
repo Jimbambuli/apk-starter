@@ -360,8 +360,11 @@ final class Shell {
         log("Complete");
         // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown); an intent
         // delivered to the running activity or its task brought to the front has no launch state either (ActivityStarter
-        // waitResultIfNeeded: nothing to wait for)
-        if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN && w.result != android.app.ActivityManager.START_DELIVERED_TO_TOP
+        // waitResultIfNeeded: nothing to wait for); an activity of another package shown first (an app built for Android 5:
+        // PermissionController's review of its permissions, ActivityStarter) is no end of the app either
+        boolean other = w.who != null && !w.who.getPackageName().equals(pkg);
+        if (other) log("Warning: " + w.who.flattenToShortString() + " is shown first");
+        if (!w.timeout && !other && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN && w.result != android.app.ActivityManager.START_DELIVERED_TO_TOP
                 && w.result != android.app.ActivityManager.START_TASK_TO_FRONT) {
             log("Error: " + pkg + " stopped before its window was shown (crash: see apk-starter debug " + pkg + ")");
             return 1;
