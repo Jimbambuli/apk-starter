@@ -211,7 +211,7 @@ if [ "$role" = am ]; then
   [ "$1" = cmd ] && shift
   SH=$R/shell; mapfile -t ie < <(cat $DW/environ 2> /dev/null)
   cl=(/system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D shell "$@")
-  se=(); for v in AHL_START_SDK AHL_START_SIZE AHL_START_DEBUG; do [ -n "${!v}" ] && se+=("$v=${!v}"); done   # of this start (ahl.Shell.launch)
+  se=(); for v in AHL_START_SDK AHL_START_SIZE AHL_START_DEBUG AHL_START_ACTIVATION; do [ -n "${!v}" ] && se+=("$v=${!v}"); done   # of this start (ahl.Shell.launch)
   if [ -z "$IN" ]; then
     exec 9> $R/cmd.lock; flock -s 9   # the broker does not end meanwhile (ahl.DeviceLife)
     mkdir -p $SH

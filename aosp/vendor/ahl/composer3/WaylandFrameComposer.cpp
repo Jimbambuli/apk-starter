@@ -53,8 +53,6 @@ struct dma_buf_export_sync_file {
 namespace aidl::android::hardware::graphics::composer3::impl {
 namespace {
 
-// the app id of the bridge itself (an activation token); a window has its app's (ahl.DesktopTasks: the package)
-constexpr const char* kAppId = "io.github.Jimbambuli.ApkStarter";
 constexpr int64_t kGoneAfterNs = 500000000;   // a task without layers for this long is gone (not between two of its frames)
 // a task with layers waits for the broker's word on it (ahl.DesktopTasks tells "app" or "home" as soon as Android knows the
 // task's kind, and every task when the bridge connects); none in this time is an error in the log, the task stays without a
@@ -111,6 +109,15 @@ struct WaylandFrameComposer::State {
         int64_t missingSince = 0;   // the first frame without layers of it, 0 while it has some
         int64_t seenAt = 0;         // its first frame with layers; it has no toplevel until the broker told its app
         bool overdue = false;       // not told within kToldWithinNs (logged once)
+        std::string appId;          // its xdg_toplevel's
+        uint32_t inputSerial = 0;   // the serial of the desktop's last button or key release on its window (0: none yet)
+    };
+    // how a task's window may be activated (xdg-activation-v1), as the broker told it: a token of the desktop's launcher
+    // (apk-starter's XDG_ACTIVATION_TOKEN), or "by" the app of the task the desktop had active, whose window got the user's
+    // input (a token asked for with that input's serial); used when its window is configured
+    struct Asked {
+        std::string token;
+        int32_t by = 0;
     };
 
     wl_display* dpy = nullptr;
@@ -135,6 +142,7 @@ struct WaylandFrameComposer::State {
     std::map<int32_t, std::unique_ptr<Task>> tasks;
     std::set<int32_t> removed;   // tasks the broker removed or named home: their layers make no (new) window
     std::map<int32_t, std::pair<std::string, std::string>> told;   // app id and title of tasks told before their first layers
+    std::map<int32_t, Asked> asked;   // activations of windows not yet configured
 
     std::string tasksPath, inputPath, lines;
     int32_t tasksFd = -1, inputFd = -1;
@@ -147,8 +155,9 @@ struct WaylandFrameComposer::State {
     Task* pointerTask = nullptr;
     double px = 0, py = 0;
     bool down = false;
+    int32_t keyboardTask = 0;   // the task whose window has the keyboard (wl_keyboard.enter)
 
-    // an activation asked for by Android (its top task changed): whether the compositor grants it is known after a while
+    // an activation asked for (xdg_activation_v1.activate): whether the compositor grants it is known after a while
     // (Wayland is right, §9)
     int32_t activateId = 0, topTask = 0;
     int64_t activateDeadline = 0;
@@ -191,7 +200,8 @@ struct WaylandFrameComposer::State {
     void layout(Display* display, int64_t now, int32_t width, int32_t height);
     void createToplevel(Task* t, const std::string& title, const std::string& appId);
     void destroyToplevel(Task* t);
-    void activate(Task* t);
+    void activateWith(Task* t);
+    void refuse(int32_t id);
     void loop();
 };
 
@@ -208,8 +218,10 @@ void surfaceConfigure(void* data, xdg_surface* xs, uint32_t serial) {
     auto* t = static_cast<State::Task*>(data);
     xdg_surface_ack_configure(xs, serial);
     std::scoped_lock l(t->st->mu);
-    if (!t->configured) ALOGI("hwc3-wayland: task %d: toplevel configured", t->id);
+    if (t->configured) return;
+    ALOGI("hwc3-wayland: task %d: toplevel configured", t->id);
     t->configured = true;
+    t->st->activateWith(t);   // before its first buffer: the compositor decides with it when it maps the window
 }
 const xdg_surface_listener kSurface = {surfaceConfigure};
 
@@ -277,9 +289,13 @@ void pointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y
         st->sync(kTouch);
     }
 }
-void pointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button, uint32_t state) {
+void pointerButton(void* data, wl_pointer*, uint32_t serial, uint32_t, uint32_t button, uint32_t state) {
     auto* st = static_cast<State*>(data);
-    if (button != BTN_LEFT || st->pointerTask == nullptr) return;
+    if (st->pointerTask == nullptr) return;
+    // the user's input on this window: its serial is what an activation it causes carries (xdg_activation_token_v1.set_serial;
+    // Mutter takes the last button event's serial, KWin any serial since the last press)
+    st->pointerTask->inputSerial = serial;
+    if (button != BTN_LEFT) return;
     st->down = state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (st->down) st->touchAt();
     st->input(kTouch, EV_KEY, BTN_TOUCH, st->down ? 1 : 0);
@@ -299,11 +315,17 @@ void keyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) { close
 void keyboardEnter(void* data, wl_keyboard*, uint32_t, wl_surface* s, wl_array*) {
     auto* st = static_cast<State*>(data);
     State::Task* t = st->taskOf(s);
+    st->keyboardTask = t ? t->id : 0;
     ALOGI("hwc3-wayland: keyboard focus on task %d", t ? t->id : -1);
 }
-void keyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) {}
-void keyboardKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state) {
+void keyboardLeave(void* data, wl_keyboard*, uint32_t, wl_surface*) { static_cast<State*>(data)->keyboardTask = 0; }
+void keyboardKey(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, uint32_t state) {
     auto* st = static_cast<State*>(data);
+    if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {   // as a button (Mutter takes the last key release's serial)
+        std::scoped_lock l(st->mu);
+        auto it = st->tasks.find(st->keyboardTask);
+        if (it != st->tasks.end()) it->second->inputSerial = serial;
+    }
     st->input(kKeyboard, EV_KEY, static_cast<int32_t>(key), state == WL_KEYBOARD_KEY_STATE_PRESSED ? 1 : 0);
     st->sync(kKeyboard);
     ALOGI("hwc3-wayland: key %u %s", key, state == WL_KEYBOARD_KEY_STATE_PRESSED ? "down" : "up");
@@ -367,10 +389,21 @@ void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32
 void globalRemove(void*, wl_registry*, uint32_t) {}
 const wl_registry_listener kRegistry = {global, globalRemove};
 
+// a token the bridge asked for (the task's id): the task's window is activated with it, if it is still there
+struct TokenFor {
+    State* st;
+    int32_t id;
+};
 void activationDone(void* data, xdg_activation_token_v1* token, const char* value) {
-    auto* t = static_cast<State::Task*>(data);
-    if (t->st->activation != nullptr) xdg_activation_v1_activate(t->st->activation, value, t->surface);
+    std::unique_ptr<TokenFor> f(static_cast<TokenFor*>(data));
     xdg_activation_token_v1_destroy(token);
+    std::scoped_lock l(f->st->mu);
+    auto it = f->st->tasks.find(f->id);
+    if (it == f->st->tasks.end() || it->second->surface == nullptr) return;
+    ALOGI("hwc3-wayland: task %d: activation with the compositor's token %s", f->id, value);
+    xdg_activation_v1_activate(f->st->activation, value, it->second->surface);
+    f->st->activateId = f->id;
+    f->st->activateDeadline = nowNs() + 1000000000;
 }
 const xdg_activation_token_v1_listener kActivationToken = {activationDone};
 
@@ -381,6 +414,7 @@ void State::createToplevel(Task* t, const std::string& title, const std::string&
     t->xsurface = xdg_wm_base_get_xdg_surface(wm, t->surface);
     xdg_surface_add_listener(t->xsurface, &kSurface, t);
     t->toplevel = xdg_surface_get_toplevel(t->xsurface);
+    t->appId = appId;
     xdg_toplevel_add_listener(t->toplevel, &kToplevel, t);
     xdg_toplevel_set_title(t->toplevel, title.c_str());
     xdg_toplevel_set_app_id(t->toplevel, appId.c_str());
@@ -405,31 +439,58 @@ void State::destroyToplevel(Task* t) {
     ALOGI("hwc3-wayland: task %d: xdg_toplevel destroyed", t->id);
 }
 
-void State::activate(Task* t) {
-    if (activation == nullptr) {
-        tell("refused %d no-activation-protocol", t->id);
+// xdg-activation-v1 (Wayland is right, §9): the bridge asks the compositor to activate a window only with what shows that
+// the user wants it: the desktop launcher's token, or a token for the user's input in the window of the app that started
+// it (its serial, the seat, that window: what the protocol asks for, xdg_activation_token_v1.set_serial/set_surface).
+// Without either it asks for nothing: whether a new window takes the focus is then the compositor's policy (KWin: focus
+// stealing prevention; Mutter: focus-new-windows). Called with mu held, once the task's window is configured.
+void State::activateWith(Task* t) {
+    auto a = asked.find(t->id);
+    if (a == asked.end() || activation == nullptr) return;
+    const Asked how = a->second;
+    asked.erase(a);
+    if (!how.token.empty()) {
+        ALOGI("hwc3-wayland: task %d: activation with the launcher's token %s", t->id, how.token.c_str());
+        xdg_activation_v1_activate(activation, how.token.c_str(), t->surface);
+        activateId = t->id;
+        activateDeadline = nowNs() + 1000000000;
+        return;
+    }
+    auto by = tasks.find(how.by);
+    if (by == tasks.end() || by->second->surface == nullptr || by->second->inputSerial == 0 || seat == nullptr) {
+        ALOGI("hwc3-wayland: task %d: started by task %d, no input of the user there: no activation", t->id, how.by);
         return;
     }
     xdg_activation_token_v1* token = xdg_activation_v1_get_activation_token(activation);
-    xdg_activation_token_v1_add_listener(token, &kActivationToken, t);
-    xdg_activation_token_v1_set_app_id(token, kAppId);
-    for (auto& [id, other] : tasks)
-        if (other->activated) xdg_activation_token_v1_set_surface(token, other->surface);
+    xdg_activation_token_v1_add_listener(token, &kActivationToken, new TokenFor{this, t->id});
+    xdg_activation_token_v1_set_serial(token, by->second->inputSerial, seat);
+    xdg_activation_token_v1_set_surface(token, by->second->surface);
+    xdg_activation_token_v1_set_app_id(token, t->appId.c_str());
     xdg_activation_token_v1_commit(token);
-    activateId = t->id;
-    activateDeadline = nowNs() + 1000000000;
+    ALOGI("hwc3-wayland: task %d: started by task %d: a token for its input (serial %u)", t->id, how.by, by->second->inputSerial);
+}
+
+// Android focused a task whose window the desktop did not activate: the active window keeps the focus (DesktopTasks)
+void State::refuse(int32_t id) {
+    int32_t active = 0;
+    for (auto& [other, t] : tasks)
+        if (t->activated) active = other;
+    if (active != 0 && active != id) tell("refused %d %d", id, active);
 }
 
 // the broker's lines (ahl.DesktopTasks), told as soon as Android knows a task, before or after its first layers: "app ID APPID
 // TITLE", the task's window is made named as its app (again: a new title); "home ID", the home task is no window of the
 // desktop (draft 7.2 §8): it gets none, its layers make none; "removed ID", the task is gone (its window goes without
-// waiting for a frame without its layers)
+// waiting for a frame without its layers); "activate ID TOKEN", an activity was started into the task from the desktop's
+// launcher with this token; "launched ID BY", an activity was started into the task by the app of task BY, the task the
+// desktop had active (xdg-activation-v1, activateWith)
 void State::taskLine(const std::string& line) {
     int32_t id = 0, n = 0;
     char appId[256];
     if (sscanf(line.c_str(), "removed %d", &id) == 1 || sscanf(line.c_str(), "home %d", &id) == 1) {
         std::unique_lock l(mu);
         told.erase(id);
+        asked.erase(id);
         auto it = tasks.find(id);
         if (!removed.insert(id).second && it == tasks.end()) return;   // told twice (the desktop's close, onTaskRemoved)
         if (it == tasks.end()) {
@@ -444,6 +505,18 @@ void State::taskLine(const std::string& line) {
         }
         if (topTask == id) topTask = 0;
         tasks.erase(it);
+        return;
+    }
+    char token[256];
+    int32_t by = 0;
+    const bool withToken = sscanf(line.c_str(), "activate %d %255s", &id, token) == 2;
+    if (withToken || sscanf(line.c_str(), "launched %d %d", &id, &by) == 2) {
+        std::unique_lock l(mu);
+        if (removed.count(id) != 0) return;
+        Asked& a = asked[id];
+        if (withToken) a.token = token; else if (a.token.empty()) a.by = by;   // the launcher's token is the stronger word
+        auto it = tasks.find(id);
+        if (it != tasks.end() && it->second->configured) activateWith(it->second.get());   // a task brought to the front
         return;
     }
     if (sscanf(line.c_str(), "app %d %255s %n", &id, appId, &n) == 2) {
@@ -464,6 +537,7 @@ void State::taskLine(const std::string& line) {
             createToplevel(t, title, appId);
         } else {   // a new title (its task description)
             xdg_toplevel_set_app_id(t->toplevel, appId);
+            t->appId = appId;
             xdg_toplevel_set_title(t->toplevel, title.c_str());
         }
     }
@@ -519,7 +593,8 @@ void State::layout(Display* display, int64_t now, int32_t width, int32_t height)
     if (top != 0 && top != topTask) {   // Android brought a task to the front: the desktop decides (activation, §9)
         topTask = top;
         Task* t = tasks[top].get();
-        if (t->configured && !t->activated) activate(t);
+        // without a word from the broker how (activateWith), nothing shows that the user wants it: no activation
+        if (t->configured && !t->activated && activateId != top && asked.count(top) == 0) refuse(top);
     }
 }
 
@@ -549,6 +624,7 @@ void State::loop() {
                     ALOGI("hwc3-wayland: task %d: gone before the broker told its app, no window", it->first);
                 }
                 if (topTask == it->first) topTask = 0;
+                asked.erase(it->first);
                 it = tasks.erase(it);
             }
             for (auto& [id, t] : tasks) {   // not told in time: no window (no makeshift one), a loud error
@@ -730,6 +806,9 @@ HWC3::Error WaylandFrameComposer::presentDisplay(
             ALOGI("hwc3-wayland: task %d: first frame %.1f ms after its first layers", t->id,
                   static_cast<double>(nowNs() - t->seenAt) / 1e6);
             s.tell("shown %d", t->id);
+            // a new window the compositor did not activate (yet): Android's focus, which its start moved there, goes back
+            // to the active window; the compositor's activation of it (configure, "focus") moves it again (§9)
+            if (!t->activated) s.refuse(t->id);
         }
     }
     if (shown > 0) b->busy = true;

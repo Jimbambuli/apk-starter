@@ -29,9 +29,15 @@ import java.nio.charset.StandardCharsets;
  * a task of an app is a window named as the app, with the desktop's app id (the package, in a Flatpak with the launcher's
  * prefix, as the desktop entries name it: DesktopEntries) and the title (its task description's label, else the app's);
  * the home task is no window of the desktop (draft 7.2 §8).
- * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "close ID", "focus ID", "refused ID ACTIVE",
- * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE" (again when
- * the title changes), "home ID", "removed ID".
+ * Activation (draft §9, xdg-activation-v1): a window of the desktop takes the focus only when the user wants it; what shows
+ * that is the desktop launcher's token (apk-starter's XDG_ACTIVATION_TOKEN, given to the start through AppConfig) or a start
+ * by the app the user works in: the caller of the start (as ActivityInterceptorCallback.onActivityLaunched has it, the
+ * product's place among the start interceptors) is the app of the task the desktop has active. The bridge turns that into
+ * an activation the compositor decides on; Android's own choice (the started task is in front) is not the desktop's.
+ * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "close ID", "focus ID", "blur ID", "refused ID ACTIVE",
+ * "resize ID W H" (others are only reported: "gone", "shown", "decoration"); out "app ID APPID TITLE" (again when
+ * the title changes), "home ID", "removed ID", "activate ID TOKEN" (started from the launcher with TOKEN), "launched ID BY"
+ * (started by the app of task BY, the desktop's active one).
  */
 final class DesktopTasks {
     private DesktopTasks() {}
@@ -47,6 +53,14 @@ final class DesktopTasks {
     private static OutputStream bridge;   // the bridge's connection (TASKS and the connection's thread write, under DesktopTasks)
     private static final java.util.Set<Integer> untold = new java.util.HashSet<>();   // created, its kind (home or app) not yet known
     private static final java.util.Map<Integer, String> told = new java.util.HashMap<>();   // the line told for a task
+    // the desktop launcher's activation token of the start of a package that is under way (the shell's, AppConfig)
+    private static final java.util.Map<String, String> launcherTokens = new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile int active;   // the task whose window the desktop has active ("focus"), 0 for none
+
+    /** the launcher's activation token of the shell's next start of pkg (null: none any more) */
+    static void launcherToken(String pkg, String token) {
+        if (token == null || token.isEmpty()) launcherTokens.remove(pkg); else launcherTokens.put(pkg, token);
+    }
 
     static void serve(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx) throws java.io.IOException {
         LocalSocket l = listening = new LocalSocket(LocalSocket.SOCKET_STREAM);
@@ -73,6 +87,17 @@ final class DesktopTasks {
                     untold.remove(id);
                     if (told.remove(id) != null) send("removed " + id);
                 });
+            }
+        });
+        // the start of an activity, with its caller: the product's start interceptor (ActivityStarter.postStartActivityProcessing
+        // calls it for a started activity and for a task brought to the front)
+        com.android.server.LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class).registerActivityStartInterceptor(
+                com.android.server.wm.ActivityInterceptorCallback.PRODUCT_ORDERED_ID, new com.android.server.wm.ActivityInterceptorCallback() {
+            @Override public ActivityInterceptResult onInterceptActivityLaunch(ActivityInterceptorInfo info) { return null; }
+            @Override public void onActivityLaunched(android.app.TaskInfo task, android.content.pm.ActivityInfo a, ActivityInterceptorInfo info) {
+                final int id = task.taskId, caller = info.getRealCallingUid(), by = active;
+                final String pkg = a.packageName;
+                TASKS.execute(() -> launched(atm, ctx, id, pkg, caller, by));
             }
         });
         Thread t = new Thread(() -> {
@@ -111,7 +136,10 @@ final class DesktopTasks {
                     } else if (w[0].equals("resize") && w.length > 3) {
                         resize(atm, id, Integer.parseInt(w[2]), Integer.parseInt(w[3]));
                     } else if (w[0].equals("focus")) {
+                        active = id;
                         atm.setFocusedTask(id);
+                    } else if (w[0].equals("blur")) {
+                        if (active == id) active = 0;
                     } else if (w[0].equals("refused") && w.length > 2 && w[2].matches("[1-9][0-9]*")) {
                         // the desktop did not activate the task Android brought to the front: the active window keeps the focus
                         atm.setFocusedTask(Integer.parseInt(w[2]));
@@ -154,6 +182,28 @@ final class DesktopTasks {
         if (line.equals(told.put(i.taskId, line)) && !fresh) return;
         D.log("desktop tasks: told " + line + " at uptime " + android.os.SystemClock.uptimeMillis() + " ms");
         send(line);
+    }
+
+    /**
+     * an activity of pkg started into task id by uid caller while the desktop had task by active (TASKS): from the launcher
+     * (the shell's start with its token) "activate ID TOKEN"; by the app of the active task "launched ID BY"; else nothing
+     * (no activation of its window)
+     */
+    private static void launched(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx, int id, String pkg, int caller, int by) {
+        String token = caller == android.os.Process.SHELL_UID ? launcherTokens.remove(pkg) : null;
+        if (token != null) {
+            D.log("desktop tasks: task " + id + " started from the launcher (its activation token)");
+            send("activate " + id + " " + token);
+            return;
+        }
+        if (by == 0 || by == id) return;
+        ActivityManager.RunningTaskInfo b = info(atm, by);
+        ComponentName c = b != null ? b.topActivity : null;
+        int uid = -1;
+        try { if (c != null) uid = ctx.getPackageManager().getApplicationInfo(c.getPackageName(), 0).uid; }
+        catch (android.content.pm.PackageManager.NameNotFoundException e) { }
+        D.log("desktop tasks: task " + id + " (" + pkg + ") started by uid " + caller + ", the active task " + by + " is uid " + uid);
+        if (uid == caller) send("launched " + id + " " + by);
     }
 
     private static synchronized void send(String line) {

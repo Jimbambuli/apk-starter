@@ -158,8 +158,9 @@ cmd() {   # its log: the last run of each command; 69: the broker ended meanwhil
 
 usage() { sed -n '/^# usage:/,/^#        (the broker/p' "$0" | sed '$d; s/^# \?//'; }
 wrong() { echo "apk-starter: $1" >&2; [ -n "$2" ] || usage >&2; exit 2; }
-# a start, with what this command says about it (ahl.Shell.launch)
-start_cmd() { AHL_START_SDK=$SDK AHL_START_SIZE=$SIZE AHL_START_DEBUG=$DEBUG cmd "$@"; }
+# a start, with what this command says about it (ahl.Shell.launch); the desktop launcher's activation token: the app's
+# window may take the focus (xdg-activation-v1)
+start_cmd() { AHL_START_SDK=$SDK AHL_START_SIZE=$SIZE AHL_START_DEBUG=$DEBUG AHL_START_ACTIVATION=$XDG_ACTIVATION_TOKEN cmd "$@"; }
 
 # install_files install|open FILE... [-- ARGS]: APK, its split APKs, or a bundle; the exit status says what failed
 install_files() {
