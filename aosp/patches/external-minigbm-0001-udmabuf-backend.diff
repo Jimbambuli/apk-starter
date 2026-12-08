@@ -1,17 +1,34 @@
 diff --git a/Android.bp b/Android.bp
-index c1a69eb..5037244 100644
+index c1a69eb..d16be48 100644
 --- a/Android.bp
 +++ b/Android.bp
-@@ -58,6 +58,7 @@ filegroup {
+@@ -58,6 +58,8 @@ filegroup {
      name: "minigbm_gralloc_common_files",
  
      srcs: [
 +        "udmabuf.c",
++        "udmabuf_vk.c",
          "cros_gralloc/cros_gralloc_buffer.cc",
          "cros_gralloc/cros_gralloc_driver.cc",
          "cros_gralloc/cros_gralloc_helpers.cc",
+@@ -133,6 +135,7 @@ cc_defaults {
+         "libnativebase_headers",
+         "libsystem_headers",
+         "minigbm_headers",
++        "vulkan_headers",
+     ],
+ 
+     static_libs: ["libarect"],
+@@ -147,6 +150,7 @@ cc_defaults {
+         "liblog",
+         "libnativewindow",
+         "libsync",
++        "libvulkan",
+     ],
+ }
+ 
 diff --git a/cros_gralloc/cros_gralloc_driver.cc b/cros_gralloc/cros_gralloc_driver.cc
-index b17c8c7..164e1cd 100644
+index b17c8c7..c226e4f 100644
 --- a/cros_gralloc/cros_gralloc_driver.cc
 +++ b/cros_gralloc/cros_gralloc_driver.cc
 @@ -148,7 +148,8 @@ static struct driver *init_try_nodes()
@@ -69,7 +86,7 @@ index c1f9c4f..5ad2e53 100644
  
  	// Older DRM implementations blocked DRM_RDWR, but gave a read/write mapping anyways
 diff --git a/drv.h b/drv.h
-index 9150ec6..0154da0 100644
+index 9150ec6..cd43187 100644
 --- a/drv.h
 +++ b/drv.h
 @@ -158,6 +158,9 @@ void drv_preload(bool load);
@@ -106,10 +123,10 @@ index 337b58e..de515ea 100644
  			    BO_USE_SW_READ_OFTEN | BO_USE_SW_WRITE_OFTEN | BO_USE_SW_READ_RARELY | \
 diff --git a/udmabuf.c b/udmabuf.c
 new file mode 100644
-index 0000000..0000000
+index 0000000..4eeeb76
 --- /dev/null
 +++ b/udmabuf.c
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,326 @@
 +/*
 + * Copyright 2026 The Chromium OS Authors. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
@@ -121,13 +138,19 @@ index 0000000..0000000
 + * backend here and for processes without a DRM device. A memfd holds the pages, /dev/udmabuf turns
 + * it into a dma-buf: GPU drivers import it, the CPU maps it directly. Without the udmabuf device
 + * the driver still imports and maps buffers that another process allocated.
++ *
++ * The row length of a buffer is one that the Vulkan driver of the allocating process takes for a
++ * linear image of that format and size (udmabuf_vk.c); a process without a Vulkan device has no
++ * GPU to import its buffers and lays them out by the format alone.
 + */
 +
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <linux/dma-buf.h>
 +#include <linux/udmabuf.h>
++#include <pthread.h>
 +#include <stdint.h>
++#include <string.h>
 +#include <sys/ioctl.h>
 +#include <sys/mman.h>
 +#include <sys/stat.h>
@@ -135,11 +158,22 @@ index 0000000..0000000
 +
 +#include "drv_helpers.h"
 +#include "drv_priv.h"
++#include "udmabuf_vk.h"
 +#include "util.h"
 +
 +#define UDMABUF_PATH "/dev/udmabuf"
-+/* Pitch alignment of linear images shared with GPU drivers. */
-+#define UDMABUF_STRIDE_ALIGN 256
++
++/* The layouts asked last: a buffer queue allocates the same buffer several times. */
++struct udmabuf_layout {
++	uint32_t format, width, height;
++	struct udmabuf_vk_layout planes;
++};
++
++static struct {
++	pthread_mutex_t lock;
++	struct udmabuf_layout layouts[16];
++	uint32_t next;
++} udmabuf_cache = { .lock = PTHREAD_MUTEX_INITIALIZER };
 +
 +static const uint32_t render_formats[] = { DRM_FORMAT_ARGB8888,	   DRM_FORMAT_XRGB8888,
 +					   DRM_FORMAT_ABGR8888,	   DRM_FORMAT_XBGR8888,
@@ -182,25 +216,105 @@ index 0000000..0000000
 +			       BO_USE_SCANOUT | BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER |
 +				   BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE);
 +	drv_modify_combination(drv, DRM_FORMAT_NV21, &LINEAR_METADATA, BO_USE_HW_VIDEO_ENCODER);
-+	/* NV12 and P010 with SCANOUT: a Surface's consumer asks for the composer (Codec2 too: isHalPixelFormatSupported) */
++	/* A Surface's consumer asks for the composer, also for a video decoder's buffers. */
 +	drv_modify_combination(drv, DRM_FORMAT_P010, &LINEAR_METADATA,
 +			       BO_USE_SCANOUT | BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER);
 +
 +	return drv_modify_linear_combinations(drv);
 +}
 +
++static void udmabuf_layout_from_bo(const struct bo *bo, struct udmabuf_vk_layout *planes)
++{
++	memcpy(planes->strides, bo->meta.strides, sizeof(planes->strides));
++	memcpy(planes->offsets, bo->meta.offsets, sizeof(planes->offsets));
++	memcpy(planes->sizes, bo->meta.sizes, sizeof(planes->sizes));
++	planes->total_size = bo->meta.total_size;
++}
++
++/*
++ * The planes of a new buffer. Their arrangement is the format's (drv_bo_from_format, with Android's
++ * rules for it); the stride comes from the Vulkan driver: the one it chooses for a linear image of
++ * this format and size, raised to the next alignment until the driver takes the layout as an
++ * explicit one, the way it will get it on import. Without a driver for the format no GPU imports
++ * the buffer, and the stride is the format's own.
++ */
++static void udmabuf_layout(struct bo *bo, uint32_t width, uint32_t height, uint32_t format)
++{
++	/* No driver aligns a row beyond a page. */
++	const uint32_t max_align = 4096;
++	struct udmabuf_layout *cached = NULL;
++	struct udmabuf_vk_layout planes, driver;
++	int ret;
++
++	pthread_mutex_lock(&udmabuf_cache.lock);
++	for (uint32_t i = 0; i < ARRAY_SIZE(udmabuf_cache.layouts) && !cached; i++) {
++		struct udmabuf_layout *layout = &udmabuf_cache.layouts[i];
++
++		if (layout->format == format && layout->width == width && layout->height == height)
++			cached = layout;
++	}
++	if (cached)
++		planes = cached->planes;
++	pthread_mutex_unlock(&udmabuf_cache.lock);
++
++	if (!cached) {
++		ret = udmabuf_vk_layout(format, width, height, NULL, &driver);
++		if (!ret) {
++			const uint32_t chosen = driver.strides[0];
++
++			ret = -EINVAL;
++			for (uint32_t align = drv_stride_from_format(format, 1, 0);
++			     ret && align <= max_align; align *= 2) {
++				drv_bo_from_format(bo, DIV_ROUND_UP(chosen, align) * align, 1, height,
++						   format);
++				udmabuf_layout_from_bo(bo, &planes);
++				ret = udmabuf_vk_layout(format, width, height, &planes, &driver);
++			}
++		}
++		if (ret) {
++			/* -ENODEV is logged once (udmabuf_vk.c). */
++			if (ret != -ENODEV)
++				drv_logi("%.4s %ux%u: no linear image in %s (%d), layout by format\n",
++					 (const char *)&format, width, height,
++					 udmabuf_vk_device_name(), ret);
++			drv_bo_from_format(bo, drv_stride_from_format(format, width, 0), 1, height,
++					   format);
++			udmabuf_layout_from_bo(bo, &planes);
++		} else {
++			planes.total_size = MAX(planes.total_size, driver.total_size);
++			drv_logi("%.4s %ux%u in %s: strides %u %u %u, offsets %u %u %u, size %llu\n",
++				 (const char *)&format, width, height, udmabuf_vk_device_name(),
++				 planes.strides[0], planes.strides[1], planes.strides[2],
++				 planes.offsets[0], planes.offsets[1], planes.offsets[2],
++				 (unsigned long long)planes.total_size);
++		}
++
++		pthread_mutex_lock(&udmabuf_cache.lock);
++		cached = &udmabuf_cache.layouts[udmabuf_cache.next++ %
++						ARRAY_SIZE(udmabuf_cache.layouts)];
++		cached->format = format;
++		cached->width = width;
++		cached->height = height;
++		cached->planes = planes;
++		pthread_mutex_unlock(&udmabuf_cache.lock);
++	}
++
++	memcpy(bo->meta.strides, planes.strides, sizeof(planes.strides));
++	memcpy(bo->meta.offsets, planes.offsets, sizeof(planes.offsets));
++	memcpy(bo->meta.sizes, planes.sizes, sizeof(planes.sizes));
++	bo->meta.total_size = planes.total_size;
++}
++
 +static int udmabuf_bo_create(struct bo *bo, uint32_t width, uint32_t height, uint32_t format,
 +			     uint64_t use_flags)
 +{
 +	struct udmabuf_create create = { 0 };
-+	/* YV12 keeps Android's chroma stride rule (16 bytes, see drv_bo_from_format). */
-+	uint32_t align = format == DRM_FORMAT_YVU420_ANDROID ? 1 : UDMABUF_STRIDE_ALIGN;
 +	int32_t memfd, fd, ret;
 +
 +	if (bo->drv->fd < 0)
 +		return -ENODEV;
 +
-+	drv_bo_from_format(bo, drv_stride_from_format(format, width, 0), align, height, format);
++	udmabuf_layout(bo, width, height, format);
 +	bo->meta.format_modifier = DRM_FORMAT_MOD_LINEAR;
 +	bo->meta.total_size = ALIGN(bo->meta.total_size, (uint64_t)getpagesize());
 +
@@ -339,3 +453,326 @@ index 0000000..0000000
 +		close(fd);
 +	return drv;
 +}
+diff --git a/udmabuf_vk.c b/udmabuf_vk.c
+new file mode 100644
+index 0000000..0821930
+--- /dev/null
++++ b/udmabuf_vk.c
+@@ -0,0 +1,276 @@
++/*
++ * Copyright 2026 The Chromium OS Authors. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file.
++ */
++
++/*
++ * What a GPU driver takes as the layout of a linear image is the driver's own matter (pitch and
++ * offset alignment differ by vendor and generation). The udmabuf backend has no DRM device to ask,
++ * so it asks the process's Vulkan driver, the one that imports the buffers later:
++ * VK_EXT_image_drm_format_modifier gives the planes of an image with DRM_FORMAT_MOD_LINEAR and
++ * tells whether an explicit layout is acceptable.
++ */
++
++#include <errno.h>
++#include <pthread.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <vulkan/vulkan.h>
++
++#include "drv_helpers.h"
++#include "drv_priv.h"
++#include "udmabuf_vk.h"
++#include "util.h"
++
++struct vk_format {
++	uint32_t drm_format;
++	VkFormat format;
++	/* The DRM format has Cr before Cb, the Vulkan format Cb before Cr. */
++	bool swap_chroma;
++};
++
++static const struct vk_format vk_formats[] = {
++	{ DRM_FORMAT_ARGB8888, VK_FORMAT_B8G8R8A8_UNORM, false },
++	{ DRM_FORMAT_XRGB8888, VK_FORMAT_B8G8R8A8_UNORM, false },
++	{ DRM_FORMAT_ABGR8888, VK_FORMAT_R8G8B8A8_UNORM, false },
++	{ DRM_FORMAT_XBGR8888, VK_FORMAT_R8G8B8A8_UNORM, false },
++	{ DRM_FORMAT_BGR888, VK_FORMAT_R8G8B8_UNORM, false },
++	{ DRM_FORMAT_RGB565, VK_FORMAT_R5G6B5_UNORM_PACK16, false },
++	{ DRM_FORMAT_ABGR2101010, VK_FORMAT_A2B10G10R10_UNORM_PACK32, false },
++	{ DRM_FORMAT_ABGR16161616F, VK_FORMAT_R16G16B16A16_SFLOAT, false },
++	{ DRM_FORMAT_R8, VK_FORMAT_R8_UNORM, false },
++	{ DRM_FORMAT_NV12, VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, false },
++	{ DRM_FORMAT_P010, VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16, false },
++	{ DRM_FORMAT_YVU420, VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM, true },
++	{ DRM_FORMAT_YVU420_ANDROID, VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM, true },
++};
++
++static struct {
++	pthread_once_t once;
++	VkInstance instance;
++	VkPhysicalDevice physical_device;
++	VkDevice device;
++	char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
++} vk = { .once = PTHREAD_ONCE_INIT };
++
++static bool vk_has_modifiers(VkPhysicalDevice physical_device)
++{
++	VkExtensionProperties *extensions;
++	uint32_t count = 0;
++	bool found = false;
++
++	if (vkEnumerateDeviceExtensionProperties(physical_device, NULL, &count, NULL) != VK_SUCCESS)
++		return false;
++	extensions = calloc(count ? count : 1, sizeof(*extensions));
++	if (!extensions)
++		return false;
++	if (vkEnumerateDeviceExtensionProperties(physical_device, NULL, &count, extensions) !=
++	    VK_SUCCESS)
++		count = 0;
++	for (uint32_t i = 0; i < count && !found; i++)
++		found = !strcmp(extensions[i].extensionName,
++				VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME);
++	free(extensions);
++	return found;
++}
++
++/* The first device with DRM format modifiers; it lives as long as the process. */
++static void vk_init(void)
++{
++	static const char *const extensions[] = { VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME };
++	/* Vulkan 1.2 has the extension's dependencies in the core. */
++	const VkApplicationInfo application = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
++						.pApplicationName = "minigbm",
++						.apiVersion = VK_API_VERSION_1_2 };
++	const VkInstanceCreateInfo instance_info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
++						     .pApplicationInfo = &application };
++	const float priority = 1.0f;
++	const VkDeviceQueueCreateInfo queue = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
++						.queueFamilyIndex = 0,
++						.queueCount = 1,
++						.pQueuePriorities = &priority };
++	const VkDeviceCreateInfo device_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
++						 .queueCreateInfoCount = 1,
++						 .pQueueCreateInfos = &queue,
++						 .enabledExtensionCount = ARRAY_SIZE(extensions),
++						 .ppEnabledExtensionNames = extensions };
++	VkPhysicalDevice physical_devices[8];
++	uint32_t count = ARRAY_SIZE(physical_devices);
++	VkPhysicalDeviceProperties properties;
++	VkResult result;
++
++	result = vkCreateInstance(&instance_info, NULL, &vk.instance);
++	if (result != VK_SUCCESS) {
++		drv_logi("no Vulkan instance (%d): layouts by format alone\n", result);
++		return;
++	}
++	result = vkEnumeratePhysicalDevices(vk.instance, &count, physical_devices);
++	if (result != VK_SUCCESS && result != VK_INCOMPLETE)
++		count = 0;
++	for (uint32_t i = 0; i < count; i++) {
++		vkGetPhysicalDeviceProperties(physical_devices[i], &properties);
++		if (properties.apiVersion < VK_API_VERSION_1_2 ||
++		    !vk_has_modifiers(physical_devices[i]))
++			continue;
++		result = vkCreateDevice(physical_devices[i], &device_info, NULL, &vk.device);
++		if (result != VK_SUCCESS) {
++			drv_loge("no Vulkan device on %s (%d)\n", properties.deviceName, result);
++			continue;
++		}
++		vk.physical_device = physical_devices[i];
++		memcpy(vk.name, properties.deviceName, sizeof(vk.name));
++		drv_logi("linear layouts from %s\n", vk.name);
++		return;
++	}
++	drv_logi("no Vulkan device with DRM format modifiers (%u devices): layouts by format alone\n",
++		 count);
++	vkDestroyInstance(vk.instance, NULL);
++	vk.instance = VK_NULL_HANDLE;
++}
++
++const char *udmabuf_vk_device_name(void)
++{
++	pthread_once(&vk.once, vk_init);
++	return vk.device ? vk.name : NULL;
++}
++
++/* The number of memory planes of the format's linear images, 0 if the device has none. */
++static uint32_t vk_linear_planes(VkFormat format)
++{
++	VkDrmFormatModifierPropertiesListEXT list = {
++		.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT
++	};
++	VkFormatProperties2 properties = { .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
++					   .pNext = &list };
++	uint32_t planes = 0;
++
++	vkGetPhysicalDeviceFormatProperties2(vk.physical_device, format, &properties);
++	if (!list.drmFormatModifierCount)
++		return 0;
++	list.pDrmFormatModifierProperties =
++	    calloc(list.drmFormatModifierCount, sizeof(*list.pDrmFormatModifierProperties));
++	if (!list.pDrmFormatModifierProperties)
++		return 0;
++	vkGetPhysicalDeviceFormatProperties2(vk.physical_device, format, &properties);
++	for (uint32_t i = 0; i < list.drmFormatModifierCount; i++) {
++		const VkDrmFormatModifierPropertiesEXT *modifier =
++		    &list.pDrmFormatModifierProperties[i];
++
++		if (modifier->drmFormatModifier == DRM_FORMAT_MOD_LINEAR)
++			planes = modifier->drmFormatModifierPlaneCount;
++	}
++	free(list.pDrmFormatModifierProperties);
++	return planes;
++}
++
++int udmabuf_vk_layout(uint32_t format, uint32_t width, uint32_t height,
++		      const struct udmabuf_vk_layout *wanted, struct udmabuf_vk_layout *layout)
++{
++	const uint64_t linear = DRM_FORMAT_MOD_LINEAR;
++	const VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifier_info = {
++		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
++		.drmFormatModifier = linear,
++		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++	};
++	VkPhysicalDeviceImageFormatInfo2 format_info = {
++		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
++		.pNext = &modifier_info,
++		.type = VK_IMAGE_TYPE_2D,
++		.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
++		.usage = VK_IMAGE_USAGE_SAMPLED_BIT,
++	};
++	VkImageFormatProperties2 format_properties = {
++		.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2
++	};
++	const VkImageDrmFormatModifierListCreateInfoEXT chosen = {
++		.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
++		.drmFormatModifierCount = 1,
++		.pDrmFormatModifiers = &linear,
++	};
++	VkSubresourceLayout planes[DRV_MAX_PLANES] = { 0 };
++	VkImageDrmFormatModifierExplicitCreateInfoEXT explicit = {
++		.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
++		.drmFormatModifier = linear,
++		.pPlaneLayouts = planes,
++	};
++	VkImageCreateInfo image_info = {
++		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++		.imageType = VK_IMAGE_TYPE_2D,
++		.extent = { width, height, 1 },
++		.mipLevels = 1,
++		.arrayLayers = 1,
++		.samples = VK_SAMPLE_COUNT_1_BIT,
++		.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
++		.usage = VK_IMAGE_USAGE_SAMPLED_BIT,
++		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++	};
++	const struct vk_format *vk_format = NULL;
++	VkMemoryRequirements requirements;
++	uint32_t num_planes, vk_plane[DRV_MAX_PLANES] = { 0, 1, 2, 3 };
++	VkImage image;
++	VkResult result;
++
++	pthread_once(&vk.once, vk_init);
++	if (!vk.device)
++		return -ENODEV;
++
++	for (uint32_t i = 0; i < ARRAY_SIZE(vk_formats) && !vk_format; i++) {
++		if (vk_formats[i].drm_format == format)
++			vk_format = &vk_formats[i];
++	}
++	if (!vk_format)
++		return -ENOTSUP;
++	if (vk_format->swap_chroma) {
++		vk_plane[1] = 2;
++		vk_plane[2] = 1;
++	}
++
++	num_planes = vk_linear_planes(vk_format->format);
++	if (num_planes != drv_num_planes_from_format(format))
++		return -ENOTSUP;
++	format_info.format = vk_format->format;
++	result = vkGetPhysicalDeviceImageFormatProperties2(vk.physical_device, &format_info,
++							   &format_properties);
++	if (result != VK_SUCCESS ||
++	    width > format_properties.imageFormatProperties.maxExtent.width ||
++	    height > format_properties.imageFormatProperties.maxExtent.height)
++		return -ENOTSUP;
++
++	image_info.format = vk_format->format;
++	if (wanted) {
++		for (uint32_t plane = 0; plane < num_planes; plane++) {
++			planes[vk_plane[plane]].offset = wanted->offsets[plane];
++			planes[vk_plane[plane]].rowPitch = wanted->strides[plane];
++		}
++		explicit.drmFormatModifierPlaneCount = num_planes;
++		image_info.pNext = &explicit;
++	} else {
++		image_info.pNext = &chosen;
++	}
++	result = vkCreateImage(vk.device, &image_info, NULL, &image);
++	if (result != VK_SUCCESS)
++		return wanted ? -EINVAL : -ENOTSUP;
++
++	memset(layout, 0, sizeof(*layout));
++	for (uint32_t plane = 0; plane < num_planes; plane++) {
++		const VkImageSubresource subresource = {
++			.aspectMask = VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT << vk_plane[plane]
++		};
++		VkSubresourceLayout memory;
++
++		vkGetImageSubresourceLayout(vk.device, image, &subresource, &memory);
++		layout->strides[plane] = (uint32_t)memory.rowPitch;
++		layout->offsets[plane] = (uint32_t)memory.offset;
++		layout->sizes[plane] = (uint32_t)memory.size;
++		layout->total_size = MAX(layout->total_size, memory.offset + memory.size);
++	}
++	vkGetImageMemoryRequirements(vk.device, image, &requirements);
++	layout->total_size = MAX(layout->total_size, requirements.size);
++	vkDestroyImage(vk.device, image, NULL);
++	/* minigbm describes planes in 32 bits. */
++	return layout->total_size > UINT32_MAX ? -ENOTSUP : 0;
++}
+diff --git a/udmabuf_vk.h b/udmabuf_vk.h
+new file mode 100644
+index 0000000..c0dbfa3
+--- /dev/null
++++ b/udmabuf_vk.h
+@@ -0,0 +1,35 @@
++/*
++ * Copyright 2026 The Chromium OS Authors. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file.
++ */
++
++#ifndef UDMABUF_VK_H
++#define UDMABUF_VK_H
++
++#include <stdint.h>
++
++#include "drv.h"
++
++/* The planes of a linear image, in the DRM format's plane order. */
++struct udmabuf_vk_layout {
++	uint32_t strides[DRV_MAX_PLANES];
++	uint32_t offsets[DRV_MAX_PLANES];
++	uint32_t sizes[DRV_MAX_PLANES];
++	/* The memory the driver needs for the image, at least the end of the last plane. */
++	uint64_t total_size;
++};
++
++/*
++ * The layout of a linear image of this format and size in the process's Vulkan driver. Without
++ * wanted: the layout the driver chooses. With wanted: its strides and offsets, if the driver takes
++ * them. Returns 0, -ENODEV without a Vulkan device that has DRM format modifiers, -ENOTSUP if the
++ * device has no linear image of this format and size, -EINVAL if it refuses the wanted layout.
++ */
++int udmabuf_vk_layout(uint32_t format, uint32_t width, uint32_t height,
++		      const struct udmabuf_vk_layout *wanted, struct udmabuf_vk_layout *layout);
++
++/* The Vulkan device's name, NULL without one. */
++const char *udmabuf_vk_device_name(void);
++
++#endif
