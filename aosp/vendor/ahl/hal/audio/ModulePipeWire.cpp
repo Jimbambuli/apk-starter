@@ -41,6 +41,13 @@ ndk::ScopedAStatus ModulePipeWire::getTelephony(std::shared_ptr<ITelephony>* _ai
     return ndk::ScopedAStatus::ok();
 }
 
+// the reference HAL keeps the state only; the input streams record silence while it is set (on a device the codec's
+// capture switch does that, default/alsa/Mixer's setMicMute)
+ndk::ScopedAStatus ModulePipeWire::setMicMute(bool in_mute) {
+    setInputMuted(in_mute);
+    return Module::setMicMute(in_mute);
+}
+
 // as ModulePrimary
 ndk::ScopedAStatus ModulePipeWire::calculateBufferSizeFrames(const AudioFormatDescription& format, int32_t latencyMs,
                                                              int32_t sampleRateHz, int32_t* bufferSizeFrames) {

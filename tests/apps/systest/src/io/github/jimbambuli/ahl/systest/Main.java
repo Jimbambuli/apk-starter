@@ -320,14 +320,14 @@ public class Main extends Activity {
         v.setEnabled(true);
         android.media.audiofx.Visualizer.MeasurementPeakRms peakRms = new android.media.audiofx.Visualizer.MeasurementPeakRms();
         short[] k = sine(rate, 1000, 0.5);
-        et.play();
-        et.write(k, 0, k.length);
+        et.play();   // each measurement after 1.5 s of the tone: the Visualizer's window has the tone only
+        for (int i = 0; i < 3; i++) et.write(k, 0, k.length);
         v.getMeasurementPeakRms(peakRms);
         int before = peakRms.mRms;
         short low = eq.getBandLevelRange()[0];
         for (short b = 0; b < eq.getNumberOfBands(); b++) eq.setBandLevel(b, low);
         eq.setEnabled(true);
-        et.write(k, 0, k.length); et.write(k, 0, k.length);
+        for (int i = 0; i < 3; i++) et.write(k, 0, k.length);
         v.getMeasurementPeakRms(peakRms);
         log("audio effects equalizer bands " + eq.getNumberOfBands() + " level " + low + " rms " + before + " -> " + peakRms.mRms + " mB");
         et.stop(); v.release(); eq.release(); et.release();
