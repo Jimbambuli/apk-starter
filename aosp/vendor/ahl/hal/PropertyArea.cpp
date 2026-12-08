@@ -7,6 +7,8 @@
 // With the argument "serve" it then stays and is init's property service: it sets properties at run time for the
 // processes that share the area, on /dev/socket/PROP_SERVICE_NAME (bionic's PROP_MSG_SETPROP2 protocol,
 // system/core/init/property_service.cpp): ro. properties are set once, ctl. messages are only logged (no init here).
+// sys.powerctl (PowerManagerService.lowLevelShutdown/lowLevelReboot, at the end of ShutdownThread) is init's shutdown: the
+// property service sets it, answers and ends; the init role (broker/device-world.sh) then ends the world.
 #include <dirent.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -86,6 +88,10 @@ int32_t serve(const std::string& path) {
         if (result != PROP_SUCCESS) std::cerr << "ahl_property_area: " << name << " not set: " << result << std::endl;
         TEMP_FAILURE_RETRY(write(c, &result, sizeof(result)));
         close(c);
+        if (result == PROP_SUCCESS && name == "sys.powerctl") {
+            std::cerr << "ahl_property_area: sys.powerctl=" << value << ", ends (init's shutdown)" << std::endl;
+            return 0;
+        }
     }
 }
 }  // namespace
