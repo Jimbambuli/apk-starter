@@ -4,7 +4,9 @@
 #    its 8 BPF maps in memory, no stand-in "connectivity"), the network_stack counterpart and NetworkManager's networks as
 #    NetworkAgents (step network);
 #  - NetworkManager is a fake one on a private bus (nmfake.py, never the machine's): its networks are on interfaces that
-#    are not there, so an app's sockets stay unbound and its lookups go to the host's resolver (libahl_netd, ifindex 0);
+#    are not there, so an app's sockets stay unbound; their DNS server is the machine's resolver (nmfake.py host);
+#  - names resolve as on a device: bionic's resolver asks /dev/socket/dnsproxyd, the DnsResolver module unchanged in
+#    ahl_resolv (a native service of the broker), with the servers ConnectivityService hands it (IDnsResolver);
 #  - the app io.github.jimbambuli.ahl.systest (step net), installed through PackageManagerService and started through
 #    ActivityManagerService, sees the network ConnectivityService has from the agent (active network, capabilities with
 #    VALIDATED from NetworkManager's check, LinkProperties, NetworkInfo), resolves names (InetAddress, Network,
@@ -41,11 +43,12 @@ P=io.github.jimbambuli.ahl.systest
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/systest.apk) < $B/systest.apk > $O/install.txt 2>&1
 sh activity start-activity -W -n $P/.Main --es io.github.jimbambuli.ahl.steps net > $O/start.txt 2>&1
+# the app's lines: its process in the device ART writes System.out/err to the log (logcat), the host ART's to its log file
 AL=$H/log/$P.log
-for i in $(seq 600); do grep -qs 'SYS done' $AL && break; sleep 0.1; done
+for i in $(seq 600); do grep -qs 'SYS done' $AL $O/logcat.txt && break; sleep 0.1; done
 # NetworkManager's changes: ethernet and metered Wi-Fi beside it -> Wi-Fi alone -> no network -> ethernet
 for s in both wifi-metered none ethernet; do echo $s > $H/nm.ctl; sleep 2; done
-cp $AL $O/app.log 2>/dev/null
+{ cat $AL 2>/dev/null; sed -n 's/.* System\.\(out\|err\): \(SYS .*\)$/\2/p' $O/logcat.txt; } > $O/app.log
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 chk "the broker serves in the device ART after the list's steps" "grep -q 'broker: serving /' $O/broker.log && grep -q 'system services: [0-9]* steps after' $O/broker.log"
@@ -54,7 +57,8 @@ chk "ConnectivityService runs unchanged with its BPF maps in memory (steps conne
 chk "NetworkManager's network is an agent, validated by its result" "grep -q 'broker: net: agent up: [0-9]* ethernet fake-eth0 default' $O/broker.log && grep -q 'NetworkManager connectivity 4 -> validation result 1' $O/broker.log"
 chk "the shell installs the app through PackageManagerService, ActivityManagerService starts it" "grep -q '^Success' $O/install.txt && grep -q 'system zygote: $P uid [0-9]* seq [0-9]* forked' $O/broker.log"
 chk "the app's active network: ethernet, internet, validated, not metered" "grep -q 'SYS net active [0-9]* wifi=false ethernet=true internet=true validated=true notMetered=true' $O/app.log"
-chk "the app's NetworkInfo and LinkProperties (with the directly connected routes ConnectivityService adds)" "grep -q 'SYS net info ETHERNET connected=true metered=false' $O/app.log && grep -q 'SYS net link iface=fake-eth0 addrs=2 dns=2 routes=4' $O/app.log"
+chk "the app's NetworkInfo and LinkProperties (with the directly connected routes ConnectivityService adds)" "grep -q 'SYS net info ETHERNET connected=true metered=false' $O/app.log && grep -q 'SYS net link iface=fake-eth0 addrs=2 dns=[1-9] routes=4' $O/app.log"
+chk "DnsResolver runs unchanged in ahl_resolv: no stand-in dnsresolver" "grep -q 'ahl_resolv: DnsResolver up' $O/logcat.txt && ! grep -q 'stand-in: dnsresolver ' $O/broker.log"
 chk "the app resolves names (InetAddress, the network's, DnsResolver)" "grep -q 'SYS net dns example.org -> [1-9][0-9]* addresses' $O/app.log && grep -q 'SYS net dns via network [1-9][0-9]* addresses' $O/app.log \
   && grep -q 'SYS net dnsresolver raw rcode 0 answer true [1-9]' $O/app.log && grep -q 'SYS net dnsresolver query rcode 0 [1-9][0-9]* addresses' $O/app.log"
 chk "the app fetches https://example.org/ over the network with 200" "grep -q 'SYS net https https://example.org/ -> 200 ' $O/app.log"

@@ -1,5 +1,5 @@
 /* Thread priorities in the device world without rights (libahl_d_prio, components/device.sh; AHL draft 7.1 §5): preloaded
- * (LD_PRELOAD) in the bionic processes AHL starts there, today the device-ART broker. On Android every process may lower its
+ * (LD_PRELOAD) in the bionic processes AHL starts there: the device-ART broker and the native services (box.sh hal). On Android every process may lower its
  * niceness to -20 (init gives RLIMIT_NICE 40) and system processes may ask for SCHED_FIFO; on a desktop RLIMIT_NICE is 0 and a
  * sandbox has no CAP_SYS_NICE, so the kernel refuses (EACCES, EPERM) and AOSP throws SecurityException (android_util_Process.cpp:
  * Process.setThreadPriority, HandlerThread.run, Process.setThreadScheduler).
@@ -63,5 +63,7 @@ int32_t ahl_raise(pid_t pid, pid_t tid, int32_t prio, char *msg, size_t n) {
 }
 
 __attribute__((constructor)) static void init(void) {
-    unsetenv("LD_PRELOAD");   /* this process', not for the glibc helpers it starts */
+    /* the broker's (AHL_DEVICE_ART), not for the glibc helpers it starts; a native service keeps it for the bionic
+     * programs it starts (artd: art_exec, which lowers dex2oat's priority) */
+    if (getenv("AHL_DEVICE_ART") != NULL) unsetenv("LD_PRELOAD");
 }

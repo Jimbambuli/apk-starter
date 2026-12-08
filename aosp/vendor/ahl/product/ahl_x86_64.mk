@@ -48,9 +48,20 @@ PRODUCT_VENDOR_PROPERTIES += \
     media.c2.hal.selection=aidl \
     debug.stagefright.c2-poolmask=851968 \
     ro.audio.ihaladaptervendorextension_enabled=true
-# Product side (the desktop): no dexopt at install until ART Service has its artd counterpart (AHL draft 7.2 §4);
+# the device's heap sizes (as phone-xhdpi-*-dalvik-heap.mk set them on a device)
+PRODUCT_VENDOR_PROPERTIES += \
+    dalvik.vm.heapstartsize=8m \
+    dalvik.vm.heapgrowthlimit=192m \
+    dalvik.vm.heapsize=512m \
+    dalvik.vm.heaptargetutilization=0.75 \
+    dalvik.vm.heapminfree=512k \
+    dalvik.vm.heapmaxfree=8m
+# Product side (the desktop): the apps' zygotes (AOSP's, one in each app's sandbox, box.sh appzygote): no GL preload (each app
+# process has a render server of its own), no app data isolation by mounts (the sandbox shows the app only its own data);
 # PinnerService keeps the WebView provider out of locked memory (the sandbox's RLIMIT_MEMLOCK is the desktop's: mlock of its
 # 20 MB fails, SystemImpl.pinWebviewIfRequired then ends the provider's preparation)
 PRODUCT_PRODUCT_PROPERTIES += \
-    pm.dexopt.install=skip \
+    ro.zygote.disable_gl_preload=true \
+    persist.zygote.app_data_isolation=false \
+    persist.sys.vold_app_data_isolation_enabled=false \
     pinner.pin_webview_size=0

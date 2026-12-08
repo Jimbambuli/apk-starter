@@ -36,7 +36,10 @@ final class Hals {
         final String name; final List<String> argv; final int uid;
         String aidl;       // "interface aidl NAME": a lazy service, started when NAME is asked for
         boolean allData;   // "capabilities DAC_OVERRIDE": init lets it reach all of /data (artd)
+        boolean chown;     // "capabilities CHOWN": it may give files to other uids (artd: compiled code); here without effect (box.sh hal)
         boolean gpu;       // "group ... graphics": the GPU's group on a device (ueventd: /dev/dri); here a render server of its own (box.sh hal)
+        boolean net;       // "group ... inet": sockets of the internet on a device (paranoid networking); here the network (box.sh hal)
+        String sockets = "";   // "socket NAME ...": init's sockets of the service, made by it at /dev/socket/NAME (box.sh hal)
         Process process;
         Rc(String name, List<String> argv, int uid) { this.name = name; this.argv = argv; this.uid = uid; }
     }
@@ -184,7 +187,10 @@ final class Hals {
         cmd.addAll(s.argv);
         ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(s.name)));
         if (s.allData) pb.environment().put("AHL_HAL_ALL_DATA", "1");   // box.sh hal: the world's /data
+        if (s.chown) pb.environment().put("AHL_HAL_CHOWN", "1");         // box.sh hal: libahl_d_owner
         if (s.gpu) pb.environment().put("AHL_HAL_GPU", "1");            // box.sh hal: Vulkan over its own render server
+        if (s.net) pb.environment().put("AHL_HAL_NET", "1");            // box.sh hal: the network
+        if (!s.sockets.isEmpty()) pb.environment().put("AHL_HAL_SOCKETS", s.sockets.trim());   // box.sh hal: its /dev/socket in the world's
         s.process = pb.start();
         D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
     }
@@ -238,37 +244,38 @@ final class Hals {
         return l.getLength() == 0 ? "" : l.item(0).getTextContent().trim();
     }
 
-    /** init services of class early_hal or hal, the one named only, or ("") those with an AIDL interface: "service NAME PATH ARGS", "class hal", "user USER" (init's
-     *  service parser, those keywords) */
+    /** init services of class early_hal or hal, the one named only, or ("") those with an AIDL interface: "service NAME PATH ARGS", "class hal", "user USER",
+     *  "interface aidl NAME", "capabilities", "group", "socket NAME" (init's service parser, those keywords) */
     private static List<Rc> readRcFiles(File dir, String only) {
         List<Rc> r = new ArrayList<>();
         File[] fs = dir.listFiles((d, n) -> n.endsWith(".rc"));
         if (fs == null) return r;
         for (File f : fs) try {
-            String name = null, user = "root", aidl = null; List<String> argv = null; boolean take = false, all = false, gpu = false;
+            String name = null, user = "root", aidl = null, sockets = ""; List<String> argv = null; boolean take = false, all = false, own = false, gpu = false, net = false;
             for (String line : Files.readAllLines(f.toPath())) {
                 String[] w = line.replaceAll("#.*", "").trim().split("\\s+");
                 if (w[0].equals("service") && w.length >= 3 || w[0].equals("on")) {
-                    if (name != null && take) r.add(rc(name, argv, user, aidl, all, gpu));
+                    if (name != null && take) r.add(rc(name, argv, user, aidl, all, own, gpu, net, sockets));
                     name = null;
                 }
                 if (w[0].equals("service") && w.length >= 3) {
-                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; aidl = null; take = false; all = false; gpu = false;
+                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; aidl = null; take = false; all = false; own = false; gpu = false; net = false; sockets = "";
                 } else if (name != null && w[0].equals("class"))
                     take = take || (only == null ? List.of(w).contains("hal") || List.of(w).contains("early_hal") : name.equals(only));
                 else if (name != null && w[0].equals("user") && w.length > 1) user = w[1];
                 else if (name != null && w[0].equals("interface") && w.length > 2 && w[1].equals("aidl")) { aidl = w[2]; take = take || "".equals(only); }
-                else if (name != null && w[0].equals("capabilities")) all = List.of(w).contains("DAC_OVERRIDE");
-                else if (name != null && w[0].equals("group")) gpu = List.of(w).subList(1, w.length).contains("graphics");
+                else if (name != null && w[0].equals("capabilities")) { all = List.of(w).contains("DAC_OVERRIDE"); own = List.of(w).contains("CHOWN"); }
+                else if (name != null && w[0].equals("group")) { gpu = List.of(w).subList(1, w.length).contains("graphics"); net = List.of(w).subList(1, w.length).contains("inet"); }
+                else if (name != null && w[0].equals("socket") && w.length > 1) sockets += " " + w[1];
             }
-            if (name != null && take) r.add(rc(name, argv, user, aidl, all, gpu));
+            if (name != null && take) r.add(rc(name, argv, user, aidl, all, own, gpu, net, sockets));
         } catch (java.io.IOException e) { D.log("hals: " + f + ": " + e); }
         r.removeIf(Objects::isNull);
         return r;
     }
-    private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData, boolean gpu) {
+    private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData, boolean chown, boolean gpu, boolean net, String sockets) {
         Integer uid = AID.get(user);
-        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; s.gpu = gpu; return s; }
+        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; s.chown = chown; s.gpu = gpu; s.net = net; s.sockets = sockets; return s; }
         D.log("hals: " + name + " not started: its user " + user + " has no uid here");
         return null;
     }

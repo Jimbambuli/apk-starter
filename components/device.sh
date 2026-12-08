@@ -16,7 +16,7 @@ HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
   meson --version; ninja --version; python3 -c 'import mako; print("mako", mako.__version__)'   # Mesa's Venus driver (mesa_venus)
-  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml data/seccomp broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c \
+  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml data/seccomp broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/owner_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c \ broker/jni/appzygote_device.c broker/jni/seal.h broker/jni/resolv_device.c data/ahl_resolv.rc
     aosp/vendor/ahl/appconfig
 }
 build() {
@@ -50,7 +50,7 @@ build() {
     front=$next
   done
   sort -u -o $OUT/.inputs $OUT/.inputs
-  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^(system|vendor)/apex/' > $OUT/.files \
+  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^(system|vendor|system/system_ext)/apex/' > $OUT/.files \
     || { echo "device: no installed files in the closure of data/device-modules.txt"; return 1; }
   while read -r f; do [ -f $PO/$f ] || [ -L $PO/$f ] || continue;   # symlinks too: /system/bin/linker64, /system/lib64/libc.so point into /apex
     mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
@@ -111,7 +111,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
   # they are on a device (device-world.sh AHL_PATHS), so their canonical paths lie in the partitions' canonical folders, where
   # PackageManagerService scans the APKs of an APEX (InstallPackageHelper resolveApexToScanPartition).
   mkdir -p $OUT/system/apex/decompressed
-  for f in $(grep -E '^(system|vendor)/apex/[^/]+\.c?apex$' $OUT/.inputs); do   # vendor: com.android.hardware.audio
+  for f in $(grep -E '^(system|vendor|system/system_ext)/apex/[^/]+\.c?apex$' $OUT/.inputs); do   # vendor: com.android.hardware.audio; system_ext: com.android.compos
     mkdir -p $OUT/${f%/*}; cp --reflink=auto $PO/$f $OUT/${f%/*}/
     a=$PO/$f; if [[ $f = *.capex ]]; then a=$OUT/.tmp.apex; $HX/bin/deapexer decompress --input $PO/$f --output $a; fi
     info=$($HX/bin/deapexer info $a); n=$(echo "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["name"])')
@@ -119,7 +119,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
     $HX/bin/deapexer --debugfs_path $HX/bin/debugfs_static --fsckerofs_path $HX/bin/fsck.erofs extract $a $OUT/apex/$n > /dev/null
     rm -rf $OUT/apex/$n/lib   # no 32 bit
     m=/$f; if [[ $f = *.capex ]]; then m=/system/apex/decompressed/$n@$v.decompressed.apex; mv $a $OUT$m; fi
-    echo "  <apex-info moduleName=\"$n\" modulePath=\"$m\" preinstalledModulePath=\"/$f\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$(echo ${f%%/*} | tr a-z A-Z)\"/>" >> $OUT/apex/apex-info-list.xml
+    echo "  <apex-info moduleName=\"$n\" modulePath=\"$m\" preinstalledModulePath=\"/$f\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$(echo ${f%/apex/*} | sed 's|.*/||' | tr a-z A-Z)\"/>" >> $OUT/apex/apex-info-list.xml
   done
   echo '</apex-info-list>' >> $OUT/apex/apex-info-list.xml
   # the composer3 service with the Wayland bridge and the vendor libraries it needs that the world does not have
@@ -142,12 +142,22 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
     -I$X/libnativehelper/include_jni -Wl,-soname,libahl_d_zygote.so -Wl,--no-undefined -o $OUT/system/lib64/libahl_d_zygote.so \
     $R/broker/jni/zygote.c $R/broker/jni/zygote_device.c $(ls $S/usr/lib/x86_64-linux-android/35/crtbegin_so.o $X/out/soong/.intermediates/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o 2>/dev/null | head -1) -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl \
     $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1)
-  # libahl_d_prio with jni/ahlpath.c: /data a mount point to the broker (AHL_PATHS, device-world.sh)
-  local n; for n in prio:prio_device.c,ahlpath.c wlfocus:wlfocus.c; do
+  # libahl_d_prio with jni/ahlpath.c: /data a mount point to the broker (AHL_PATHS, device-world.sh); libahl_d_owner: owners
+  # without rights for the native services with "capabilities CHOWN" (box.sh hal); libahl_d_appzygote: the preload of an
+  # app's AOSP zygote in its sandbox (box.sh appzygote)
+  local n; for n in prio:prio_device.c,ahlpath.c wlfocus:wlfocus.c owner:owner_device.c appzygote:appzygote_device.c; do
     $CL --target=x86_64-linux-android35 --sysroot=$S -O2 -Wall -fPIC -shared -nostdlib -fuse-ld=lld -I$X/libnativehelper/include_jni -Wl,-soname,libahl_d_${n%%:*}.so -Wl,--no-undefined \
       -o $OUT/system/lib64/libahl_d_${n%%:*}.so $(printf "$R/broker/jni/%s " $(echo ${n#*:} | tr , ' ')) $(ls $S/usr/lib/x86_64-linux-android/35/crtbegin_so.o $X/out/soong/.intermediates/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o 2>/dev/null | head -1) \
       -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1) || return 1
   done
+  # ahl_resolv: the host of the DnsResolver module (netd's part of it), a native service with its init service in the system's
+  # rc files, where the broker reads them (ahl.Hals.startNative)
+  $CL --target=x86_64-linux-android35 --sysroot=$S -O2 -Wall -fPIE -pie -nostdlib -fuse-ld=lld -Wl,--no-undefined -o $OUT/system/bin/ahl_resolv \
+    $R/broker/jni/resolv_device.c $X/out/soong/.intermediates/bionic/libc/crtbegin_dynamic/android_x86_64/crtbegin_dynamic.o -L$S/usr/lib/x86_64-linux-android/35 \
+    -lc -ldl -llog -lbinder_ndk $X/out/soong/.intermediates/bionic/libc/crtend_android/android_x86_64/crtend_android.o || return 1
+  cp $R/data/ahl_resolv.rc $OUT/system/etc/init/
+  # the system's public libraries (data/device-modules.txt; the module has no install rule, no_full_install), then AHL's
+  cp $I/system/core/rootdir/public.libraries.android.txt/android_x86_64/public.libraries.txt $OUT/system/etc/public.libraries.txt || return 1
   printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libahl_d_wlfocus.so libandroid_servers.so libalarm_jni.so >> $OUT/system/etc/public.libraries.txt
   mesa_venus $X/external/mesa3d || return 1
   # init's linker configuration for this world, with its real paths in the Flatpak

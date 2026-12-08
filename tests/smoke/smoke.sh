@@ -25,8 +25,12 @@ for i in $(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serv
 [ -S $AHL_RUN/sock/shell.sock ] && bash $B/box.sh am io.github.jimbambuli.ahl.hello $L headless 2> $O/am.log
 AL=${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.hello.log
 for i in $(seq 300); do grep -q 'HELLO onResume wall' $AL 2>/dev/null && break; sleep 0.1; done
-for i in $(seq 100); do grep -q 'HELLO service connected' $AL 2>/dev/null && break; sleep 0.1; done   # bound service of io.github.jimbambuli.ahl.prov
-sleep 1   # let the app report back (activityResumed/activityIdle), the remaining broadcasts arrive
+# what the checks below look at and arrives after the app's own steps (the bound service of io.github.jimbambuli.ahl.prov and its
+# stop, the provider's process publishing, the broadcasts): waited for, at most 30 s; then the app reports back (activityIdle)
+for i in $(seq 300); do grep -q 'HELLO service connected' $AL 2>/dev/null && grep -q 'PING x=pending' $AL && grep -q 'ordered result from io.github.jimbambuli.ahl.prov' $AL \
+  && grep -q 'published provider io.github.jimbambuli.ahl.prov ' $O/broker.log && grep -q 'service io.github.jimbambuli.ahl.prov/io.github.jimbambuli.ahl.hello.Svc stopped' $O/broker.log \
+  && break; sleep 0.1; done
+sleep 1
 VM=$(grep -o 'broker pid [0-9]*' $O/broker.log | head -1 | cut -d' ' -f3)
 [ -n "$VM" ] && grep -E '^(VmRSS|VmHWM|Threads)' /proc/$VM/status | tr -s ' \t' ' ' | tr '\n' ' ' > $O/broker-status.txt
 kill $BP 2>/dev/null; wait $BP 2>/dev/null

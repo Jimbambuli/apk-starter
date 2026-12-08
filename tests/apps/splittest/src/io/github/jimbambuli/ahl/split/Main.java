@@ -59,7 +59,7 @@ public class Main extends Activity {
         Log.i("SPLIT", "SPLIT libs " + who + s);
     }
 
-    /** Boot image and compiled code in this process (tests/smoke/dexopttest.sh). */
+    /** Boot image and compiled code in this process. */
     static void code(String who) {
         TreeSet<String> l = new TreeSet<>();
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/maps"))) {

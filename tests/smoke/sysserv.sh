@@ -5,8 +5,9 @@
 #    step of the list logged in its order with its duration, none failed; the stand-ins named there and no others;
 #  - the shell (uid 2000) installs the app hello through the unchanged PackageManagerService (cmd package install, a
 #    PackageInstaller session) and starts it through the unchanged ActivityManagerService (cmd activity start-activity):
-#    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), the app's own zygote forks it (today's app process,
-#    host ART), its ActivityThread attaches to AMS and the activity reaches onResume;
+#    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), AOSP's zygote in the app's sandbox forks it (device
+#    ART, box.sh appzygote), its ActivityThread attaches to AMS and the activity reaches onResume; its window's frames go to
+#    the unchanged SurfaceFlinger (the app's layer there has a buffer: dumpsys SurfaceFlinger);
 #  - fonts: the app mod (tests/apps/modtest), started the same way, gets the system font map of the unchanged
 #    FontManagerService with bindApplication: it opens the few fonts it draws with (CJK, emoji, Arabic, Thai through the
 #    fallback of fonts.xml/font_fallback.xml, serif and monospace families) and cannot write the map;
@@ -44,11 +45,12 @@ sh package install -S $(stat -c %s $B/mod.apk) < $B/mod.apk >> $O/install.txt 2>
 sh package list packages > $O/packages.txt 2>&1
 sh package list packages -f io.github.jimbambuli.apkstarter > $O/starter.txt 2>&1; sh package dump io.github.jimbambuli.apkstarter | grep -a -m1 'privateFlags=' >> $O/starter.txt 2>&1
 sh activity start-activity -W -n io.github.jimbambuli.ahl.hello/.Main > $O/start.txt 2>&1
-for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log && break; sleep 0.1; done
-grep -rhs 'HELLO on' $H/log > $O/hello.txt
+for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log $O/logcat.txt && break; sleep 0.1; done
+sleep 2; timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf.txt 2>&1   # its frames meanwhile
+grep -rhs 'HELLO on' $H/log $O/logcat.txt > $O/hello.txt
 sh activity start-activity -W -n io.github.jimbambuli.ahl.mod/.Main > $O/start-mod.txt 2>&1   # its checks 1.5 s after onCreate
-for i in $(seq 300); do grep -rqs 'MOD font map' $H/log && break; sleep 0.1; done
-grep -rhs 'MOD font' $H/log > $O/fonts.txt
+for i in $(seq 300); do grep -rqs 'MOD font map' $H/log $O/logcat.txt && break; sleep 0.1; done
+grep -rhs 'MOD font' $H/log $O/logcat.txt > $O/fonts.txt
 # the starter's settings of an app (the shell's config: AMS -> AhlAppConfig's provider -> ahl.app_config)
 timeout 120 bash $B/box.sh am cmd config put io.github.jimbambuli.ahl.hello sdk 34 > $O/config.txt 2>&1
 timeout 120 bash $B/box.sh am cmd config get io.github.jimbambuli.ahl.hello >> $O/config.txt 2>&1
@@ -67,10 +69,11 @@ chk "every step of the list ran, in its order" "[ \"\$(cut -d' ' -f1 $O/steps.tx
 chk "no step failed" "! grep -q ' FAILED ' $O/steps.txt"
 chk "the shell installs the apps through PackageManagerService" "[ \$(grep -c '^Success' $O/install.txt) = 2 ] && grep -qx 'package:io.github.jimbambuli.ahl.hello' $O/packages.txt && grep -qx 'package:io.github.jimbambuli.ahl.mod' $O/packages.txt"
 chk "the starter app is a privileged app of /product" "grep -qx 'package:/product/priv-app/ApkStarter/ApkStarter.apk=io.github.jimbambuli.apkstarter' $O/starter.txt && grep -q 'PRIVILEGED' $O/starter.txt"
-chk "ActivityManagerService starts its process through AHL's zygote socket" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked' $O/broker.log"
+chk "ActivityManagerService starts its process through AHL's zygote socket, AOSP's zygote forks it" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked by AOSP.s zygote' $O/broker.log"
 chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
 chk "fonts: the app opens few fonts, all there through the fallback (FontManagerService's map)" "grep -q 'MOD fonts few glyphs true true true true true serif true mono true cjk true' $O/fonts.txt"
 chk "... the system font map is nobody's to write" "grep -q 'MOD font map refused' $O/fonts.txt"
+chk "the app's window has a buffer in SurfaceFlinger" "grep -A1 -E 'Layer \\[[0-9]+\\] .*io.github.jimbambuli.ahl.hello/io.github.jimbambuli.ahl.hello.Main#' $O/sf.txt | grep -qE '^ *visible reason=.*buffer=[0-9]+ frame=[1-9]'"
 chk "an app's settings through the system process' provider (AhlAppConfig, ahl.app_config)" "grep -qx 'sdk=34' $O/config.txt && grep -qx 'label=.*' $O/config.txt"
 chk "installd: an app's data where its sandbox sees it, linked at the services' path" "[ \"\$(cat $O/data.txt)\" = \"$H/apps/io.github.jimbambuli.ahl.mod/ce
 $H/apps/io.github.jimbambuli.ahl.mod/de\" ]"

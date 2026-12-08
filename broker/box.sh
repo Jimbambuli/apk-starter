@@ -12,6 +12,7 @@
 #                            confined further inside it (jni/seal.h)
 #   box.sh bootimage DIR mode N   the broker's dex2oat for the boot class path and services.jar (ahl.Dexopt), and the font map: writes DIR, sees nothing else of the user
 #   box.sh hal SOCK UID PROGRAM ARG...   a native process of the Android world (ahl.Hals), see below; box.sh properties: their property area
+#   box.sh appzygote PACKAGE UID SOCK   an app's sandbox with AOSP's zygote (device-ART path, ahl.SystemZygote), see below
 #   box.sh dexopt PACKAGE FILE FILTER mode N [FILE...]   the broker's dex2oat for one APK (FILE.apk; those before it in the
 #                            class loader after N): reads the APKs and writes the .tmp- files through descriptors, has no
 #                            network and no writable path (the APK is untrusted input of a C++ parser)
@@ -79,8 +80,22 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # a service init lets reach all of /data (capabilities DAC_OVERRIDE: artd, AHL_HAL_ALL_DATA from ahl.Hals): the world's /data
   # and the registry its /data/app points to
   ad=(); [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_ALL_DATA" ] && ad=($(readlink -f $AHL_SYS) $(readlink -f $AHL_REG))
+  # init's sockets of a service (rc "socket NAME", AHL_HAL_SOCKETS from ahl.Hals: netd.rc's dnsproxyd for ahl_resolv): it makes
+  # them itself at /dev/socket/NAME (android_get_control_socket compares that path), so its /dev/socket is a directory of
+  # the world's (DW/socket/init-SERVICE), and the world's /dev/socket/NAME points there; a service of init's group inet
+  # (AHL_HAL_NET) has the network
+  sd=; if [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_SOCKETS" ]; then sv=$(basename $sock .sock); sd=$DW/socket/init-${sv#hal-}
+    [ -z "$IN" ] && { mkdir -p $sd; for n in $AHL_HAL_SOCKETS; do ln -sfn ${sd##*/}/$n $DW/socket/$n; done; }; fi
+  hn=(); [ $role = hal ] && [ -n "$AHL_HAL_NET" ] && hn=(--share-net)
+  # init's environment of its services (device-world.sh: init.environ.rc's exports and derive_classpath's, init.rc load_exports):
+  # artd and the dex2oat it runs read BOOTCLASSPATH and DEX2OATBOOTCLASSPATH from it
+  ie=(); [ $role = hal ] && [ -n "$DW" ] && mapfile -t ie < $DW/environ
+  # thread priorities without rights as in the broker (jni/prio_device.c, AHL draft 7.2 §5); with "capabilities CHOWN" (ahl.Hals)
+  # also a change of owner the sandbox cannot represent succeeds without effect (jni/owner_device.c). System programs only: a
+  # vendor process' linker namespace does not reach /system/lib64
+  [ $role = hal ] && [ -n "$DW" ] && [ "${1#/vendor/}" = "$1" ] && ie+=(LD_PRELOAD=/system/lib64/libahl_d_prio.so${AHL_HAL_CHOWN:+:/system/lib64/libahl_d_owner.so})
   if [ -z "$FP" ]; then
-    hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
+    hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev); [ -n "$sd" ] && hb+=(--bind $sd /dev/socket)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
     [ -n "${ad[*]}" ] && hb+=(--bind ${ad[0]} /data --bind ${ad[1]} ${ad[1]})
     # /dev/hwbinder as on a device without HIDL services (hwservicemanager.disabled): libhidl only checks it is there and
@@ -90,11 +105,12 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     [ -n "$VS" ] && hb+=(--bind $VS/vtest /dev/socket/venus)
-    exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
+    he=(); for v in "${ie[@]}"; do he+=(--setenv "${v%%=*}" "${v#*=}"); done   # after --clearenv (bwrap applies them in order)
+    exec bwrap --die-with-parent --new-session --unshare-all "${hn[@]}" --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "${he[@]}" "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
-    fs=(--sandbox --watch-bus --no-network --forward-fd=200)
+    fs=(--sandbox --watch-bus --forward-fd=200); [ -n "${hn[*]}" ] || fs+=(--no-network); [ -n "$sd" ] && fs+=(--sandbox-expose-path=$sd)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
-    [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
+    [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig --sandbox-expose-path-ro=$DW/environ)
     [ -n "$VS" ] && fs+=(--sandbox-expose-path=$VS)
     for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
     for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
@@ -112,12 +128,45 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # (bwrap) stays while any process of it is left. The portal's --watch-bus does not do it either: it misses a spawn whose
   # bus ends first, a sub-sandbox outlives the portal, and where it acts it kills only this shell: spawn's parent-death
   # signal takes the HAL along then.
+  [ -n "$sd" ] && ln -sfn $sd /dev/socket   # its sockets (above)
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
   [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
-  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
+  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
   wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
+fi
+# box.sh appzygote PACKAGE UID SOCK   on the device-ART path (ahl.SystemZygote): the app's sandbox with AOSP's zygote in
+# the device ART (app_process64 -Xzygote, AHL draft 7.2 §3, §4), unchanged; every process of the app is forked from it on
+# ActivityManagerService's requests, which ahl.SystemZygote hands on to /dev/socket/zygote of this sandbox. The device's
+# layout as for a native service (/system, /vendor, /apex, the linker configuration, the property area read only, logd),
+# the app's broker socket SOCK as its service manager, its data at /data (code as the PackageManagerService installed it:
+# AHL_APP_CODE), the system's app partition /product (the WebView provider), its own render server at /dev/socket/venus
+# (graphics: Venus, §11), only the app's uid mapped, no capabilities. The broker sockets of the app's isolated processes,
+# one per isolated uid, at /dev/socket/isolated/UID (ahl.SystemZygote: SOCK without .sock, .iso). libahl_d_appzygote: what
+# the sandbox refuses of the zygote's specialization, init's sockets, and an isolated process' confinement.
+# The network only for an app of init's group inet (INTERNET, AHL_APP_NET=1 from ahl.SystemZygote), as on a device: the
+# machine's network and the resolver of bionic's processes, DnsResolver's /dev/socket/dnsproxyd (ahl_resolv; netd.rc
+# makes it for group inet only).
+# Inside a Flatpak this role is not built yet (a portal sub-sandbox with the world as symlinks, APPART2 §5b): it ends at once
+# with that message (tests/smoke/new-path-open.txt); ahl.SystemZygote does not start it there.
+if [ "$role" = appzygote ]; then
+  pkg=$1 uid=$2 sock=$3; DV=$(readlink -f $AHL_TREE/device) DW=$R/device; d=$AHL_APPS/$pkg
+  [ -n "$FP" ] && { echo "box.sh appzygote: not built for the Flatpak yet" >&2; exit 2; }
+  net=() dns=(); [ "$AHL_APP_NET" = 1 ] && net=(--share-net) dns=(--bind-try $DW/socket/dnsproxyd /dev/socket/dnsproxyd)
+  mkdir -p $d/root/app $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/root/dalvik-cache $d/root/misc $d/ce $d/de
+  code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
+  iso=(); [ -d ${sock%.sock}.iso ] && iso=(--bind ${sock%.sock}.iso /dev/socket/isolated)
+  . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
+  ENV=(); while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DV/init.environ.rc
+  while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DW/classpath.env
+  exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid "${net[@]}" \
+    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/system/product /product --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
+    --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind $DW/props /dev/__properties__ \
+    --bind $d/root /data "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
+    --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" "${iso[@]}" \
+    --chdir / --clearenv --setenv PATH /system/bin:/vendor/bin "${ENV[@]}" --setenv LD_PRELOAD /system/lib64/libahl_d_appzygote.so \
+    --setenv AHL_ZYGOTE_SOCKETS 1 /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
 fi
 [ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (ahl.Life)
 CORE=android.view.DisplayEventReceiver,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
@@ -338,9 +387,7 @@ case $role in
     # the code path: AHL's registry, or on the device-ART path the one AOSP's PackageManagerService installed to
     # (/data/app/~~X/PKG-Y, AHL_APP_CODE: ahl.SystemZygote), at the same path
     code=(--ro-bind $AHL_REG/$pkg /data/app/$pkg)
-    # (a system app, AHL_APP_CODE=system: the WebView provider, its code is on its partition, AHL_WV_APP below)
-    if [ "$AHL_APP_CODE" = system ]; then code=()
-    elif [ -n "$AHL_APP_CODE" ]; then mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); fi
+    [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data "${code[@]}"
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --symlink /proc/self/fd/5 /run/ahl/broker.sock
         "${SV[@]}" --chdir /)   # the shared storage: all of it or the own directories (above); the working directory / as on Android
@@ -369,13 +416,6 @@ case $role in
       [ -d $AHL_SYS/app-lib/$WV ] && ex+=(--ro-bind $AHL_SYS/app-lib/$WV /data/app-lib/$WV)
       # Chromium's GPU thread in the app process needs EGL/GLES (Mesa) also in software draw mode
       [ "$AHL_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind /dev/dri /dev/dri --ro-bind ${AHL_REALSYS:-/sys} /sys)
-    fi
-    # on the device-ART path the WebView provider WebViewUpdateService names (AHL_WV_APP "NAME CODEDIR LIBDIR", ahl.SystemZygote;
-    # AOSP's prebuilt in /product/app/webview), readable by every app at its path, as system APKs on Android: its files, and its
-    # libraries the broker extracted (AHL_SYS/app-lib/NAME/ISA) as its native library directory
-    if [ -n "$AHL_WV_APP" ]; then read -r wvn wvc wvl <<< "$AHL_WV_APP"
-      for f in $(readlink -f $wvc)/*; do [ "${f##*/}" = lib ] || ex+=(--ro-bind $f $wvc/${f##*/}); done
-      [ -d $AHL_SYS/app-lib/$wvn/${wvl##*/} ] && ex+=(--ro-bind $AHL_SYS/app-lib/$wvn/${wvl##*/} $wvl)
     fi
     args=(zygote $pkg $uid); NBO+=(-Xzygote)
     # getuid() of isolated processes (ahl_set_uid; the app's own uid is the one of the user namespace)
