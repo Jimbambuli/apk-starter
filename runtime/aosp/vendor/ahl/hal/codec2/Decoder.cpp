@@ -28,12 +28,13 @@ constexpr size_t kMinInputBufferSize = 2 * 1024 * 1024;
 constexpr uint32_t kDefaultOutputDelay = 8;
 constexpr uint32_t kMaxOutputDelay = 34;   // as c2.android.avc.decoder: 16 frames as 32 fields, and 2 more
 
-// The parameters of c2.android.avc.decoder (C2SoftAvcDec.cpp), the size up to what VA-API decodes
-class AvcIntf : public SimpleInterface<void>::BaseParams {
+// The parameters of AOSP's software decoder of the type (c2.android.avc.decoder, C2SoftAvcDec.cpp, and its siblings for
+// HEVC, VP9 and AV1), the size up to what VA-API decodes
+class Intf : public SimpleInterface<void>::BaseParams {
 public:
-    AvcIntf(const std::shared_ptr<C2ReflectorHelper>& helper, const char* name)
-        : SimpleInterface<void>::BaseParams(helper, name, C2Component::KIND_DECODER, C2Component::DOMAIN_VIDEO,
-                                            MEDIA_MIMETYPE_VIDEO_AVC) {
+    Intf(const std::shared_ptr<C2ReflectorHelper>& helper, const DecoderKind& kind)
+        : SimpleInterface<void>::BaseParams(helper, kind.name, C2Component::KIND_DECODER, C2Component::DOMAIN_VIDEO,
+                                            kind.mediaType) {
         noPrivateBuffers();
         noInputReferences();
         noOutputReferences();
@@ -58,21 +59,12 @@ public:
                 .withSetter(MaxPictureSizeSetter, mSize)
                 .build());
         addParameter(DefineParam(mProfileLevel, C2_PARAMKEY_PROFILE_LEVEL)
-                .withDefault(new C2StreamProfileLevelInfo::input(0u, C2Config::PROFILE_AVC_CONSTRAINED_BASELINE,
-                                                                 C2Config::LEVEL_AVC_5_2))
-                .withFields({
-                        C2F(mProfileLevel, profile).oneOf({C2Config::PROFILE_AVC_CONSTRAINED_BASELINE,
-                                                           C2Config::PROFILE_AVC_BASELINE, C2Config::PROFILE_AVC_MAIN,
-                                                           C2Config::PROFILE_AVC_CONSTRAINED_HIGH,
-                                                           C2Config::PROFILE_AVC_PROGRESSIVE_HIGH,
-                                                           C2Config::PROFILE_AVC_HIGH}),
-                        C2F(mProfileLevel, level).oneOf({
-                                C2Config::LEVEL_AVC_1, C2Config::LEVEL_AVC_1B, C2Config::LEVEL_AVC_1_1,
-                                C2Config::LEVEL_AVC_1_2, C2Config::LEVEL_AVC_1_3, C2Config::LEVEL_AVC_2,
-                                C2Config::LEVEL_AVC_2_1, C2Config::LEVEL_AVC_2_2, C2Config::LEVEL_AVC_3,
-                                C2Config::LEVEL_AVC_3_1, C2Config::LEVEL_AVC_3_2, C2Config::LEVEL_AVC_4,
-                                C2Config::LEVEL_AVC_4_1, C2Config::LEVEL_AVC_4_2, C2Config::LEVEL_AVC_5,
-                                C2Config::LEVEL_AVC_5_1, C2Config::LEVEL_AVC_5_2})})
+                .withDefault(new C2StreamProfileLevelInfo::input(0u, kind.profiles.front(), kind.levels.front()))
+                // the values as the fields' underlying type
+                .withFields({C2F(mProfileLevel, profile).oneOf(std::vector<uint32_t>(kind.profiles.begin(),
+                                                                                       kind.profiles.end())),
+                             C2F(mProfileLevel, level).oneOf(std::vector<uint32_t>(kind.levels.begin(),
+                                                                                     kind.levels.end()))})
                 .withSetter(ProfileLevelSetter)
                 .build());
         addParameter(DefineParam(mMaxInputSize, C2_PARAMKEY_INPUT_MAX_BUFFER_SIZE)
@@ -109,7 +101,7 @@ public:
     }
     static C2R MaxInputSizeSetter(bool, C2P<C2StreamMaxBufferSizeInfo::input>& me,
                                   const C2P<C2StreamMaxPictureSizeTuning::output>& maxSize) {
-        // a compression ratio of 2, as c2.android.avc.decoder assumes
+        // a compression ratio of 2, as c2.android.avc.decoder assumes (the others assume more)
         me.set().value = c2_max((((maxSize.v.width + 15) / 16) * ((maxSize.v.height + 15) / 16) * 192), kMinInputBufferSize);
         return C2R::Ok();
     }
@@ -159,12 +151,12 @@ bool nv12Layout(const C2GraphicBlock& block, int32_t* fd, uint32_t offset[2], ui
 
 class Decoder : public SimpleC2Component {
 public:
-    Decoder(const char* name, c2_node_id_t id, uint32_t kind, const std::shared_ptr<AvcIntf>& intf)
-        : SimpleC2Component(std::make_shared<SimpleInterface<AvcIntf>>(name, id, intf)), mKind(kind), mIntf(intf) {}
+    Decoder(const DecoderKind& kind, c2_node_id_t id, const std::shared_ptr<Intf>& intf)
+        : SimpleC2Component(std::make_shared<SimpleInterface<Intf>>(kind.name, id, intf)), mKind(kind), mIntf(intf) {}
 
 protected:
     c2_status_t onInit() override {
-        mSession = std::make_unique<VaapiSession>(mKind);
+        mSession = std::make_unique<VaapiSession>(mKind.kind);
         return mSession->ok() ? C2_OK : C2_CORRUPTED;
     }
     c2_status_t onStop() override { return onFlush_sm(); }
@@ -182,6 +174,10 @@ protected:
         work->worklets.front()->output.flags = work->input.flags;
         if (mSignalledError) {
             work->result = C2_BAD_VALUE;
+            return;
+        }
+        if (mKind.skipsCodecConfig && (work->input.flags & C2FrameData::FLAG_CODEC_CONFIG) != 0) {
+            fillEmpty(work);
             return;
         }
         const uint8_t* data = nullptr;
@@ -302,8 +298,8 @@ private:
         return true;
     }
 
-    const uint32_t mKind;
-    const std::shared_ptr<AvcIntf> mIntf;
+    const DecoderKind& mKind;
+    const std::shared_ptr<Intf> mIntf;
     std::unique_ptr<VaapiSession> mSession;
     bool mSignalledError = false;
     uint32_t mWidth = 0, mHeight = 0;
@@ -312,20 +308,45 @@ private:
 }  // namespace
 
 const std::vector<DecoderKind>& decoderKinds() {
+    using C = C2Config;
     static const std::vector<DecoderKind> kinds = {
-            {"c2.ahl.avc.decoder", MEDIA_MIMETYPE_VIDEO_AVC, AHL_VAAPI_AVC},
+            {"c2.ahl.avc.decoder", MEDIA_MIMETYPE_VIDEO_AVC, AHL_VAAPI_AVC,
+             {C::PROFILE_AVC_CONSTRAINED_BASELINE, C::PROFILE_AVC_BASELINE, C::PROFILE_AVC_MAIN,
+              C::PROFILE_AVC_CONSTRAINED_HIGH, C::PROFILE_AVC_PROGRESSIVE_HIGH, C::PROFILE_AVC_HIGH},
+             {C::LEVEL_AVC_5_2, C::LEVEL_AVC_1, C::LEVEL_AVC_1B, C::LEVEL_AVC_1_1, C::LEVEL_AVC_1_2, C::LEVEL_AVC_1_3,
+              C::LEVEL_AVC_2, C::LEVEL_AVC_2_1, C::LEVEL_AVC_2_2, C::LEVEL_AVC_3, C::LEVEL_AVC_3_1, C::LEVEL_AVC_3_2,
+              C::LEVEL_AVC_4, C::LEVEL_AVC_4_1, C::LEVEL_AVC_4_2, C::LEVEL_AVC_5, C::LEVEL_AVC_5_1},
+             false},
+            {"c2.ahl.hevc.decoder", MEDIA_MIMETYPE_VIDEO_HEVC, AHL_VAAPI_HEVC,   // C2SoftHevcDec.cpp
+             {C::PROFILE_HEVC_MAIN, C::PROFILE_HEVC_MAIN_STILL},
+             {C::LEVEL_HEVC_MAIN_5_1, C::LEVEL_HEVC_MAIN_1, C::LEVEL_HEVC_MAIN_2, C::LEVEL_HEVC_MAIN_2_1,
+              C::LEVEL_HEVC_MAIN_3, C::LEVEL_HEVC_MAIN_3_1, C::LEVEL_HEVC_MAIN_4, C::LEVEL_HEVC_MAIN_4_1,
+              C::LEVEL_HEVC_MAIN_5, C::LEVEL_HEVC_MAIN_5_2, C::LEVEL_HEVC_HIGH_4, C::LEVEL_HEVC_HIGH_4_1,
+              C::LEVEL_HEVC_HIGH_5, C::LEVEL_HEVC_HIGH_5_1, C::LEVEL_HEVC_HIGH_5_2},
+             false},
+            {"c2.ahl.vp9.decoder", MEDIA_MIMETYPE_VIDEO_VP9, AHL_VAAPI_VP9,   // C2SoftVpxDec.cpp
+             {C::PROFILE_VP9_0},
+             {C::LEVEL_VP9_5, C::LEVEL_VP9_1, C::LEVEL_VP9_1_1, C::LEVEL_VP9_2, C::LEVEL_VP9_2_1, C::LEVEL_VP9_3,
+              C::LEVEL_VP9_3_1, C::LEVEL_VP9_4, C::LEVEL_VP9_4_1},
+             true},
+            {"c2.ahl.av1.decoder", MEDIA_MIMETYPE_VIDEO_AV1, AHL_VAAPI_AV1,   // C2SoftGav1Dec.cpp
+             {C::PROFILE_AV1_0},
+             {C::LEVEL_AV1_2_1, C::LEVEL_AV1_2, C::LEVEL_AV1_2_2, C::LEVEL_AV1_2_3, C::LEVEL_AV1_3, C::LEVEL_AV1_3_1,
+              C::LEVEL_AV1_3_2, C::LEVEL_AV1_3_3, C::LEVEL_AV1_4, C::LEVEL_AV1_4_1, C::LEVEL_AV1_4_2,
+              C::LEVEL_AV1_4_3, C::LEVEL_AV1_5, C::LEVEL_AV1_5_1, C::LEVEL_AV1_5_2, C::LEVEL_AV1_5_3},
+             true},
     };
     return kinds;
 }
 
 std::shared_ptr<C2Component> createDecoder(const DecoderKind& kind, c2_node_id_t id,
                                            const std::shared_ptr<C2ReflectorHelper>& reflector) {
-    return std::make_shared<Decoder>(kind.name, id, kind.kind, std::make_shared<AvcIntf>(reflector, kind.name));
+    return std::make_shared<Decoder>(kind, id, std::make_shared<Intf>(reflector, kind));
 }
 
 std::shared_ptr<C2ComponentInterface> createDecoderInterface(const DecoderKind& kind, c2_node_id_t id,
                                                              const std::shared_ptr<C2ReflectorHelper>& reflector) {
-    return std::make_shared<SimpleInterface<AvcIntf>>(kind.name, id, std::make_shared<AvcIntf>(reflector, kind.name));
+    return std::make_shared<SimpleInterface<Intf>>(kind.name, id, std::make_shared<Intf>(reflector, kind));
 }
 
 }  // namespace ahl::codec2

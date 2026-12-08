@@ -30,11 +30,12 @@
 #define LOG(...) fprintf(stderr, "ahl_vaapi: " __VA_ARGS__)
 #define MAX_PICTURES 64u
 
-static const struct { enum AVCodecID codec; VAProfile profile; const char* name; } kinds[AHL_VAAPI_KINDS] = {
-    [AHL_VAAPI_AVC] = {AV_CODEC_ID_H264, VAProfileH264High, "avc"},
-    [AHL_VAAPI_HEVC] = {AV_CODEC_ID_HEVC, VAProfileHEVCMain, "hevc"},
-    [AHL_VAAPI_VP9] = {AV_CODEC_ID_VP9, VAProfileVP9Profile0, "vp9"},
-    [AHL_VAAPI_AV1] = {AV_CODEC_ID_AV1, VAProfileAV1Profile0, "av1"},
+/* FFmpeg's own decoder of each kind by name: those have the VA-API hwaccel (for AV1 FFmpeg's default is libdav1d, without) */
+static const struct { const char* decoder; VAProfile profile; } kinds[AHL_VAAPI_KINDS] = {
+    [AHL_VAAPI_AVC] = {"h264", VAProfileH264High},
+    [AHL_VAAPI_HEVC] = {"hevc", VAProfileHEVCMain},
+    [AHL_VAAPI_VP9] = {"vp9", VAProfileVP9Profile0},
+    [AHL_VAAPI_AV1] = {"av1", VAProfileAV1Profile0},
 };
 
 static AVBufferRef* device;   /* the VA-API device of the render node, NULL without one */
@@ -113,7 +114,7 @@ static enum AVPixelFormat hw_format(AVCodecContext* ctx, const enum AVPixelForma
 }
 
 static int32_t open_decoder(session* s) {
-    const AVCodec* c = avcodec_find_decoder(kinds[s->kind].codec);
+    const AVCodec* c = avcodec_find_decoder_by_name(kinds[s->kind].decoder);
     if (c == NULL || (s->ctx = avcodec_alloc_context3(c)) == NULL) return -ENOSYS;
     s->ctx->hw_device_ctx = av_buffer_ref(device);
     s->ctx->get_format = hw_format;

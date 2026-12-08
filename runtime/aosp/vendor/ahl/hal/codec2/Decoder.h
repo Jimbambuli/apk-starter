@@ -2,6 +2,7 @@
 #pragma once
 
 #include <C2Component.h>
+#include <C2Config.h>
 #include <util/C2InterfaceHelper.h>
 
 #include <memory>
@@ -13,6 +14,10 @@ struct DecoderKind {
     const char* name;        // c2.ahl.avc.decoder
     const char* mediaType;   // video/avc
     uint32_t kind;           // ahl_vaapi_kind
+    // the profiles and levels of AOSP's software decoder of the type (c2.android.*), the first of each the default
+    std::vector<C2Config::profile_t> profiles;
+    std::vector<C2Config::level_t> levels;
+    bool skipsCodecConfig;   // the codec specific data is no bitstream (VP9's and AV1's): AOSP's decoders skip it
 };
 
 // the decoders this HAL has; the store lists those the VA-API helper decodes
