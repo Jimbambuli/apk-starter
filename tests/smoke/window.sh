@@ -46,6 +46,7 @@ drive() { python3 -I $B/appdrive.py $O $L $O $T/own/bin/fakein $P "$@"; }   # it
 F=$T/own/bin/fakein   # the desktop's seat: KWin's fake input
 shot() { spectacle -b -n -f -o $O/shot-$1.png > /dev/null 2>&1; python3 -I $B/windowshot.py $O/shot-$1.png 2a7f62 > $O/areas-$1.txt 2>&1; }
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
+sh package has-feature android.software.freeform_window_management > $O/feature.txt 2>&1
 # one task: a toplevel, hello's pixels, input
 sh activity start-activity -W --windowingMode 5 -n $P/.Main > $O/start-1.txt 2>&1
 waitfor 'HELLO onResume' 60 && waitfor 'hwc3-wayland: -> broker: shown' 20
@@ -62,6 +63,7 @@ sh activity start-activity -W --windowingMode 5 -f 0x18000000 -n $P/.Main > $O/s
 waitfor 'HELLO onResume' 60 2 && waitfor 'hwc3-wayland: -> broker: shown' 20 2
 T2=$(task 2); [ -n "$T2" ] && sh activity task resize $T2 0 640 720 1280 > $O/resize-2.txt 2>&1
 sleep 2; shot two
+sh activity tasks > $O/tasks.txt 2>&1
 timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf.txt 2>&1
 # closed on the desktop: the tasks go, the activities end
 drive "close:=>HELLO onDestroy" > $O/drive-close.txt 2>&1
@@ -74,11 +76,11 @@ chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1"
 chk "composer3 with the Wayland bridge is the display: connected to the test session's KWin" "grep -q 'hwc3-wayland: connected; decoration yes' $L"
 chk "hello's task is an xdg_toplevel of the desktop, configured, decorated by KWin" "grep -qE 'hwc3-wayland: task $T1: xdg_toplevel' $L && grep -qE 'hwc3-wayland: task $T1: toplevel configured' $L && grep -q 'decoration $T1 server' $L"
 chk "... named as the app (ahl.DesktopTasks: app id = the package, the label)" "grep -q 'hwc3-wayland: task $T1: app $P \"Hello\"' $L"
-chk "the screenshot shows hello's pixels (#2a7f62) in one window" "grep -qx 'areas 1' $O/areas-one.txt"
+chk "the screenshot shows hello's pixels (#2a7f62) across the window's width (720)" "grep -qE '^area [0-9]+ [0-9]+ 720 [0-9]+$' $O/areas-one.txt"
 chk "a click of the desktop's pointer arrives in hello's activity" "grep -q 'HELLO touch ACTION_DOWN at [0-9]*,[0-9]* task $T1' $L && grep -q 'HELLO touch ACTION_UP at [0-9]*,[0-9]* task $T1' $L"
 chk "a key of the desktop's keyboard arrives in hello's activity" "grep -q 'HELLO key down KEYCODE_A task $T1' $L && grep -q 'HELLO key up KEYCODE_A task $T1' $L"
 chk "two tasks of hello: two toplevels, each its own part of the display" "[ -n '$T2' ] && [ '$T1' != '$T2' ] && grep -q 'hwc3-wayland: task $T1 at 0,0 720x640' $L && grep -q 'hwc3-wayland: task $T2 at 0,640 720x640' $L && grep -qE 'hwc3-wayland: task $T2: xdg_toplevel' $L"
-chk "... the screenshot shows two windows with hello's pixels" "grep -qx 'areas 2' $O/areas-two.txt"
+chk "... the screenshot shows two windows with hello's pixels (areas 720 wide at two places)" "[ \$(awk '\$1 == \"area\" && \$4 == 720 {print \$2}' $O/areas-two.txt | sort -u | wc -l) -ge 2 ]"
 chk "closing the windows removes the tasks: both activities end, both toplevels go" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && [ \$(grep -c 'HELLO onDestroy' $L) -ge 2 ] && grep -q 'xdg_toplevel destroyed' $L"
 chk "every process ended with the test: the world's and KWin" "! pgrep -s $BW > /dev/null && ! kill -0 $KP 2>/dev/null"
 # the time from the world's first log line to the first window shown (orientation, no bound)
