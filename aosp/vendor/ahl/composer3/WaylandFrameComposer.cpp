@@ -53,9 +53,14 @@ struct dma_buf_export_sync_file {
 namespace aidl::android::hardware::graphics::composer3::impl {
 namespace {
 
-// a window's app id until the broker names the task's app (ahl.DesktopTasks: the package, as the desktop entries)
+// the app id of the bridge itself (an activation token); a window has its app's (ahl.DesktopTasks: the package)
 constexpr const char* kAppId = "io.github.Jimbambuli.ApkStarter";
 constexpr int64_t kGoneAfterNs = 500000000;   // a task without layers for this long is gone (not between two of its frames)
+// a task with layers waits for the broker's word on it (ahl.DesktopTasks tells "app" or "home" as soon as Android knows the
+// task's kind, and every task when the bridge connects); none in this time is an error in the log, the task stays without a
+// window until it comes. The bridge connects every 500 ms (loop), the broker tells within milliseconds; one second covers a
+// connection made after the task's first frame and a broker busy at boot
+constexpr int64_t kToldWithinNs = 1000000000;
 constexpr int32_t kTouch = 1, kKeyboard = 2;   // devices of the EventHub source (vendor/ahl/input/EventHubSource.cpp)
 constexpr int32_t kNoOpWidth = 720, kNoOpHeight = 1280, kNoOpDpi = 320;   // as findNoOpDisplays (DisplayFinder.cpp)
 constexpr uint32_t kNoOpHz = 30;
@@ -104,6 +109,8 @@ struct WaylandFrameComposer::State {
         bool configured = false, activated = false, shown = false;
         int32_t z = 0;           // the highest z of its layers in the last frame
         int64_t missingSince = 0;   // the first frame without layers of it, 0 while it has some
+        int64_t seenAt = 0;         // its first frame with layers; it has no toplevel until the broker told its app
+        bool overdue = false;       // not told within kToldWithinNs (logged once)
     };
 
     wl_display* dpy = nullptr;
@@ -127,6 +134,7 @@ struct WaylandFrameComposer::State {
     Buffer* last = nullptr;
     std::map<int32_t, std::unique_ptr<Task>> tasks;
     std::set<int32_t> removed;   // tasks the broker removed or named home: their layers make no (new) window
+    std::map<int32_t, std::pair<std::string, std::string>> told;   // app id and title of tasks told before their first layers
 
     std::string tasksPath, inputPath, lines;
     int32_t tasksFd = -1, inputFd = -1;
@@ -181,7 +189,7 @@ struct WaylandFrameComposer::State {
 
     void taskLine(const std::string& line);
     void layout(Display* display, int64_t now, int32_t width, int32_t height);
-    void createToplevel(Task* t, const std::string& title);
+    void createToplevel(Task* t, const std::string& title, const std::string& appId);
     void destroyToplevel(Task* t);
     void activate(Task* t);
     void loop();
@@ -368,14 +376,14 @@ const xdg_activation_token_v1_listener kActivationToken = {activationDone};
 
 }  // namespace
 
-void State::createToplevel(Task* t, const std::string& title) {
+void State::createToplevel(Task* t, const std::string& title, const std::string& appId) {
     t->surface = wl_compositor_create_surface(compositor);
     t->xsurface = xdg_wm_base_get_xdg_surface(wm, t->surface);
     xdg_surface_add_listener(t->xsurface, &kSurface, t);
     t->toplevel = xdg_surface_get_toplevel(t->xsurface);
     xdg_toplevel_add_listener(t->toplevel, &kToplevel, t);
     xdg_toplevel_set_title(t->toplevel, title.c_str());
-    xdg_toplevel_set_app_id(t->toplevel, kAppId);
+    xdg_toplevel_set_app_id(t->toplevel, appId.c_str());
     if (decorations != nullptr) {   // the compositor's decoration where it has one (§8)
         t->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, t->toplevel);
         zxdg_toplevel_decoration_v1_add_listener(t->decoration, &kDecoration, t);
@@ -383,7 +391,8 @@ void State::createToplevel(Task* t, const std::string& title) {
     }
     t->viewport = wp_viewporter_get_viewport(viewporter, t->surface);
     wl_surface_commit(t->surface);   // no buffer: asks for the first configure
-    ALOGI("hwc3-wayland: task %d: xdg_toplevel \"%s\" for %d,%d %dx%d", t->id, title.c_str(), t->x, t->y, t->w, t->h);
+    ALOGI("hwc3-wayland: task %d: xdg_toplevel \"%s\" app id %s for %d,%d %dx%d, %.1f ms after its first layers", t->id,
+          title.c_str(), appId.c_str(), t->x, t->y, t->w, t->h, static_cast<double>(nowNs() - t->seenAt) / 1e6);
 }
 
 void State::destroyToplevel(Task* t) {
@@ -411,36 +420,59 @@ void State::activate(Task* t) {
     activateDeadline = nowNs() + 1000000000;
 }
 
-// the broker's lines (ahl.DesktopTasks): "app ID APPID TITLE", the app of a task's window; "removed ID", a task the desktop
-// closed is gone (its window goes without waiting for a frame without its layers); "home ID", the home task is no window
-// of the desktop (draft 7.2 §8): its window goes, its layers make none again
+// the broker's lines (ahl.DesktopTasks), told as soon as Android knows a task, before or after its first layers: "app ID APPID
+// TITLE", the task's window is made named as its app (again: a new title); "home ID", the home task is no window of the
+// desktop (draft 7.2 §8): it gets none, its layers make none; "removed ID", the task is gone (its window goes without
+// waiting for a frame without its layers)
 void State::taskLine(const std::string& line) {
     int32_t id = 0, n = 0;
     char appId[256];
     if (sscanf(line.c_str(), "removed %d", &id) == 1 || sscanf(line.c_str(), "home %d", &id) == 1) {
         std::unique_lock l(mu);
+        told.erase(id);
         auto it = tasks.find(id);
-        if (it == tasks.end()) return;
-        destroyToplevel(it->second.get());
-        tell("gone %d", id);
+        if (!removed.insert(id).second && it == tasks.end()) return;   // told twice (the desktop's close, onTaskRemoved)
+        if (it == tasks.end()) {
+            ALOGI("hwc3-wayland: task %d: %s before its first layers", id, line.c_str());
+            return;
+        }
+        if (it->second->toplevel != nullptr) {   // a removed task's window
+            destroyToplevel(it->second.get());
+            tell("gone %d", id);
+        } else {
+            ALOGI("hwc3-wayland: task %d: %s, no window", id, line.c_str());
+        }
         if (topTask == id) topTask = 0;
         tasks.erase(it);
-        removed.insert(id);
         return;
     }
     if (sscanf(line.c_str(), "app %d %255s %n", &id, appId, &n) == 2) {
         std::unique_lock l(mu);
         auto it = tasks.find(id);
-        if (it == tasks.end()) return;
-        xdg_toplevel_set_app_id(it->second->toplevel, appId);
-        if (n > 0) xdg_toplevel_set_title(it->second->toplevel, line.c_str() + n);
-        ALOGI("hwc3-wayland: task %d: app %s \"%s\"", id, appId, n > 0 ? line.c_str() + n : "");
+        const std::string title = n > 0 ? line.c_str() + n : "";
+        if (removed.count(id) != 0) return;
+        if (it == tasks.end()) {   // its window is made with its first layers (layout)
+            ALOGI("hwc3-wayland: task %d: app %s \"%s\" before its first layers, at monotonic %" PRId64 " ms", id, appId,
+                  title.c_str(), nowNs() / 1000000);
+            told[id] = {appId, title};
+            return;
+        }
+        Task* t = it->second.get();
+        ALOGI("hwc3-wayland: task %d: app %s \"%s\" %.1f ms after its first layers", id, appId, title.c_str(),
+              static_cast<double>(nowNs() - t->seenAt) / 1e6);
+        if (t->toplevel == nullptr) {
+            createToplevel(t, title, appId);
+        } else {   // a new title (its task description)
+            xdg_toplevel_set_app_id(t->toplevel, appId);
+            xdg_toplevel_set_title(t->toplevel, title.c_str());
+        }
     }
 }
 
 // which task is where: SurfaceFlinger's layers carry their task's id (frameworks-native-0022, Layer::getTaskId); a task is
-// the bounds of its layers' display frames on the display. A task seen the first time gets its toplevel, one without layers
-// in the frames of kGoneAfterNs loses it (loop). Android's top task is the one with the highest layer.
+// the bounds of its layers' display frames on the display. A task seen the first time gets its toplevel once the broker told
+// its app (now, or later in taskLine), one without layers in the frames of kGoneAfterNs loses it (loop). Android's top task
+// is the one with the highest layer.
 void State::layout(Display* display, int64_t now, int32_t width, int32_t height) {
     std::map<int32_t, std::array<int32_t, 5>> seen;   // id -> left, top, right, bottom, z
     for (Layer* layer : display->getOrderedLayers()) {
@@ -465,14 +497,22 @@ void State::layout(Display* display, int64_t now, int32_t width, int32_t height)
             t = std::make_unique<Task>();
             t->st = this;
             t->id = id;
+            t->seenAt = now;
         }
         const int32_t x = b[0], y = b[1];
         if (fresh || x != t->x || y != t->y || b[2] - x != t->w || b[3] - y != t->h)
             ALOGI("hwc3-wayland: task %d at %d,%d %dx%d", id, x, y, b[2] - x, b[3] - y);
         t->x = x, t->y = y, t->w = b[2] - x, t->h = b[3] - y, t->z = b[4], t->missingSince = 0;
-        if (fresh) {
-            createToplevel(t.get(), "Android task " + std::to_string(id));
-            tell("task %d", id);
+        if (fresh) {   // no window before the broker told its app: the home task gets none (draft 7.2 §8)
+            auto named = told.find(id);
+            if (named != told.end()) {
+                ALOGI("hwc3-wayland: task %d: first layers at monotonic %" PRId64 " ms, its app told before", id, now / 1000000);
+                createToplevel(t.get(), named->second.second, named->second.first);
+                told.erase(named);
+            } else {
+                ALOGI("hwc3-wayland: task %d: first layers at monotonic %" PRId64 " ms, waiting for the broker to tell its app",
+                      id, now / 1000000);
+            }
         }
         if (b[4] > topZ) topZ = b[4], top = id;
     }
@@ -490,9 +530,7 @@ void State::loop() {
         const int64_t now = nowNs();
         if ((tasksFd < 0 || inputFd < 0) && now >= nextConnect) {   // the broker's desktop tasks and the EventHub source start later
             if (tasksFd < 0 && (tasksFd = connectUnix(tasksPath, SOCK_STREAM)) >= 0) {
-                ALOGI("hwc3-wayland: the broker's desktop tasks %s", tasksPath.c_str());
-                std::unique_lock l(mu);
-                for (auto& [id, t] : tasks) tell("task %d", id);   // the windows made before: their apps
+                ALOGI("hwc3-wayland: the broker's desktop tasks %s (they tell every task now)", tasksPath.c_str());
             }
             if (inputFd < 0 && (inputFd = connectUnix(inputPath, SOCK_SEQPACKET)) >= 0) ALOGI("hwc3-wayland: EventHub source %s", inputPath.c_str());
             nextConnect = now + 500000000;
@@ -504,10 +542,21 @@ void State::loop() {
                     ++it;
                     continue;
                 }
-                destroyToplevel(it->second.get());
-                tell("gone %d", it->first);
+                if (it->second->toplevel != nullptr) {
+                    destroyToplevel(it->second.get());
+                    tell("gone %d", it->first);
+                } else {
+                    ALOGI("hwc3-wayland: task %d: gone before the broker told its app, no window", it->first);
+                }
                 if (topTask == it->first) topTask = 0;
                 it = tasks.erase(it);
+            }
+            for (auto& [id, t] : tasks) {   // not told in time: no window (no makeshift one), a loud error
+                if (t->toplevel != nullptr || t->overdue || t->missingSince != 0 || now - t->seenAt < kToldWithinNs) continue;
+                t->overdue = true;
+                ALOGE("hwc3-wayland: task %d: the broker's desktop tasks (%s) did not tell its app in %" PRId64
+                      " ms: no window until they do", id, tasksFd >= 0 ? "connected" : "not connected",
+                      (now - t->seenAt) / 1000000);
             }
         }
         if (activateId != 0 && now >= activateDeadline) {   // Wayland is right: what the compositor did is what holds
@@ -678,6 +727,8 @@ HWC3::Error WaylandFrameComposer::presentDisplay(
         shown++;
         if (!t->shown) {
             t->shown = true;
+            ALOGI("hwc3-wayland: task %d: first frame %.1f ms after its first layers", t->id,
+                  static_cast<double>(nowNs() - t->seenAt) / 1e6);
             s.tell("shown %d", t->id);
         }
     }
