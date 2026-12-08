@@ -12,7 +12,7 @@
 #    it adds IModule/default, IModule/r_submix, IConfig/default and IHalAdapterVendorExtension/default as uid audioserver;
 #  - the shell (uid 2000) finds every instance; every HAL ends with the broker;
 #  - the HALs' transport, RPC binder in the place of the kernel's (device/test/bin/ahl_rpcbinder, a program of its own with the
-#    world's host libbinder and its sessions' connections, patch frameworks/native 0022): a call with a reply is answered while
+#    world's host libbinder and its sessions' connections, patch frameworks/native 0023): a call with a reply is answered while
 #    the far side handles a oneway call (the audio HAL's calls come through the broker's connections, which carry audioserver's
 #    oneway callbacks to AudioService too), and a process takes further calls while a thread of it is in a callback that calls back.
 # The sound itself through the audio HAL into PipeWire needs a client of IModule (audioserver: AHL draft 7.1 §4, Einschaltliste).

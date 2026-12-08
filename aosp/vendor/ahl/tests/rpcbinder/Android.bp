@@ -1,6 +1,6 @@
 // Test program of the smoke part devhal (tests/smoke/devhal.sh), not a part of the device world: RPC binder as the world's
 // processes use it in place of the kernel's binder, a session with RpcSession::kConnections connections in each direction
-// over a Unix socket (aosp/patches/frameworks-native-0022). What code written for the kernel's binder relies on: a call
+// over a Unix socket (aosp/patches/frameworks-native-0023). What code written for the kernel's binder relies on: a call
 // with a reply is answered while the far side handles a oneway call, and a process takes further calls while one of its
 // threads is in a callback that calls back. A host program as the audio HAL is one; components/device.sh puts it into the
 // world's test/ directory, which the Flatpak does not ship.
