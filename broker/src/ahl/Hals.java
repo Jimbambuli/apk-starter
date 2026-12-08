@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Hals {
     static final String DEVICE = System.getenv("AHL_DEVICE_ART") != null ? "" : "/system/device";
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
-    private static final Map<String, Integer> AID = Map.of("system", 1000, "keystore", 1017, "audioserver", 1041, "artd", 1082, "nobody", 9999);
+    private static final Map<String, Integer> AID = Map.of("system", 1000, "media", 1013, "keystore", 1017, "audioserver", 1041, "artd", 1082, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;
@@ -132,13 +132,19 @@ final class Hals {
             b.linkToDeath(() -> { Broker.SERVICES.remove(name, b); PIDS.remove(name); D.log("hals: " + name + " died"); }, 0);
         } catch (android.os.RemoteException e) { Broker.SERVICES.remove(name, b); return true; }
         D.log("hals: " + name + " added by uid " + uid);
+        notifyAdded(name, b);
+        return true;
+    }
+
+    /** servicemanager's notification of an added service to those registered for its name (also for the native services'
+     *  own services: AudioService waits for media.audio_policy this way, DefaultAudioPolicyFacade) */
+    static void notifyAdded(String name, IBinder b) {
         for (IServiceCallback c : CALLBACKS.getOrDefault(name, List.of())) {
             // servicemanager does not look at the callbacks' results either: none of them stops the add
             try { c.onRegistration(name, b); } catch (android.os.RemoteException | RuntimeException e) {
                 D.log("hals: callback for " + name + " dropped: " + e); CALLBACKS.get(name).remove(c);
             }
         }
-        return true;
     }
 
     static void registerForNotifications(String name, IServiceCallback c) {

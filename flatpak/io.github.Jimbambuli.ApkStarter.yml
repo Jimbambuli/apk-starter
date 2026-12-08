@@ -54,7 +54,7 @@ modules:
     build-commands:
       - mkdir -p /app/ahl && cp -a art system broker java own webview bionic digitalis data /app/ahl/
       # the device world of the device-ART path (components/device.sh, broker/device-world.sh): /app/ahl/device, read only
-      - cp -a device /app/ahl/
+      - cp -a device /app/ahl/ && rm -r /app/ahl/device/test
       # the render server of its processes with the GPU (components/venus.sh, broker/box.sh hal)
       - cp -a venus /app/ahl/
       - if [ -d starter ]; then cp -a starter /app/ahl/; fi

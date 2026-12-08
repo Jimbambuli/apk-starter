@@ -1,0 +1,93 @@
+#!/bin/bash
+# Smoke test "devaudio": sound on the device-ART path (AHL draft 7.2 §7 Audio, gate Audio), started as apk-starter starts the
+# broker (broker/device-world.sh, in a sandbox like the one of part sysserv), with a private PipeWire (pipewire, wireplumber
+# without device monitors, pipewire-pulse; its own runtime directory, no session or system bus; never the user's) whose
+# default sink is a null sink "out", named to the broker as AHL_PIPEWIRE:
+#  - audioserver starts unchanged as a native service of the list before its steps, AudioService unchanged as its step audio
+#    (data/system-services.txt), no stand-in "audio";
+#  - the shell installs and starts the app hello through PackageManagerService and ActivityManagerService; AHL gives its uid an
+#    app bus of the audio HAL (ahl.AppAudio: AOSP's dynamic audio policy, RULE_MATCH_UID, the uid through the HAL's vendor
+#    extension);
+#  - a process of that app (uid and broker socket of hello's sandbox) plays 440 Hz through AAudio of the NDK, which is
+#    AudioTrack in the process (device/test/bin/ahl_apptone): AudioTrack -> audioserver (AudioFlinger) -> AHL's audio HAL ->
+#    PipeWire, all frames out without underrun;
+#  - PipeWire has the app's own node android.app.UID (application.name: the app's package) linked to the sink while it plays;
+#    the recording of the sink's monitor has the tone (440 Hz) in the seconds it plays, at the level of AOSP's volume curve
+#    for the default media index (AudioService: index 5 of 15, default_volume_tables.xml: about -32 dB below the 0.2 of full
+#    scale the program writes, an RMS near 110);
+#  - every process ends with the broker.
+# usage: devaudio.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker; DV=$(readlink -f $T/device)
+PKG=io.github.jimbambuli.ahl.hello
+rm -f $O/done
+H=$(mktemp -d /tmp/ahl-devaudio.XXXXXX)   # short: its sockets' paths have at most 108 bytes
+mkdir -p $O/xdg $O/home $O/cfg/wireplumber/wireplumber.conf.d; chmod 700 $O/xdg
+export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/session_bus
+unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY AHL_RUN PIPEWIRE_REMOTE
+echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
+  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-ahl.conf
+pipewire > $O/pipewire.log 2>&1 & PW1=$!
+for i in $(seq 100); do [ -S $O/xdg/pipewire-0 ] && break; sleep 0.1; done
+wireplumber > $O/wireplumber.log 2>&1 & PW2=$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=$!
+for i in $(seq 100); do [ -S $O/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
+pactl load-module module-null-sink sink_name=out rate=48000 channels=2 > /dev/null; pactl set-default-sink out
+SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
+  --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
+  --dev-bind-try /dev/udmabuf /dev/udmabuf --dev-bind-try /dev/dri /dev/dri --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H
+  --setenv AHL_PIPEWIRE $O/xdg/pipewire-0 --setenv AHL_STARTER_APK /app/ahl/broker/ststarter.apk)   # as part sysserv, with the PipeWire
+for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
+setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$!
+  for i in $(seq 300); do [ -S /dev/socket/logdr ] && break; sleep 0.1; done
+  env -i /system/bin/logcat -b all > '$O'/logcat.txt 2>&1 &
+  for i in $(seq 1800); do [ -e '$O'/done ] && break; kill -0 $w || break; sleep 0.1; done
+  kill $w; wait $w' > $O/broker.log 2>&1 & BW=$!
+for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
+sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
+sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
+sh activity start-activity -W -n $PKG/.Main > $O/start.txt 2>&1
+U=$(sed -n "s/.*system zygote: $PKG uid \([0-9]*\) seq .*/\1/p" $O/broker.log | head -1)
+for i in $(seq 300); do grep -q "app audio: uid $U on bus" $O/broker.log && break; sleep 0.1; done
+# a process of the app: its uid, its sandbox's broker socket, the world's /system, /vendor, /apex, linker configuration,
+# property area and log (as box.sh gives a native process of the world), the test program at /data/local/tmp
+V=$H/run/device
+parecord -d out.monitor --file-format=wav $O/out.wav & REC=$!
+( sleep 3; pw-cli ls Node > $O/nodes.txt 2>&1; pw-link -l > $O/links.txt 2>&1 ) & DUMP=$!
+[ -n "$U" ] && [ -S $H/run/sock/$U.sock ] && timeout 60 bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL \
+  --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $V/linkerconfig /linkerconfig \
+  --proc /proc --dev /dev --ro-bind $V/props /dev/__properties__ --bind $H/run/sock/$U.sock /dev/socket/rpc_servicemanager \
+  --bind-try $V/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder --tmpfs /data --ro-bind $DV/test/bin/ahl_apptone /data/local/tmp/ahl_apptone \
+  --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_apptone 8 440 > $O/apptone.txt 2>&1
+echo "rc $?" >> $O/apptone.txt
+wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
+python3 -I - $O/out.wav > $O/freq.txt <<'PY'
+import sys, wave, struct, math, cmath
+w = wave.open(sys.argv[1]); r = w.getframerate(); ch = w.getnchannels(); d = w.readframes(w.getnframes())
+s = struct.unpack('<%dh' % (len(d) // 2), d)[0::ch]
+sec = [s[i:i + r] for i in range(0, len(s) - r + 1, r)]
+print('wav', r, 'Hz', ch, 'ch', len(s), 'frames')
+for k, c in enumerate(sec):   # RMS and the strongest of 200..2000 Hz (DFT in 20 Hz steps over the second)
+    rms = math.sqrt(sum(x * x for x in c) / len(c))
+    best = max(range(200, 2001, 20), key=lambda f: abs(sum(c[j] * cmath.exp(-2j * math.pi * f * j / r) for j in range(0, r, 8))))
+    print('second', k, 'rms', int(rms), 'peak frequency', best if rms > 20 else '-')
+PY
+sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
+chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
+chk "audioserver starts as a native service of the list (uid audioserver)" "grep -q 'hals: started audioserver (/system/bin/audioserver) as uid 1041' $O/broker.log"
+chk "AudioService runs as the list's step audio, no stand-in audio" "grep -qx 'audio ok [0-9]*' $O/steps.txt && ! grep -q 'stand-in: audio ' $O/broker.log"
+chk "no step failed" "[ -s $O/steps.txt ] && ! grep -q ' FAILED ' $O/steps.txt"
+chk "audioserver reaches the audio HAL (its modules)" "grep -q 'hals: started vendor.audio-hal-ahl' $O/broker.log && grep -q 'IModule/default added by uid 1041' $O/broker.log"
+chk "the app is installed and started through PMS and AMS" "grep -q '^Success' $O/install.txt && grep -q 'system zygote: $PKG uid $U seq [0-9]* forked' $O/broker.log"
+chk "the app's uid gets an app bus (dynamic audio policy)" "[ -n '$U' ] && grep -q 'app audio: uid $U on bus[0-9]*' $O/broker.log"
+chk "a process of the app plays through AudioTrack and audioserver, no underrun" "grep -q 'apptone: open' $O/apptone.txt && grep -q 'frames written, 0 underruns' $O/apptone.txt && grep -qx 'rc 0' $O/apptone.txt"
+chk "the app's own PipeWire node android.app.UID named after its package" "grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$PKG\"' $O/nodes.txt"
+chk "the app's node is linked to the sink while it plays" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
+chk "the recording has the tone: 440 Hz in at least 5 seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 5 ]"
+chk "its level is that of the default media volume (RMS 80 to 150)" "[ \$(awk '\$7 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq.txt | wc -l) -ge 5 ]"
+touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+kill -KILL -- -$BW 2>/dev/null; sleep 1
+chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
+kill $PW3 $PW2 $PW1 2>/dev/null; wait $PW3 $PW2 $PW1 2>/dev/null
+mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
+cat $O/summary.txt $O/apptone.txt $O/freq.txt; exit $ok
