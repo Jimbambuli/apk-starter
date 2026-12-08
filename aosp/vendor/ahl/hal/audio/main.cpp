@@ -37,15 +37,16 @@ using aidl::android::hardware::audio::core::Module;
 using aidl::android::hardware::audio::core::internal::AudioPolicyConfigXmlConverter;
 
 namespace {
-// As many incoming calls at once as AOSP's main gives its thread pool (ABinderProcess_setThreadPoolMaxThreadCount(16)).
-constexpr size_t kIncomingThreads = 16;
 // The service manager's uid (AID_SYSTEM): the identity of the calls it forwards is that of their caller.
 constexpr uid_t kServiceManagerUid = 1000;
 
 bool connectServiceManager() {
     using namespace android;
     sp<RpcSession> session = RpcSession::make();
-    session->setMaxIncomingThreads(kIncomingThreads);
+    // AOSP's main gives its thread pool 16 threads (ABinderProcess_setThreadPoolMaxThreadCount(16)): the connections for
+    // calls with a reply of every session here (RpcSession::kReplyConnections of kConnections)
+    session->setMaxIncomingThreads(RpcSession::kConnections);
+    session->setMaxOutgoingConnections(RpcSession::kConnections);
     session->setFileDescriptorTransportMode(RpcSession::FileDescriptorTransportMode::UNIX);
     if (status_t st = session->setupUnixDomainClient("/dev/socket/rpc_servicemanager"); st != OK) {
         LOG(ERROR) << "no service manager: " << statusToString(st);

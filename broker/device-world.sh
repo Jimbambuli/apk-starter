@@ -6,6 +6,8 @@
 # /system_ext, /linkerconfig, /data, /dev/__properties__, /dev/socket. Then init's steps: the property service, the log daemon
 # (AOSP's logd), derive_classpath, working directory /, and the broker in the device build's ART (app_process64). The sandbox
 # ends with the broker: a Flatpak sandbox lives while any of its processes does (FW1).
+ulimit -Sn 32768 2>/dev/null   # init's "setrlimit nofile 32768 32768" (system/core/rootdir/init.rc) for every process of the world; the broker
+# has the sessions of all of them (RPC binder: 2 x RpcSession::kConnections descriptors per process)
 set -e
 T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
 # init.rc's "setrlimit nofile 32768 32768" (within the hard limit), which every process of the world inherits: a desktop

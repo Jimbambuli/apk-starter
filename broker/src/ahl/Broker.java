@@ -170,7 +170,13 @@ final class Broker {
             // the SELinux contexts of system_server and the native services)
             if (System.getenv("AHL_DEVICE_ART") != null && (Binder.getCallingPid() == Process.myPid() || Binder.getCallingUid() == Process.SYSTEM_UID
                     || Hals.nativeUid(Binder.getCallingUid()))) {
-                SERVICES.put(n, b); Rpc.serviceAdded(n, b); Hals.notifyAdded(n, b); return;
+                SERVICES.put(n, b);
+                // servicemanager's binderDied: a dead process' service is not handed out any more (its next process adds it again)
+                if (Binder.getCallingPid() != Process.myPid()) {
+                    try { b.linkToDeath(() -> { if (SERVICES.remove(n, b)) D.log("broker: service " + n + " died"); }, 0); }
+                    catch (android.os.RemoteException e) { SERVICES.remove(n, b); return; }
+                }
+                Rpc.serviceAdded(n, b); Hals.notifyAdded(n, b); return;
             }
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
@@ -613,7 +619,7 @@ final class Broker {
     static void serveAt(String path, int uid, int sandbox) throws java.io.IOException {
         Rpc.stop(path);
         Files.deleteIfExists(Paths.get(path));   // left by a broker that was killed
-        if (!Rpc.serve(path, sm, 4, uid, sandbox)) throw new java.io.IOException("cannot listen on " + path);
+        if (!Rpc.serve(path, sm, uid, sandbox)) throw new java.io.IOException("cannot listen on " + path);
     }
 
     /** system_server's Application (ActivityThread.attach(system)): ActivityThread.currentApplication for system code here. */

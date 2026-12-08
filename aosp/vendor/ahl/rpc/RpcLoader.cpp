@@ -1,9 +1,10 @@
 // JNI_OnLoad of libahl_d_rt: AndroidRuntime start like libahl_a3_rt's loader (callback ahl.D.setSystemProperties()),
 // plus ahl.Rpc natives:
-//   IBinder connect(String socketPath, int peerUid, int incomingThreads)
-//       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive on
-//       incomingThreads threads with Binder.getCallingUid() == peerUid
-//   boolean serve(String socketPath, IBinder root, int maxThreads, int uid, int sandbox)
+//   IBinder connect(String socketPath, int peerUid, boolean threadPool)
+//       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive
+//       with Binder.getCallingUid() == peerUid; the session's connections: RpcSession::kConnections in both directions
+//       (threadPool false: none for calls into this process)
+//   boolean serve(String socketPath, IBinder root, int uid, int sandbox)
 //       RpcServer::setupUnixDomainServer, root = Java Binder; listens when it returns. Every session of this socket gets the
 //       caller identity (SO_PEERCRED pid as this process sees it, uid): the socket is bound into one app sandbox only,
 //       whose user namespace uid the kernel reports as our own uid. The pid is never the app's pid in its own pid
@@ -88,10 +89,13 @@ int32_t raiseByBroker(pid_t tid, int32_t prio) {
     return reply.readInt32(&r) == OK ? r : EACCES;
 }
 
-jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomingThreads) {
+jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jboolean threadPool) {
     const char* p = env->GetStringUTFChars(path, nullptr);
     sp<RpcSession> session = RpcSession::make();
-    session->setMaxIncomingThreads(incomingThreads);
+    // the connections of a process of the kernel's binder, in both directions (RpcSession::kConnections); a process
+    // that takes no calls has no threads for them, as one that never starts ProcessState's thread pool
+    session->setMaxIncomingThreads(threadPool ? RpcSession::kConnections : 0);
+    session->setMaxOutgoingConnections(RpcSession::kConnections);
     session->setFileDescriptorTransportMode(RpcSession::FileDescriptorTransportMode::UNIX); // fds as SCM_RIGHTS
     status_t st = session->setupUnixDomainClient(p);
     env->ReleaseStringUTFChars(path, p);
@@ -174,7 +178,7 @@ jstring rpcRaise(JNIEnv* env, jclass, jint pid, jint tid, jint prio) {
     return env->NewStringUTF(r == 0 ? msg : (std::string("error ") + msg).c_str());
 }
 
-jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid, jint sandbox) {
+jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint uid, jint sandbox) {
     RpcSession::setForwardForeignBinders(true);   // binders of one app handed to another go through us (broker)
     RpcSession::setForwardedPidMapper(forwardedPid);
     const char* c = env->GetStringUTFChars(path, nullptr);
@@ -186,7 +190,7 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
         return JNI_FALSE;
     }
     sp<IBinder> rootBinder = ibinderForJavaObject(env, root);
-    server->setMaxThreads(threads);
+    server->setMaxThreads(RpcSession::kConnections);   // per session: what its client connects (rpcConnect, libbinder's UDS service manager)
     server->setSupportedFileDescriptorTransportModes({RpcSession::FileDescriptorTransportMode::UNIX});
     server->setPerSessionRootObject([rootBinder, uid, sandbox](wp<RpcSession> weak, const void*, size_t) {
         sp<RpcSession> session = weak.promote();
@@ -469,8 +473,8 @@ void rpcEndSessions(JNIEnv* env, jclass, jstring path, jint pid) {
 }
 
 const JNINativeMethod gRpc[] = {
-        {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
-        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;III)Z", (void*)rpcServe},
+        {"connect", "(Ljava/lang/String;IZ)Landroid/os/IBinder;", (void*)rpcConnect},
+        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
         {"endSessions", "(Ljava/lang/String;I)V", (void*)rpcEndSessions},
         {"setServiceManager", "(Landroid/os/IBinder;)V", (void*)rpcSetServiceManager},
