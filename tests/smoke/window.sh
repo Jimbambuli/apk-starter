@@ -63,7 +63,7 @@ sh activity start-activity -W --windowingMode 5 -f 0x18000000 -n $P/.Main > $O/s
 waitfor 'HELLO onResume' 60 2 && waitfor 'hwc3-wayland: -> broker: shown' 20 2
 T2=$(task 2); [ -n "$T2" ] && sh activity task resize $T2 0 640 720 1280 > $O/resize-2.txt 2>&1
 sleep 2; shot two
-sh activity tasks > $O/tasks.txt 2>&1
+sh activity supports-multiwindow > $O/multiwindow.txt 2>&1; timeout 60 bash $B/box.sh am cmd dumpsys activity activities > $O/activities.txt 2>&1
 timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf.txt 2>&1
 # closed on the desktop: the tasks go, the activities end
 drive "close:=>HELLO onDestroy" > $O/drive-close.txt 2>&1
