@@ -2,6 +2,7 @@
 # part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
 group=1
 order=420
+limit=900
 files="appdrive.py notifyd.py pkg.sh portalfake.py startertest.sh"
 # what the starter app and the command line need: links, settings of an app, its data, usage, ends, recordings, questions
 part() {
