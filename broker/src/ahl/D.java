@@ -61,8 +61,9 @@ public final class D {
         Looper.prepareMainLooper();
     }
 
-    /** The shell's socket of the broker inside the shell client's sandbox (box.sh am). */
-    static final String SOCK = "/run/ahl/broker.sock";
+    /** The broker's service manager socket of this process, as for every process of the world: for the shell client the
+     *  shell's socket (box.sh am). */
+    static final String SOCK = "/dev/socket/rpc_servicemanager";
 
     /** Exit status of a shell command whose broker ended meanwhile (sysexits' EX_UNAVAILABLE; apk-starter). */
     static final int GONE = 69;

@@ -196,7 +196,8 @@ fi
 # broker.dex, in a sandbox of its own with the device's layout as a native service has it (/system, /vendor, /apex, the
 # linker configuration, the property area read only, logd), uid 2000 (in a Flatpak as libahl_d_appzygote reports it:
 # the portal maps no uid), no network, nothing of the user. Its /data is the directory R/shell, where the broker puts the
-# shell's socket (ahl.Broker: /data/broker.sock, for the client /run/ahl/broker.sock). Standard input and output and the
+# shell's socket (ahl.Broker: /data/broker.sock), the client's service manager at /dev/socket/rpc_servicemanager as for
+# every process of the world (libbinder without kernel binder). Standard input and output and the
 # exit status are the command's; 69: there is no broker, or it ended meanwhile (ahl.D).
 if [ "$role" = am ]; then
   [ "$1" = cmd ] && shift
@@ -222,13 +223,13 @@ if [ "$role" = am ]; then
     exec bwrap --die-with-parent --unshare-all --cap-drop ALL --unshare-user --uid 2000 --gid 2000 \
       --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
       --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --ro-bind $DW/props /dev/__properties__ \
-      --bind-try $DW/socket/logdw /dev/socket/logdw --ro-bind $B $B --bind $SH /data --symlink /data/broker.sock /run/ahl/broker.sock \
+      --bind-try $DW/socket/logdw /dev/socket/logdw --ro-bind $B $B --bind $SH /data --bind $SH/broker.sock /dev/socket/rpc_servicemanager \
       --chdir / --clearenv --setenv PATH /system/bin "${ne[@]}" "${cl[@]}"
   fi
   echo >&200; exec 200>&-   # it began (spawn --retry)
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $DV/apex /apex; ln -sfn $DW/linkerconfig /linkerconfig
   ln -sfn $DW/props /dev/__properties__; ln -sfn /dev/null /dev/hwbinder; ln -sfn $SH /data
-  mkdir -p /dev/socket /run/ahl; ln -sfn /data/broker.sock /run/ahl/broker.sock; [ -S $DW/logdw/logdw ] && ln -sfn $DW/logdw/logdw /dev/socket/logdw
+  mkdir -p /dev/socket; ln -sfn /data/broker.sock /dev/socket/rpc_servicemanager; [ -S $DW/logdw/logdw ] && ln -sfn $DW/logdw/logdw /dev/socket/logdw
   cd /; exec env -i PATH=/system/bin "${ie[@]}" "${se[@]}" LD_PRELOAD=/system/lib64/libahl_d_appzygote.so AHL_UID=2000 "${cl[@]}"
 fi
 echo "box.sh: role?" >&2; exit 2
