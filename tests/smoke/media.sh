@@ -10,11 +10,11 @@
 #    AAC by AOSP's software decoder;
 #  - MediaMuxer (remux with the rotation, the encoders' output), encoders: AOSP's software encoders (c2.android.avc and
 #    .hevc.encoder) from YUV buffers and from an input surface, the pictures checked by ffmpeg; no end-of-stream flag;
-#  - output on a SurfaceView: the decoder by type and the software decoders render into the view's Surface; the HAL's output
+#  - output on a SurfaceView: the decoder by type and the software decoders (YV12: SurfaceFlinger's RenderEngine imports it
+#    through ANGLE and Venus into the machine's GPU driver, external-minigbm-0001) render into the view's Surface; the HAL's output
 #    pool is then the Surface's (BUFFERQUEUE or IGBA: the helper writes the frame on the GPU into the buffer the consumer
 #    gets, no copy by the CPU); the screenshot of the test session shows the quadrants' colours in their places; the time per
-#    frame of c2.ahl at 1080p on the Surface. Open (AHL draft 7.3 §11): AOSP's software decoders on a SurfaceView, whose YV12
-#    buffers SurfaceFlinger's RenderEngine cannot import (ANGLE on Venus: "Could not create EGL image", SurfaceFlinger aborts);
+#    frame at 1080p on the Surface (c2.ahl against c2.android);
 #  - MediaPlayer on the SurfaceView (520 Hz) and a MediaCodec + AudioTrack player (780 Hz): both heard in the null sink;
 #    MediaPlayer from an http source (an http server of the machine), MediaRecorder from a Surface the app draws: the proxies
 #    of mediaserver's calls into the app over the RPC binder (frameworks-av-0003, -0004).
@@ -105,7 +105,7 @@ chk "AOSP's software encoders and MediaMuxer: H.264 (30 frames) and AAC from buf
 chk "... H.264 and HEVC from an input surface, the colours of the pictures" "grep -q 'IN sw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt && grep -q 'IN hevc-sw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt"
 chk "... without an end-of-stream flag every picture comes out" "grep -q '^NOEOS' $O/files.txt && ! grep '^NOEOS' $O/files.txt | grep -qvE ' 5 [0-9]$' && ! grep -E 'MEDIA noeos' $AL | grep -qvE 'packets 5'"
 chk "48 damaged files: opened or refused, no crash" "grep -q 'MEDIA broken files 48 opened' $AL"
-chk "on the SurfaceView: $AVC and $VP9 (by type) render all 90 frames into its Surface" "grep -q 'MEDIA surface created' $AL && grep -q 'MEDIA surface $AVC frames 90 rendered [6-9][0-9]' $AL && grep -q 'MEDIA surface $VP9 frames 90 rendered [6-9][0-9]' $AL"
+chk "on the SurfaceView: $AVC, c2.android.avc.decoder and the VP9 decoders render all 90 frames into its Surface" "grep -q 'MEDIA surface created' $AL && grep -q 'MEDIA surface $AVC frames 90 rendered [6-9][0-9]' $AL && grep -q 'MEDIA surface c2.android.avc.decoder frames 90 rendered [6-9][0-9]' $AL && grep -q 'MEDIA surface c2.android.vp9.decoder frames 90 rendered [6-9][0-9]' $AL && grep -q 'MEDIA surface $VP9 frames 90 rendered [6-9][0-9]' $AL"
 [[ $AVC = c2.ahl.* ]] && chk "... the hardware decoder's output pool is the Surface's (no CPU copy: the helper writes into the consumer's buffer)" "grep -qE 'ahl-c2-decoder.*output pool [0-9]+: allocator [0-9]+ \((bufferqueue|igba)\)' $L"
 chk "the screenshot shows the quadrants red, green, blue in their places" "grep -qE 'SHOT red=[0-9]{4,}@.* green=[0-9]{4,}@.* blue=[0-9]{4,}@.* places ok' $O/check.txt"
 chk "MediaPlayer plays the file on the SurfaceView to its end" "grep -q 'MEDIA player completed true' $AL"
