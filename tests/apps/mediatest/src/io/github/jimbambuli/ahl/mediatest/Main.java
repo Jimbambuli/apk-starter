@@ -44,6 +44,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         DIR = getFilesDir() + "/";
+        // as a video app keeps the display on while it plays (else PowerManager's screen-off timeout of 60 s ends the Surface)
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new SurfaceView(this);
         view.getHolder().setFixedSize(640, 480);
         view.getHolder().addCallback(this);
