@@ -107,10 +107,6 @@ final class SystemZygote {
                 else if (a.startsWith("seq=")) seq = Long.parseLong(a.substring(4));
             }
             if (pkg == null) pkg = nice;
-            if (new java.io.File("/.flatpak-info").exists()) {   // box.sh appzygote: tests/smoke/new-path-open.txt
-                D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: AOSP's zygote in a Flatpak's portal sub-sandbox is not built yet");
-                return -1;
-            }
             if (child != null) {
                 if (child.app == null) throw new IllegalStateException("child zygote " + child.name + " not preloaded");
                 if (!android.os.Process.isIsolated(uid)) throw new IllegalArgumentException("uid " + uid + " is not isolated");
@@ -228,8 +224,9 @@ final class SystemZygote {
     static final class AppZygote {
         private static final java.util.Map<Integer, AppZygote> BY_UID = new java.util.HashMap<>();
         Process process;
-        long pid;          // the sandbox (bwrap) as this process sees it
+        long pid;          // the process all of the app's descend from: its sandbox (bwrap), in a Flatpak the zygote itself
         String socket;     // its /dev/socket/zygote, seen from here
+        android.os.ParcelFileDescriptor dev;   // in a Flatpak: its /dev/socket, open (socket is below it)
         String isolated;   // the broker sockets of its isolated processes, one per uid (box.sh appzygote: /dev/socket/isolated)
 
         /** inet: the app's processes are in init's group inet (ActivityManagerService's --setgroups has AID_INET for an app
@@ -250,6 +247,16 @@ final class SystemZygote {
             z.process = pb.start();
             z.pid = pid(z.process);
             for (int i = 0; i < 300 && z.socket == null && z.process.isAlive(); i++) {
+                if (Zygote.FP) {   // its /dev/socket is SOCK.dev (box.sh appzygote), held open: a short socket path (108 bytes)
+                    java.io.File dev = new java.io.File(Broker.sockDir + "/" + uid + ".dev");
+                    android.os.ParcelFileDescriptor dir = dev.isDirectory() ? android.os.ParcelFileDescriptor.open(dev, android.os.ParcelFileDescriptor.MODE_READ_ONLY) : null;
+                    String s = dir == null ? null : "/proc/self/fd/" + dir.getFd() + "/zygote";
+                    long zp = s != null && new java.io.File(s).exists() ? listener(s) : -1;   // the zygote's pid from its socket
+                    if (zp > 0) { z.socket = s; z.pid = zp; z.dev = dir; continue; }
+                    if (dir != null) dir.close();
+                    Thread.sleep(50);
+                    continue;
+                }
                 long zp = descendant(z.pid, "zygote64");
                 String s = "/proc/" + zp + "/root/dev/socket/zygote";
                 if (zp > 0 && new java.io.File(s).exists()) z.socket = s; else Thread.sleep(50);
@@ -275,6 +282,17 @@ final class SystemZygote {
                 in.readBoolean();   // usingWrapper
                 return pid;
             }
+        }
+    }
+
+    /** the pid of the process listening on the socket at PATH (its credentials), or -1 if it does not accept yet; the
+     *  connection ends without a request (ZygoteServer closes it) */
+    private static long listener(String path) {
+        try (android.net.LocalSocket c = new android.net.LocalSocket(android.net.LocalSocket.SOCKET_STREAM)) {
+            c.connect(new android.net.LocalSocketAddress(path, android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+            return c.getPeerCredentials().getPid();
+        } catch (java.io.IOException e) {
+            return -1;
         }
     }
 

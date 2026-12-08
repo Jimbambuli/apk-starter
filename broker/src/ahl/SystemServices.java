@@ -357,6 +357,7 @@ final class SystemServices {
             input.setWindowManagerCallbacks(wm.getInputManagerCallback());
             input.start();
             display.windowManagerAndInputReady();
+            DesktopTasks.serve(atm, ctx);   // AHL: the desktop's close and focus of a task's window (the Wayland bridge)
         });
         steps.put("pinner", () -> ssm.startService(com.android.server.pinner.PinnerService.class));
         steps.put("inputmethod", () -> ssm.startService("com.android.server.inputmethod.InputMethodManagerService$Lifecycle"));
