@@ -15,7 +15,7 @@
 #    world's host libbinder and its sessions' connections, patch frameworks/native 0023): a call with a reply is answered while
 #    the far side handles a oneway call (the audio HAL's calls come through the broker's connections, which carry audioserver's
 #    oneway callbacks to AudioService too), and a process takes further calls while a thread of it is in a callback that calls back;
-#    a Parcel that a proxy written by hand filled without naming its target arrives as written (patch frameworks/native 0027).
+#    a Parcel that a proxy written by hand filled without naming its target arrives as written (patches frameworks/native 0007, 0027).
 # The sound itself through the audio HAL into PipeWire needs a client of IModule (audioserver: AHL draft 7.1 §4, Einschaltliste).
 # usage: devhal.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
@@ -79,10 +79,10 @@ DV=$(readlink -f $T/device); LD_LIBRARY_PATH=$DV/host/lib64 timeout 60 $DV/test/
 chk "RPC binder: calls with a reply are answered while a oneway call is handled, the oneway calls arrive in order" "grep -q '^rpcbinder oneway: .* (held throughout: yes); 64 of 64 notes, in order' $O/rpcbinder.txt"
 chk "RPC binder: a process takes further calls while a thread of it is in a callback that calls back (one incoming thread would not)" \
   "grep -q '^rpcbinder nested: 20 incoming .*: further calls taken at once' $O/rpcbinder.txt && grep -q '^rpcbinder nested: 1 incoming .*waiting there.*: further calls not taken' $O/rpcbinder.txt && grep -qx 'rc 0' $O/rpcbinder.txt"
-chk "RPC binder: a hand-written proxy's Parcel (no target named, or made for another session) arrives as written: number, binders, file descriptor" \
-  "grep -q '^rpcbinder hand-written: a Parcel without a target: arrived as written; a Parcel of another session: arrived as written; ' $O/rpcbinder.txt"
-chk "... and does not carry a proxy of another session into the target's session (refused, as from a proxy that marks its Parcel)" \
-  "grep -q '^rpcbinder hand-written: .*; a proxy of another session in it: refused\$' $O/rpcbinder.txt"
+chk "RPC binder: a hand-written proxy's Parcel (no target named) arrives as written when it was made for the process's session or for another one (binders, file descriptor), or has the kernel's format without objects" \
+  "grep -q '^rpcbinder hand-written: unmarked Parcels: made for the process.s session, with objects: arrived; made for another session, with objects: arrived; .*; the kernel.s format without objects: arrived; ' $O/rpcbinder.txt"
+chk "... and does not carry a proxy of another session into the target's session; the kernel's format with objects is refused" \
+  "grep -q '^rpcbinder hand-written: .*; a proxy of that session in it: refused; .*; with objects: refused\$' $O/rpcbinder.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 # the HAL processes: their launchers (bwrap, spawn) name their socket (the world's /dev/socket/hal-NAME.sock), and what runs under those
 tree() { local p; for p in "$@"; do echo $p; tree $(pgrep -P $p); done; }

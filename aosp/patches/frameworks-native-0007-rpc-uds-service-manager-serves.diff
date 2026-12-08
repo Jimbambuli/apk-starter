@@ -12,7 +12,7 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
  #include <binder/RpcSession.h>
  #include <cutils/sockets.h>
  #include <sys/socket.h>
-@@ -527,16 +529,49 @@ static bool hasOutOfProcessServiceManager() {
+@@ -527,16 +529,50 @@ static bool hasOutOfProcessServiceManager() {
  #endif
  }
  
@@ -42,6 +42,10 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
 +        session->setCallerIdentity(0, kUdsServiceManagerUid);
 +        session->setTrustForwardedCaller(true);
 +        gUdsServiceManagerSession = session;
++        // Every remote binder of this process comes over this session, so Parcels made from now on are crafted for
++        // it: those of proxies written by hand for the kernel's binder, which fill their Parcel without naming the
++        // target (Parcel::markForBinder), and those of Parcel.obtain() in AIDL proxies compiled into apps.
++        Parcel::setDefaultRpcSession(session);
 +        gUdsServiceManagerRoot = session->getRootObject();
 +        gHasUdsServiceManagerSession = true;
 +        return interface_cast<AidlServiceManager>(gUdsServiceManagerRoot);
@@ -53,10 +57,7 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
 +    if (!hasOutOfProcessServiceManager()) return nullptr;
 +    getBackendUnifiedServiceManager();
 +    if (!hasUdsServiceManagerSession()) return nullptr;
-+    // Asked for by a Java process (BinderInternal.getContextObject, e.g. an app's ServiceManager): all its remote
-+    // binders come over this session, so Parcels without a target (app-compiled AIDL proxies: Parcel.obtain()) are
-+    // crafted for it.
-+    Parcel::setDefaultRpcSession(gUdsServiceManagerSession);
++    // asked for by a Java process (BinderInternal.getContextObject, e.g. an app's ServiceManager)
 +    return gUdsServiceManagerRoot;
 +}
 +
@@ -66,14 +67,15 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
 diff --git a/libs/binder/BackendUnifiedServiceManager.h b/libs/binder/BackendUnifiedServiceManager.h
 --- a/libs/binder/BackendUnifiedServiceManager.h
 +++ b/libs/binder/BackendUnifiedServiceManager.h
-@@ -176,6 +176,11 @@ private:
+@@ -176,6 +176,12 @@ private:
  };
  
  sp<BackendUnifiedServiceManager> getBackendUnifiedServiceManager();
 +// Whether this process reached its service manager over the UDS socket (no kernel binder), and serves calls there.
++// Parcels made afterwards are crafted for that session (Parcel::setDefaultRpcSession).
 +bool hasUdsServiceManagerSession();
 +// Without kernel binder: the root object of that session (connected on first use), the process's context object; null
-+// where there is none. Parcels made afterwards are crafted for that session (Parcel::setDefaultRpcSession).
++// where there is none.
 +sp<IBinder> getUdsContextObject();
  
  android::binder::Status getInjectedAccessor(const std::string& name, android::os::Service* service);

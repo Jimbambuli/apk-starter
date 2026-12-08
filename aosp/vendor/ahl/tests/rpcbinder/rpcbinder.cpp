@@ -12,12 +12,17 @@
  * second call has to wait, which shows that the case tells the difference.
  *
  * hand-written: a proxy written by hand for the kernel's binder fills its Parcel without naming the target
- * (Parcel::markForBinder): interface token, a number, a binder of this process, the target's own proxy, a file
- * descriptor (ECHO). The call has to arrive as it was written (aosp/patches/frameworks-native-0027). The same with a
- * Parcel made for another session, as the Parcels of a process with a default session are. A proxy of another session in
- * such a Parcel does not get into the target's session: the call is refused, as it is from a proxy that marks its Parcel
- * (a process that forwards, RpcSession::setForwardForeignBinders, sends its forwarder instead; this one does not). And
- * what the writing again costs: the time of a call with a marked and with an unmarked Parcel, without and with a binder.
+ * (Parcel::markForBinder). Such a call (ECHO: interface token, a number, and with objects a binder of this process, the
+ * target's own proxy and a file descriptor) has to arrive as it was written
+ *   - with objects, when the Parcel was made for the process's session (Parcel::setDefaultRpcSession, as the world's
+ *     processes have it once they reached their service manager);
+ *   - with objects, when it was made for another session: written again for the target's
+ *     (aosp/patches/frameworks-native-0027). A proxy of that other session in it does not get into the target's
+ *     session: the call is refused, as from a proxy that marks its Parcel (a process that forwards,
+ *     RpcSession::setForwardForeignBinders, sends its forwarder instead; this one does not);
+ *   - without objects, when it has the kernel's format (a process without a default session).
+ * A Parcel of the kernel's format with objects is refused, as it was. And what the writing again costs: the time of a
+ * call whose Parcel is marked for the target against one that is written again.
  *
  * exit 0 if all of that holds; one line per case on stdout.
  */
@@ -100,16 +105,16 @@ class Service : public BBinder {
                 mCv.wait_for(l, kHold, [&] { return mReleased; });
                 mWaiting = false;
                 return OK;
-            case ECHO: {   // what arrived: the number, whether the callback took a call, the second binder is this
-                           // service, the descriptor's byte could be read
+            case ECHO: {   // what arrived: the number; with objects whether the callback took a call, the second binder
+                           // is this service, the descriptor's byte could be read
                 l.unlock();
                 if (!data.enforceInterface(kInterface)) return BAD_TYPE;
-                const int32_t number = data.readInt32();
+                reply->writeInt32(data.readInt32());
+                if (!data.readBool()) return OK;
                 const sp<IBinder> callback = data.readStrongBinder();
                 const sp<IBinder> self = data.readStrongBinder();
                 const int fd = data.readFileDescriptor();   // the Parcel's
                 char c = 0;
-                reply->writeInt32(number);
                 reply->writeBool(callback != nullptr && send(callback, PING, 0, 0));
                 reply->writeBool(self.get() == this);
                 reply->writeBool(fd >= 0 && read(fd, &c, 1) == 1 && c == 'x');
@@ -265,34 +270,29 @@ bool nested(const std::string& dir, const char* name, size_t incomingThreads) {
     return waiting && atOnce;
 }
 
-// ECHO as a hand-written proxy sends it: the Parcel is not marked for the service. With `other` it is one made for that
-// binder's session instead, and carries no proxy (a binder of one session does not go into a Parcel of another).
-bool handWritten(const sp<IBinder>& service, const sp<IBinder>& other) {
+// ECHO as a hand-written proxy sends it: the Parcel is not marked for the service. With objects it carries a binder of
+// this process, `proxy` (the service's own, or none) and a file descriptor. true: it arrived as written.
+bool echo(const sp<IBinder>& service, bool objects, const sp<IBinder>& proxy) {
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) return false;
     const android::base::unique_fd in(pipeFds[0]), out(pipeFds[1]);
     if (write(out.get(), "x", 1) != 1) return false;
     Parcel data, reply;
-    if (other != nullptr) data.markForBinder(other);
-    const sp<IBinder> proxy = other == nullptr ? service : nullptr;
-    if (data.writeInterfaceToken(kInterface) != OK || data.writeInt32(kNumber) != OK ||
-        data.writeStrongBinder(sp<Callback>::make(service)) != OK || data.writeStrongBinder(proxy) != OK ||
-        data.writeDupFileDescriptor(in.get()) != OK || service->transact(ECHO, data, &reply) != OK) {
+    if (data.writeInterfaceToken(kInterface) != OK || data.writeInt32(kNumber) != OK || data.writeBool(objects) != OK) return false;
+    if (objects && (data.writeStrongBinder(sp<Callback>::make(service)) != OK || data.writeStrongBinder(proxy) != OK ||
+                    data.writeDupFileDescriptor(in.get()) != OK)) {
         return false;
     }
+    if (service->transact(ECHO, data, &reply) != OK) return false;
     int32_t number = 0;
     bool called = false, same = false, byte = false;
-    return reply.readInt32(&number) == OK && reply.readBool(&called) == OK && reply.readBool(&same) == OK &&
-            reply.readBool(&byte) == OK && number == kNumber && called && same == (proxy != nullptr) && byte;
+    if (reply.readInt32(&number) != OK || number != kNumber) return false;
+    if (!objects) return true;
+    return reply.readBool(&called) == OK && reply.readBool(&same) == OK && reply.readBool(&byte) == OK && called &&
+            same == (proxy != nullptr) && byte;
 }
 
-// An unmarked Parcel with a proxy of another session (`foreign`) is not sent to `service`.
-bool foreignProxyRefused(const sp<IBinder>& service, const sp<IBinder>& foreign) {
-    Parcel data, reply;
-    return data.writeStrongBinder(foreign) == OK && service->transact(SET_CALLBACK, data, &reply) != OK;
-}
-
-// the mean time in ns of a call SET_CALLBACK (with a binder) or COUNT (without), its Parcel marked for the service or not
+// the mean time in ns of a call SET_CALLBACK (with a binder) or COUNT (without); marked: its Parcel is marked for the service
 int64_t callNs(const sp<IBinder>& service, bool marked, bool withBinder) {
     constexpr int32_t kCalls = 2000;
     const sp<IBinder> local = sp<BBinder>::make();
@@ -313,23 +313,30 @@ int64_t callNs(const sp<IBinder>& service, bool marked, bool withBinder) {
 bool handWritten(const std::string& dir) {
     Pair p, q;
     if (!p.connect(dir, "hand", RpcSession::kConnections) || !q.connect(dir, "other", RpcSession::kConnections)) return false;
-    const bool unmarked = handWritten(p.remote, nullptr);
-    const bool foreign = handWritten(p.remote, q.remote);
-    const bool refused = foreignProxyRefused(p.remote, q.remote);
-    const sp<IBinder> callback = p.service->callback();
-    const bool kept = callback == nullptr || callback->remoteBinder() == nullptr ||
-            callback->remoteBinder() != q.remote->remoteBinder();   // the service never got it
-    printf("rpcbinder hand-written: a Parcel without a target: %s; a Parcel of another session: %s; a proxy of another "
-           "session in it: %s\n",
-           unmarked ? "arrived as written" : "not sent", foreign ? "arrived as written" : "not sent",
-           refused && kept ? "refused" : "sent");
-    const int64_t plainMarked = callNs(p.remote, true, false), plainUnmarked = callNs(p.remote, false, false);
-    const int64_t binderMarked = callNs(p.remote, true, true), binderUnmarked = callNs(p.remote, false, true);
-    printf("rpcbinder cost: ns per call, Parcel marked / unmarked: without objects %lld / %lld, with a binder %lld / %lld\n",
-           static_cast<long long>(plainMarked), static_cast<long long>(plainUnmarked),
-           static_cast<long long>(binderMarked), static_cast<long long>(binderUnmarked));
-    return unmarked && foreign && refused && kept && plainMarked > 0 && plainUnmarked > 0 && binderMarked > 0 &&
-            binderUnmarked > 0;
+    // no default session: Parcels of the kernel's format
+    const bool kernelPlain = echo(p.remote, false, nullptr);
+    const bool kernelObjectsRefused = !echo(p.remote, true, nullptr);
+    const int64_t plainMarked = callNs(p.remote, true, false), plainKernel = callNs(p.remote, false, false);
+    Parcel::setDefaultRpcSession(p.session);
+    const bool own = echo(p.remote, true, p.remote);
+    Parcel::setDefaultRpcSession(q.session);
+    const bool other = echo(p.remote, true, nullptr);
+    Parcel foreign, reply;   // made for q's session, with q's proxy: not to p's service
+    const bool refused = foreign.writeStrongBinder(q.remote) == OK && p.remote->transact(SET_CALLBACK, foreign, &reply) != OK &&
+            p.service->callback() == nullptr;
+    const int64_t binderMarked = callNs(p.remote, true, true), binderOther = callNs(p.remote, false, true);
+    Parcel::setDefaultRpcSession(nullptr);
+    printf("rpcbinder hand-written: unmarked Parcels: made for the process's session, with objects: %s; made for another "
+           "session, with objects: %s; a proxy of that session in it: %s; the kernel's format without objects: %s; with "
+           "objects: %s\n",
+           own ? "arrived" : "failed", other ? "arrived" : "failed", refused ? "refused" : "not refused",
+           kernelPlain ? "arrived" : "failed", kernelObjectsRefused ? "refused" : "not refused");
+    printf("rpcbinder cost: ns per call, Parcel marked / written again: without objects (the kernel's format) %lld / %lld, "
+           "with a binder (another session's) %lld / %lld\n",
+           static_cast<long long>(plainMarked), static_cast<long long>(plainKernel),
+           static_cast<long long>(binderMarked), static_cast<long long>(binderOther));
+    return own && other && refused && kernelPlain && kernelObjectsRefused && plainMarked > 0 && plainKernel > 0 &&
+            binderMarked > 0 && binderOther > 0;
 }
 }  // namespace
 
