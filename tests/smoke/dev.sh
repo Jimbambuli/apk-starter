@@ -155,7 +155,8 @@ IN
 TEL="$P.READ_PHONE_STATE=granted $P.READ_PHONE_NUMBERS=granted $P.SEND_SMS=granted $P.RECEIVE_SMS=granted $P.CALL_PHONE=granted $P.ACCESS_FINE_LOCATION=granted $P.ACCESS_COARSE_LOCATION=granted"
 tel() {
   run tel mm "$TEL" "" <<'IN'
-sleep 2; c sms +41790000009 vorher; has 10 'received io.github.jimbambuli.ahl.dev pid' $L
+has 30 'New phone account registered: .*com.android.services.telephony.TelephonyConnectionService' $BL; sleep 0.5   # the phone is up
+c sms +41790000009 vorher; has 30 'received io.github.jimbambuli.ahl.dev pid' $L
 am "" telstate; has 20 'done telstate' $L; am 2 telstate; has 20 'done telstate' $L2
 am "" telwatch; has 8 'subs changed' $L; has 8 'cb signal 3' $L; c rsrp -120; has 5 'cb signal 0' $L; c gpp RegistrationState 5; has 5 'cb service 0 .*roaming true' $L; c gpp OperatorName Anderes; has 5 'cb service 0 Anderes' $L; mark $L; am "" telstate; more 8 'tel netop' $L; sleep 1
 c gpp RegistrationState 0; has 5 'cb service 1' $L; mark $L; am "" telsend; more 8 'answer eins' $L; c modem State 3; has 5 'cb service 3' $L; mark $L; am "" telsend; more 8 'answer eins' $L
