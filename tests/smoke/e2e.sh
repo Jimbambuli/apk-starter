@@ -89,7 +89,7 @@ mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | gre
 { sed -n 's/.* System\.\(out\|err\): \(SYS .*\)$/\2/p' $L; cat $O/log/$P.log 2>/dev/null; } > $O/app.log
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 chk "the app is installed through PackageManagerService and started through ActivityManagerService" "grep -q '^Success' $O/install.txt && [ -n '$U' ] && grep -q 'system zygote: $P uid $U seq [0-9]* forked' $O/broker.log"
-chk "the app is a window of the desktop: an xdg_toplevel of the Wayland bridge, named as the app, shown" "[ -n '$TK' ] && grep -q 'hwc3-wayland: task $TK: app $P \"Systest\"' $L && grep -q 'hwc3-wayland: -> broker: shown $TK' $L"
+chk "the app is a window of the desktop: an xdg_toplevel of the Wayland bridge, named as the app, shown" "[ -n '$TK' ] && grep -q 'hwc3-wayland: task $TK: xdg_toplevel \"Systest\" app id $P ' $L && grep -q 'hwc3-wayland: -> broker: shown $TK' $L"
 chk "a click of the desktop's pointer on the window arrives in the app's activity" "grep -q 'PASS tapxy' $O/drive.txt && grep -q 'SYS touch ACTION_DOWN task $TK' $O/app.log && grep -q 'SYS touch ACTION_UP task $TK' $O/app.log"
 chk "a key of the desktop's keyboard arrives in the app's activity" "grep -q 'SYS key down KEYCODE_A task $TK' $O/app.log && grep -q 'SYS key up KEYCODE_A task $TK' $O/app.log"
 chk "the app fetches https://example.org/ with 200 (NetworkManager's network, DnsResolver)" "grep -q 'SYS net https https://example.org/ -> 200 ' $O/app.log"
