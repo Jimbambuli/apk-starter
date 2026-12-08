@@ -1,6 +1,7 @@
 # The device's additions to the APEX's seccomp policy of this media service (minijail: base policy of the APEX plus
 # /vendor/etc/seccomp_policy/NAME.policy, as a device's vendor adds what its codecs need): binder without a kernel driver is
-# RPC binder over a Unix socket (AHL draft 7.2 §5), so the service manager and every client are reached through sockets.
+# RPC binder over a Unix socket (AHL draft 7.2 §5), so the service manager and every client are reached through sockets, and
+# the binder thread pool's main thread waits in pause() (IPCThreadState::joinThreadPool without a kernel driver).
 socket: 1
 connect: 1
 sendmsg: 1
@@ -13,3 +14,10 @@ getsockopt: 1
 setsockopt: 1
 pipe2: 1
 eventfd2: 1
+accept4: 1
+getsockname: 1
+getpeername: 1
+sendto: 1
+recvfrom: 1
+rt_sigsuspend: 1
+pause: 1
