@@ -1,0 +1,9 @@
+<!-- The instance of AOSP's reference audio effects HAL (data/ahl_audio_effect_hal.rc), as the fragment of the vendor APEX
+     com.android.hardware.audio declares it (hardware/interfaces/audio/aidl/default/android.hardware.audio.service-aidl.xml). -->
+<manifest version="1.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.audio.effect</name>
+        <version>3</version>
+        <fqname>IFactory/default</fqname>
+    </hal>
+</manifest>

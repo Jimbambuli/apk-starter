@@ -1,0 +1,9 @@
+// Test program of the smoke part devaudio (tests/smoke/devaudio.sh), not a part of the device world: what an app does to play a
+// tone through AAudio of the NDK. In the app's own process that is AudioTrack (AAudio's legacy path) of libaudioclient, which
+// plays through audioserver; components/device.sh puts it into the world's test/ directory, which the Flatpak does not ship.
+cc_binary {
+    name: "ahl_apptone",
+    srcs: ["apptone.c"],
+    shared_libs: ["libaaudio"],
+    cflags: ["-Wall", "-Werror"],
+}
