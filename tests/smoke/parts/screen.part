@@ -1,0 +1,10 @@
+# smoke part screen: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=1
+order=432
+limit=600   # s, guard's bound (default 300): two worlds, one of them plays 70 s without input
+files="screen.sh deskfake.py world.sh"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-screen   # Android's display follows the desktop session (idle, screen saver, lock), a video on a SurfaceView
+  if guard $O env bash $TREE/broker/screen.sh $TREE $O > $O.txt 2>&1; then echo "screen   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "screen   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed screen; fi
+}

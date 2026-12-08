@@ -32,6 +32,6 @@ chk "each app's pid namespace: only its app's processes visible" "grep -qE 'own 
 chk "broadcasts: registered, through a PendingIntent, ordered to prov's manifest receiver with its result" "grep -q 'broadcast registered got $P.PING x=direct' $O/app.log && grep -q 'broadcast registered got $P.PING x=pending' $O/app.log && grep -q 'ordered result from $PV' $O/app.log"
 chk "a started and bound service of prov answers with the caller's uid" "grep -qE 'service connected $P.Svc answers uid $U ' $O/app.log"
 chk "... and is stopped after" "[ -s $O/services.txt ] && ! grep -q 'ServiceRecord.*Svc' $O/services.txt"
-chk "settings as an app reads them; writing system settings refused" "grep -qE 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set \\([0-9a-f]{16}\\) system write SecurityException' $O/app.log"
+chk "settings as an app reads them; writing system settings refused" "grep -qE 'settings screen_off_timeout=2147483647 window_animation_scale=1.0 android_id=set \\([0-9a-f]{16}\\) system write SecurityException' $O/app.log"
 chk "signatures as apps see them; no signature spoofing (FAKE_PACKAGE_SIGNATURE not granted)" "grep -q 'signature $P signatures a40da80a59d170ca signingInfo a40da80a59d170ca' $O/app.log && grep -q 'checkSelfPermission(android.permission.FAKE_PACKAGE_SIGNATURE) = DENIED' $O/app.log"
 world_end
