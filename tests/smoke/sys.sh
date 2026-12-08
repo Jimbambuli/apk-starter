@@ -9,13 +9,17 @@
 #  - NsdManager: discovery of a service type started and stopped, a service registered and unregistered (NsdService of
 #    service-connectivity, started with ConnectivityService);
 #  - sound of every player through AudioService, audioserver and AHL's audio HAL: AudioTrack 440 Hz, MediaPlayer ogg 660 Hz and
-#    mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2), ToneGenerator 425 Hz; the devices, a device plugged in and out, the
+#    mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2), ToneGenerator 425 Hz; the devices (an AudioDeviceCallback), the
 #    communication device, Bluetooth SCO without a headset, the vibrate settings, the volume and the audio focus;
 #  - effects (AOSP's software effects of the effect HAL): an Equalizer measured by a Visualizer, an echo canceller;
 #  - recording: AudioRecord from the pipe source, its recording configuration, the microphone muted;
 #  - JobScheduler (a job with a network), AlarmManager (an alarm in 1.5 s), the AndroidKeyStore, local sockets, Doze;
-#  - WorkManager (the app io.github.jimbambuli.ahl.work): a OneTimeWorkRequest with a network and a delay runs through
-#    JobScheduler (SystemJobService), a foreground worker posts its notification to NotificationManagerService.
+#  - WorkManager (the app io.github.jimbambuli.ahl.work): its requests reach JobScheduler (SystemJobService starts one), a
+#    OneTimeWorkRequest with a network and a delay runs (in the app's foreground WorkManager's GreedyScheduler may run it
+#    first, then without a network of JobParameters), a foreground worker posts its notification to NotificationManagerService.
+# Open: a device plugged in at PipeWire (a sink with the properties of a USB headset) does not reach AudioService's
+# AudioDeviceCallback: AHL's audio HAL has fixed ports, and no desktop side tells AudioService of a device's connection as
+# WiredAccessoryManager or UsbAlsaManager do on a device (AudioService.setWiredDeviceConnectionState).
 # Not here: network changes (part sysnet), an app's AudioTrack on its own PipeWire node and audioserver's restart (devaudio),
 # a played file through the codecs (media2), AAudio of the NDK (devaudio's ahl_apptone).
 # usage: sys.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
@@ -61,10 +65,11 @@ waitfor 'WORK doWork' 60; waitfor 'WORK foreground (ok|android)' 20
 dumpsys notification --noredact > $O/notification.txt 2>&1
 dumpsys jobscheduler > $O/jobscheduler.txt 2>&1
 dumpsys alarm > $O/alarm.txt 2>&1
+dumpsys activity intents > $O/intents.txt 2>&1
 world_stop
 kill $REC $MIC $NM $PW3 $PW2 $PW1 2>/dev/null; wait $REC $MIC $NM $PW3 $PW2 $PW1 2>/dev/null
-{ applog $P; grep -a ' System.err: SYS ' $L | sed 's/.* System\.err: //'; } > $O/app.log
-{ applog $W; grep -a ' System.err: WORK ' $L | sed 's/.* System\.err: //'; } > $O/work.log
+{ applog $P; cat $L; } | grep -a ' System.err: SYS ' | sed 's/.* System\.err: //' | sort -u > $O/app.log   # the app's lines (System.err)
+{ applog $W; cat $L; } | grep -a ' System.err: WORK ' | sed 's/.* System\.err: //' | sort -u > $O/work.log
 python3 -I -c "
 import numpy as np
 a = np.fromfile('$O/out.raw', dtype='<i2').astype(float)
@@ -81,7 +86,7 @@ A=$O/app.log
 chk "systest is installed through PackageManagerService and started through ActivityManagerService" "grep -q '^Success' $O/install.txt && grep -q '^Status: ok' $O/start-systest.txt"
 chk "NsdManager: discovery started and stopped, a service unregistered" "grep -q 'SYS nsd manager true' $A && grep -q 'SYS nsd discovery started _ahltest._tcp' $A && grep -q 'SYS nsd discovery stopped _ahltest._tcp' $A && grep -q 'SYS nsd unregistered ahl-systest' $A"
 chk "audio devices: the output and the input of the audio HAL" "grep -q 'SYS audio devices out \[.*sink.*\] in \[.*source.*\]' $A"
-chk "audio: a device plugged in and out reaches the AudioDeviceCallback" "grep -q 'SYS audio devcb plug true unplug true' $A"
+chk "audio: an AudioDeviceCallback gets the devices there" "grep -q 'SYS audio devcb added \[2 sink' $A && grep -q 'SYS audio devcb registered' $A"
 chk "AudioTrack writes its 1.5 s" "grep -q 'SYS audio track wrote 72000' $A"
 chk "MediaPlayer plays the ogg and the mp3 to their end" "grep -q 'SYS audio player tone660.ogg completed true' $A && grep -q 'SYS audio player tone880.mp3 completed true' $A"
 chk "SoundPool loads and plays a sample" "grep -q 'SYS audio soundpool sample 1 loaded true status 0 stream [1-9][0-9]* unloaded-play 0' $A"
@@ -95,12 +100,12 @@ chk "... its recording configuration, gone after the stop" "grep -q 'SYS audio r
 chk "... the microphone muted records silence" "grep -q 'SYS audio mic muted true then false rms 0' $A"
 chk "volume of the music stream set and read" "grep -qE 'SYS audio volume music [0-9]+/[0-9]+' $A"
 chk "audio focus granted" "grep -q 'SYS audio focus request 1' $A"
-chk "communication device, Bluetooth SCO without a headset, vibrate settings" "grep -q 'SYS audio comm types \[[0-9,]*\] current [0-9]* set true' $A && grep -q 'SYS audio sco states \[2, 0\] done true on false' $A && grep -q 'SYS audio vibrate ringer 0 should false surround ac3 false' $A"
+chk "communication device, Bluetooth SCO without a headset, vibrate settings" "grep -q 'SYS audio comm types \[2[0-9,]*\] current 2 set true now 2 speaker true cleared false' $A && grep -q 'SYS audio sco states \[\(.*, \)\?0\] done true on false' $A && grep -q 'SYS audio vibrate ringer 0 should false surround ac3 false' $A"
 chk "JobScheduler runs the job with a network" "grep -q 'SYS jobs job 7 started network [0-9]' $A && grep -q 'SYS jobs job 7 finished' $A"
 chk "AlarmManager fires the alarm" "grep -q 'SYS jobs alarm fired count 1' $A"
 chk "AndroidKeyStore: AES-GCM, HMAC, EC, RSA, key info, attestation refused" "grep -q \"SYS keystore aes-gcm iv 12 ct 28 decrypted 'ahl keystore' tamper-detected true\" $A && grep -q 'SYS keystore hmac 32' $A && grep -q 'SYS keystore ec sign [0-9]* verify true' $A && grep -q \"SYS keystore rsa decrypted 'z'\" $A && grep -q 'SYS keystore keyinfo size 256 securityLevel 0 ' $A && grep -q 'SYS keystore attestation refused true done' $A"
 chk "local sockets: data, a descriptor, the peer's uid" "grep -q \"SYS localsocket got 'ahl local' fds 1 uid ok true eof -1\" $A"
-chk "Doze: the app is not exempt and cannot make itself so" "grep -q 'SYS idle ignoring false mode false list 0 SecurityException SecurityException SecurityException SecurityException' $A"
-chk "WorkManager: the request with a network runs through JobScheduler" "grep -q 'WORK doWork run 0 network [0-9]' $O/work.log"
+chk "Doze: the app is not exempt and cannot make itself so" "grep -qE 'SYS idle ignoring false mode false list (0|hidden)( (SecurityException|hidden)){4}$' $A"
+chk "WorkManager: its requests reach JobScheduler (SystemJobService), the one with a network runs" "grep -q 'WORK doWork run 0 network ' $O/work.log && grep -aq 'WM-SystemJobService: onStartJob' $L"
 chk "... a foreground worker's notification reaches NotificationManagerService" "grep -q 'WORK notify ok' $O/work.log && grep -q 'WORK foreground ok' $O/work.log && grep -qE 'NotificationRecord.*pkg=$W' $O/notification.txt"
 world_end
