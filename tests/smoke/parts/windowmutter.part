@@ -3,7 +3,7 @@
 # bau sources it in its group in the order of `order`; part() runs it under guard (limit: its bound in s, default 300)
 group=1
 order=266
-files="appdrive.py window.sh windowshot.py"
+files="appdrive.py mutterseat.py window.sh windowshot.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-windowmutter
   if ! command -v mutter > /dev/null; then echo "windowmutter FAILED (no mutter on this machine)"; failed windowmutter; return; fi

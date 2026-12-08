@@ -24,9 +24,9 @@
 #  - the time from the world's start (its first log line) to the first window shown.
 # The default policies of both compositors give every new window the focus (KWin: Workspace::mayActivateOnMap at level Low;
 # Mutter: window_state_on_map for a window without a user time); the test sets the protecting ones, which decide by the token.
-# env AHL_TEST_COMPOSITOR=kwin (default) | mutter: the test session's compositor. Mutter's session has no input of its own
-#   (no fake input, no scripting, no screenshot): there the checks of windows, names, the home task and the focus hold;
-#   pixels, clicks, keys, moving, resizing and closing are KWin's part.
+# env AHL_TEST_COMPOSITOR=kwin (default) | mutter: the test session's compositor. Mutter's seat gets its keyboard from a
+#   remote desktop session (mutterseat.py); it has no scripting and no screenshot here: there the checks of windows, names,
+#   the home task, the focus and the key hold; pixels, clicks, moving, resizing and closing are KWin's part.
 # usage: window.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$T/broker; P=io.github.jimbambuli.ahl.hello; E=io.github.jimbambuli.ahl.gamepad
 C=${AHL_TEST_COMPOSITOR:-kwin}; case $C in kwin|mutter) ;; *) echo "window.sh: AHL_TEST_COMPOSITOR kwin or mutter" >&2; exit 2;; esac
@@ -43,11 +43,14 @@ H=$(mktemp -d /tmp/ahl-window.XXXXXX)   # short: its sockets' paths have at most
 # the compositor's policy that protects the active window (in this session's own configuration); its log tells its focus decisions
 mkdir -p $XDG_CONFIG_HOME/glib-2.0/settings
 printf '[Windows]\nFocusStealingPreventionLevel=2\n' > $XDG_CONFIG_HOME/kwinrc
-printf "[org/gnome/desktop/wm/preferences]\nfocus-new-windows='strict'\n" > $XDG_CONFIG_HOME/glib-2.0/settings/keyfile
+# Mutter: strict gives no new window the focus, not even the first: the launcher's window comes up with smart (strict once it
+# has its token)
+policy() { printf "[org/gnome/desktop/wm/preferences]\nfocus-new-windows='%s'\n" $1 > $XDG_CONFIG_HOME/glib-2.0/settings/keyfile; }
+policy smart
 if [ $C = kwin ]; then
   QT_LOGGING_RULES="kwin_core.debug=true" KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahlwin --width 1600 --height 1400 > $O/kwin.log 2>&1 & KP=$!
 else
-  MUTTER_DEBUG=focus,startup GSETTINGS_BACKEND=keyfile mutter --headless --wayland --no-x11 --wayland-display ahlwin --virtual-monitor 1600x1400 > $O/kwin.log 2>&1 & KP=$!
+  MUTTER_DEBUG=focus,startup,prefs GSETTINGS_BACKEND=keyfile mutter --headless --wayland --no-x11 --wayland-display ahlwin --virtual-monitor 1600x1400 > $O/kwin.log 2>&1 & KP=$!
 fi
 for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/ahlwin ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=ahlwin
@@ -71,12 +74,18 @@ drive() { local p=$1; shift; python3 -I $B/appdrive.py $O $L $O $T/own/bin/fakei
 F=$T/own/bin/fakein   # the desktop's seat: KWin's fake input
 wide() { awk -v w=$1 '$1 == "area" && $4 > w - 16 && $4 <= w {f = 1} END {exit !f}' $2; }   # an area about W wide (whole 8x8 cells)
 shot() { spectacle -b -n -f -o $O/shot-$1.png > /dev/null 2>&1; python3 -I $B/windowshot.py $O/shot-$1.png 2a7f62 > $O/areas-$1.txt 2>&1; }
+if [ $C = mutter ]; then   # the seat's keyboard: a remote desktop session of Mutter (as KWin's fake input)
+  mkfifo $O/seat.in; python3 -I $B/mutterseat.py < $O/seat.in > $O/seat.txt 2>&1 & MS=$!; exec 7> $O/seat.in
+  for i in $(seq 50); do grep -q '^ready' $O/seat.txt && break; sleep 0.1; done
+fi
+key() { if [ $C = kwin ]; then $F key $1 1 sleep 40 key $1 0 sleep 300; else printf 'key %s 1\nsleep 40\nkey %s 0\nsleep 300\n' $1 $1 >&7; fi; }
 for a in hello gamepad; do sh package install -S $(stat -c %s $B/$a.apk) < $B/$a.apk >> $O/install.txt 2>&1; done
 # one task: a toplevel, hello's pixels; started from the launcher with its activation token (as apk-starter start with
 # XDG_ACTIVATION_TOKEN: ahl.Shell.launch)
 $T/own/bin/testlaunch $P > $O/launch.txt 2> $O/launch.log & LP=$!
 for i in $(seq 100); do grep -q '^token ' $O/launch.txt && break; sleep 0.1; done
 TOK=$(sed -n 's/^token //p' $O/launch.txt)
+if [ $C = mutter ]; then policy strict; for i in $(seq 50); do grep -qi 'pref.*focus.new.windows' $O/kwin.log && break; sleep 0.1; done; fi
 AHL_START_ACTIVATION=$TOK timeout 120 bash $B/box.sh am cmd start $P > $O/start-1.txt 2>&1
 waitfor 'HELLO onResume' 60 && waitfor "hwc3-wayland: task [0-9]+: app $P " 20
 T1=$(task $P); waitfor "hwc3-wayland: -> broker: shown $T1( |\$)" 20
@@ -91,7 +100,7 @@ read -r _ x y w h < <(grep -m1 '^area' $O/areas-one.txt 2>/dev/null)
 waitfor "hwc3-wayland: task [0-9]+: app $E " 30
 T2=$(task $E); waitfor "hwc3-wayland: -> broker: shown $T2( |\$)" 30; wait $SP
 for i in $(seq 100); do grep -q "desktop tasks: refused $T2 $T1" $O/broker.log && break; sleep 0.1; done; sleep 0.5
-[ $C = kwin ] && $F key 46 1 sleep 40 key 46 0 sleep 300 > $O/input-0k.txt 2>&1
+key 46 > $O/input-0k.txt 2>&1
 waitfor 'HELLO key up KEYCODE_C' 5
 if [ $C = kwin ]; then
 drive $P "move:20,20" > $O/drive.txt 2>&1; drive $E "move:800,20" >> $O/drive.txt 2>&1   # the user puts them side by side
@@ -123,6 +132,7 @@ fi
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
 kill $LP 2>/dev/null; wait $LP 2>/dev/null
+[ $C = mutter ] && { exec 7>&-; wait $MS 2>/dev/null; }
 kill $KP 2>/dev/null; wait $KP 2>/dev/null
 grep -E 'hwc3-wayland|HELLO (touch|key|onResume|onDestroy)|desktop tasks' $L $O/broker.log | cut -c1-240 > $O/window.txt
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
@@ -137,7 +147,8 @@ chk "hello, started from the launcher with its activation token (as apk-starter 
 F2=$(ln1 "keyboard focus on task $T2\$"); KC=$(ln1 'hwc3-wayland: key 46 up'); PD=$(ln1 "hwc3-wayland: pointer down on task $T1 "); TL2=$(ln1 "hwc3-wayland: task $T2: xdg_toplevel")
 if [ $C = kwin ]; then KEPT="[ -n '$KC' ] && { [ -z '$F2' ] || [ '$F2' -gt '$KC' ]; }"; else KEPT="[ -z '$F2' ]"; fi   # KWin: until the click on it
 chk "gamepad, started by the shell (no token) while hello is active, does not take the focus: hello keeps the desktop's and Android's (refused)" "[ -n '$TL2' ] && grep -q 'desktop tasks: refused $T2 $T1' $O/broker.log && $KEPT"
-kchk "... its window appears after the user's click into hello (the staggered start), and the key C then goes to hello" "[ -n '$PD' ] && [ -n '$TL2' ] && [ '$PD' -lt '$TL2' ] && grep -q 'HELLO key up KEYCODE_C task $T1' $L"
+kchk "... its window appears after the user's click into hello (the staggered start)" "[ -n '$PD' ] && [ -n '$TL2' ] && [ '$PD' -lt '$TL2' ]"
+chk "... a key then goes to hello (C), not to gamepad" "grep -q 'HELLO key up KEYCODE_C task $T1' $L"
 chk "... named as the app (ahl.DesktopTasks: app id = the package, the label) when it is made, after the broker's answer" "grep -q 'hwc3-wayland: task $T1: app $P \"Hello\"' $L && grep -q 'hwc3-wayland: task $T1: xdg_toplevel \"Hello\" app id $P ' $L && ! grep -q 'no answer from the broker' $L"
 chk "the home task (the starter app's) is no window of the desktop: no toplevel, never shown, never focused (draft 7.2 §8)" "[ -n '$TH' ] && grep -q 'desktop tasks: task $TH is the home task' $O/broker.log && grep -qE 'hwc3-wayland: task $TH: home $TH(, no window| before its first layers)' $L && ! grep -q 'hwc3-wayland: task $TH: xdg_toplevel' $L && ! grep -qE 'broker: shown $TH( |\$)' $L && ! grep -qE 'desktop tasks: focus $TH\$' $O/broker.log"
 kchk "the screenshot shows hello's pixels (#2a7f62) across its task's width ($W1)" "[ -n '$W1' ] && wide $W1 $O/areas-one.txt"
