@@ -1,0 +1,26 @@
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -6234,7 +6234,11 @@
+     @PermissionMethod
+     public static int checkComponentPermission(@PermissionName String permission, int pid, int uid,
+             int deviceId, int owningUid, boolean exported) {
+-        if (pid == MY_PID) {
++        // AHL: a pid alone does not name this process. An app runs in a pid namespace of its own
++        // and names the pids of that namespace (itself by Process.myPid()); the number this
++        // process has in its namespace is another process there. This process is its pid together
++        // with its uid; the uid alone is granted the same further down.
++        if (pid == MY_PID && uid == SYSTEM_UID) {
+             return PackageManager.PERMISSION_GRANTED;
+         }
+         // If there is an explicit permission being checked, and this is coming from a process
+@@ -6811,7 +6815,8 @@
+         enforceNotIsolatedCaller(methodName);
+ 
+         // Our own process gets to do everything.
+-        if (pid == MY_PID) {
++        // AHL: its pid together with its uid, see checkComponentPermission.
++        if (pid == MY_PID && uid == SYSTEM_UID) {
+             return PackageManager.PERMISSION_GRANTED;
+         }
+         if (uid != ROOT_UID) { // bypass the root

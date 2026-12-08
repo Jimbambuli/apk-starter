@@ -76,9 +76,12 @@ public class Main extends Activity {
             case "kill": v.postDelayed(() -> Process.killProcess(Process.myPid()), 500); break;
             case "clear": log("clear " + getSystemService(ActivityManager.class).clearApplicationUserData()); break;
             case "denied": denied(); break;
-            // a pid the app names is one of its own pid namespace: the system's number there is no pass (ActivityManagerService: its own pid is granted everything)
+            // a pid the app names is one of its own pid namespace: the system's number there is no pass (ActivityManagerService: its own pid is granted everything);
+            // asked directly and through a service that asks for the app with its own identity (MediaSessionService.isTrusted: MEDIA_CONTENT_CONTROL of that pid)
             case "perm": { int pid = i.getIntExtra("pid", 0); log("perm pid " + pid + " camera " + (checkPermission("android.permission.CAMERA", pid, Process.myUid()) == 0)
-                    + " uri " + (checkUriPermission(android.provider.DocumentsContract.buildDocumentUri("io.github.jimbambuli.apkstarter.desktop.documents", "f:99"), pid, Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)); break; }
+                    + " uri " + (checkUriPermission(android.provider.DocumentsContract.buildDocumentUri("io.github.jimbambuli.apkstarter.desktop.documents", "f:99"), pid, Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)
+                    + " trusted " + getSystemService(android.media.session.MediaSessionManager.class).isTrustedForMediaControl(
+                            new android.media.session.MediaSessionManager.RemoteUserInfo(getPackageName(), pid, Process.myUid()))); break; }
             case "install": install(i); break;
             case "write": write(i.getStringExtra("paths").split(":")); break;
             case "web": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/web"))); break;
