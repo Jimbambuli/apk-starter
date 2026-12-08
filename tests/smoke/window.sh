@@ -82,7 +82,7 @@ chk "a key of the desktop's keyboard arrives in hello's activity" "grep -q 'HELL
 chk "a second task of hello: its own toplevel, named as the app; the covered first task's window goes" "[ -n '$T2' ] && [ '$T1' != '$T2' ] && grep -qE 'hwc3-wayland: task $T2: xdg_toplevel' $L && grep -q 'hwc3-wayland: task $T2: app $P \"Hello\"' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' $L"
 chk "... the screenshot shows the second task's window with hello's pixels" "grep -qE '^area [0-9]+ [0-9]+ 720 [0-9]+$' $O/areas-two.txt"
 chk "closing its window removes the second task: its activity ends, the first task's window comes back" "grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T2' $L && [ \$(grep -c 'hwc3-wayland: task $T1: xdg_toplevel \"' $L) -ge 2 ]"
-chk "closing that one too removes the first task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' <(grep -A1000 'HELLO onDestroy task $T2' $L)"
+chk "closing that one too removes the first task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && sed -n '/HELLO onDestroy task $T2/,\$p' $L | grep -q 'hwc3-wayland: -> broker: gone $T1'"
 chk "every process ended with the test: the world's and KWin" "! pgrep -s $BW > /dev/null && ! kill -0 $KP 2>/dev/null"
 # the time from the world's first log line to the first window shown (orientation, no bound)
 python3 -I - $L >> $O/summary.txt 2>/dev/null <<'PY'
