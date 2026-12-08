@@ -28,6 +28,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -125,6 +126,7 @@ struct WaylandFrameComposer::State {
     std::map<ino_t, std::unique_ptr<Buffer>> buffers;
     Buffer* last = nullptr;
     std::map<int32_t, std::unique_ptr<Task>> tasks;
+    std::set<int32_t> removed;   // tasks the broker removed: their last layers make no new window
 
     std::string tasksPath, inputPath, lines;
     int32_t tasksFd = -1, inputFd = -1;
@@ -422,6 +424,7 @@ void State::taskLine(const std::string& line) {
         tell("gone %d", id);
         if (topTask == id) topTask = 0;
         tasks.erase(it);
+        removed.insert(id);
         return;
     }
     if (sscanf(line.c_str(), "app %d %255s %n", &id, appId, &n) == 2) {
@@ -441,7 +444,7 @@ void State::layout(Display* display, int64_t now, int32_t width, int32_t height)
     std::map<int32_t, std::array<int32_t, 5>> seen;   // id -> left, top, right, bottom, z
     for (Layer* layer : display->getOrderedLayers()) {
         const int32_t id = layer->getTaskId();
-        if (id <= 0) continue;
+        if (id <= 0 || removed.count(id) != 0) continue;
         common::Rect f = layer->getDisplayFrame();   // within the client target: wp_viewport's source must be
         f.left = std::max(f.left, 0), f.top = std::max(f.top, 0), f.right = std::min(f.right, width), f.bottom = std::min(f.bottom, height);
         if (f.right <= f.left || f.bottom <= f.top) continue;
