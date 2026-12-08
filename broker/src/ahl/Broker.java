@@ -126,9 +126,16 @@ final class Broker {
          *  find), not untrusted_app. Of these the broker serves overlay (an app's OverlayManager then works on its own
          *  self-targeting overlays, OverlayManager.commit with no service). */
         static final Set<String> SYSTEM_API = Set.of("overlay");
+        static final List<String> APP_HALS = List.of("android.hardware.media.c2.IComponentStore/", "android.hardware.graphics.allocator.IAllocator/",
+                "mapper/");
         /** servicemanager's Access::canFind for the calling uid */
         static boolean canFind(String n) {
             int uid = Binder.getCallingUid();
+            // the Codec2 stores, the graphics allocator and its mapper: for apps too, not for isolated processes (system/sepolicy
+            // technical_debt.cil: hal_codec2_client and hal_graphics_allocator_client are appdomain without isolated_app, and
+            // hal_graphics_allocator.te lets the allocator's clients find the mapper; an app's MediaCodec runs CCodec in its own
+            // process, which allocates and maps its buffers)
+            for (String h : APP_HALS) if (n.startsWith(h)) return !Process.isIsolated(uid);
             // HAL instances: for the system, not for apps (on a device the SELinux check of servicemanager)
             if (Hals.declared(n)) return UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID;
             if (!SYSTEM_API.contains(n)) return true;
@@ -173,8 +180,8 @@ final class Broker {
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
         // as servicemanager (ServiceManager.cpp): what the caller may not find is refused (there: SELinux), a null callback too
         private static void mayFind(String n) { if (!canFind(n)) throw new SecurityException("SELinux"); }
-        /** the VINTF manifest: the device's fragments (Hals) and the CAS HAL's APEX fragment (base_vendor.mk's com.android.hardware.cas) */
-        public boolean isDeclared(String n) { mayFind(n); return Hals.declared(n) || Cas.NAME.equals(n); }
+        /** the VINTF manifests: the device's and the framework's fragments (Hals) and the CAS HAL's APEX fragment (base_vendor.mk's com.android.hardware.cas) */
+        public boolean isDeclared(String n) { mayFind(n); return Hals.declaredAnywhere(n) || Cas.NAME.equals(n); }
         public String[] getDeclaredInstances(String iface) {
             List<String> r = new ArrayList<>(Hals.declaredInstances(iface));
             if (Cas.NAME.startsWith(iface + "/")) r.add(Cas.NAME.substring(iface.length() + 1));
