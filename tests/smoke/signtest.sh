@@ -1,53 +1,53 @@
-# Smoke test "sign" (sourced by pkg.sh, and by flatpak/sign.sh): whose APKs are verified when (ahl.Signers). Results in $O/summary.txt.
-# SA: the directory of the test APKs (default: the tree's). Every registry change here is a file of $AHL_HOME, as if another program wrote it.
+# Smoke test "sign" (sourced by pkg.sh): whose APKs are verified when, on the device-ART path. The unchanged PackageManager
+# verifies an APK's signature at its installation and again at the scan of /data/app when the APK's file changed (its
+# modification time, ScanPackageUtils.collectCertificatesLI: "PATH changed; collecting certs"); an APK that fails its scan
+# (contents that do not match the signature, another signer than the installed one) is deleted ("Deleting invalid package
+# at", InstallPackageHelper), as on a device. Its signers and version: `dumpsys package`. What it logs: AHL_LOG/system.log
+# (ahl.AppLogs). Every change of a file here is a file of $AHL_HOME, as if another program wrote it. Results in $O/summary.txt.
 ok=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi >> $O/summary.txt; }
 rm -f $O/summary.txt; export AHL_STARTER_APK=${AHL_STARTER_APK-/nonexistent}
-P=io.github.jimbambuli.ahl.st SA=${SA:-$T/broker} BL=$AHL_HOME/log/broker.log L=$APPSLOG/io.github.jimbambuli.ahl.st.log REG=$AHL_HOME/reg REC=$AHL_HOME/broker/system/signers/io.github.jimbambuli.ahl.st
+P=io.github.jimbambuli.ahl.st SA=${SA:-$T/broker} SYS=$AHL_HOME/log/system.log L=$APPSLOG/io.github.jimbambuli.ahl.st.log REG=$AHL_HOME/reg
 rc() { "$@" > $O/last.txt 2>&1 < /dev/null; echo $?; }
 new() { wc -l < $1 2> /dev/null || echo 0; }
-swait() { for i in $(seq $(($4 * 10))); do tail -n +$(($2 + 1)) $1 2> /dev/null | grep -qaE "$3" && return 0; sleep 0.1; done; echo "timeout: $3"; return 1; }
-again() { $CLI stop > /dev/null 2>&1; $CLI --list > $O/list.txt 2>&1; cp $BL $O/broker-$1.log; }   # a new broker (its log: $BL)
-verified() { grep -q "certificates of $1 verified" $BL; }
+since() { tail -n +$(($2 + 1)) $1 2> /dev/null; }
+swait() { for i in $(seq $(($4 * 10))); do since $1 $2 | grep -qaE "$3" && return 0; sleep 0.1; done; echo "timeout: $3"; return 1; }
+apk() { ls $REG/*/$P-*/base.apk 2> /dev/null | head -1; }   # where PackageManager installed it (/data/app/~~X/PACKAGE-Y)
+# a new broker (PackageManager scans /data/app); S: system.log's lines before it
+again() { $CLI stop > /dev/null 2>&1; S=$(new $SYS); $CLI --list > $O/list.txt 2>&1; cp $SYS $O/system-$1.log; }
 listed() { grep -q "^$P" $O/list.txt; }
-$CLI --install $SA/st.apk > $O/install.txt 2>&1
-chk "verified at the installation" 'grep -qx Success $O/install.txt && verified $P && [ -s $REC ]'
-again 1; chk "not again while its files stay" 'listed && ! verified $P'
-chk "no system package's contents are read" '! grep -q "certificates of .* verified" $BL && grep -q "installed com.android.webview " $BL'
-chk "its certificate is the one that signed it" 'grep -q "^signer [0-9A-F]\{64\}$" $REC && grep -q "^cert 30" $REC'
-touch $REG/$P/base.apk; again 2; chk "another modification time: verified" 'listed && verified $P'
-again 3; chk "... once" 'listed && ! verified $P'
-cp -p $REG/$P/base.apk $O/st.keep; cp -p $O/st.keep $REG/$P/base.new; mv $REG/$P/base.new $REG/$P/base.apk; again 4; chk "another inode: verified" 'listed && verified $P'
-printf x | dd of=$REC bs=1 seek=40 conv=notrunc 2> /dev/null; again 5; chk "a damaged record: verified" 'listed && verified $P && grep -q "stored certificates of $P: .*damaged" $BL'
-truncate -s 100 $REC; again 6; chk "a cut record: verified" 'listed && verified $P'
-rm $REC; again 7; chk "no record: verified" 'listed && verified $P && [ -s $REC ]'
+collected() { since $SYS $S | grep -q "/$P-[^ ]* changed; collecting certs"; }
+deleted() { since $SYS $S | grep -q "Deleting invalid package at .*/$P-"; }
+dump() { $CLI shell dumpsys package $P > $O/dump.txt 2>&1; }
+$CLI --install $SA/st.apk > $O/install.txt 2>&1; A=$(apk)
+chk "installed, its signer recorded" 'grep -qx Success $O/install.txt && [ -n "$A" ] && dump && grep -q "signatures:\[[0-9a-f]\{8\}" $O/dump.txt && grep -q "versionCode=1 " $O/dump.txt'
+again 1; chk "not again while its file stays" 'listed && ! collected'
+chk "no system package is verified again" '! since $SYS $S | grep -q "^.* /\(system\|product\|apex\|vendor\)/.* changed; collecting certs"'
+touch $A; again 2; chk "another modification time: verified" 'listed && collected'
+again 3; chk "... once" 'listed && ! collected'
 # what is not what was installed
-python3 -I - $REG/$P/base.apk <<'PY'
+cp -p $A $O/st.keep
+python3 -I - $A <<'PY'
 import sys
 f=sys.argv[1]; b=bytearray(open(f,'rb').read()); i=b.find(b'classes.dex')+60; b[i]^=1; open(f,'wb').write(b)
 PY
-touch -r $O/st.keep -d '+1 second' $REG/$P/base.apk
-again 8; chk "changed contents: refused, the others are there" '! listed && grep -q "$P not loaded: .*" $BL && grep -q "installed com.android.webview " $BL'
+touch -r $O/st.keep -d '+1 second' $A
+again 4; chk "changed contents: refused and deleted, the others are there" '! listed && deleted && [ ! -e $A ] && grep -q "^com.android.webview\|^io.github.jimbambuli.apkstarter" <($CLI shell pm list packages 2>/dev/null | sed "s/^package://")'
 chk "... nothing of it starts" '[ $(rc $CLI $P) != 0 ]'
-printf x | dd of=$REC bs=1 seek=40 conv=notrunc 2> /dev/null; again 9; chk "... with a damaged record too" '! listed && grep -q "$P not loaded" $BL'
-cp -p $O/st.keep $REG/$P/base.apk; again 10; chk "what was installed is back: loaded" 'listed && verified $P'
-$CLI $P > /dev/null 2>&1; swait $L 0 'ST create' 20
-cp $SA/st_key.apk $REG/$P/base.apk; again 11; chk "another signer's APK: refused" '! listed && grep -q "$P not loaded: .*signed by" $BL'
-chk "... its data is for the signer it had" '[ $(rc $CLI --install $SA/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
-n=$(new $L); chk "... who may install it again" '[ $(rc $CLI $SA/st.apk) = 0 ] && swait $L $n "ST create .*marker true" 20'
+n=$(new $L); chk "... who may install it again: its data stays" '[ $(rc $CLI $SA/st.apk) = 0 ] && swait $L $n "ST create" 20'
+A=$(apk); cp $SA/st_key.apk $A; again 5; chk "another signer's APK: refused and deleted" '! listed && deleted'
 # what an app can write
-W=$(readlink -f $AHL_HOME)
-paths=/data/app/$P/base.apk:/data/app/packages.conf:/data/app/com.android.webview/base.apk:/data/system/signers/$P:$W/reg/$P/base.apk:$W/reg/packages.conf:$W/broker/system/signers/$P:$W/run/view/$P/app/$P/base.apk:$W/run/seed
-real() { sha256sum $REG/$P/base.apk $REG/packages.conf $REC $AHL_HOME/run/seed; ls $AHL_HOME/run $REG $AHL_HOME/broker/system/signers; }
+$CLI --install $SA/st.apk > /dev/null 2>&1; A=$(apk); W=$(readlink -f $AHL_HOME)
+paths=/data/app/${A#$REG/}:/data/system/packages.xml:$W/reg/${A#$REG/}:$W/broker/system/packages.xml:$W/run/seed
+real() { sha256sum $A $AHL_HOME/broker/system/packages.xml 2> /dev/null; ls $REG $AHL_HOME/broker/system; }
 sum=$(real); n=$(new $L); $CLI $P -- --es cmd write --es paths $paths > /dev/null 2>&1; swait $L $n 'write done' 20
-tail -n +$((n + 1)) $L | grep -a 'ST write' > $O/write.txt
-# (seed, beside what it has mounted: in a Flatpak sub-sandbox that is a private tmpfs, nothing of it comes out)
-chk "an app writes neither the registry nor the records" '[ $(grep -c "ST write .* no no no no$" $O/write.txt) -ge 8 ] && [ "$sum" = "$(real)" ]'
+since $L $n | grep -a 'ST write' > $O/write.txt
+chk "an app writes neither the installed APK nor the package records" '[ $(grep -c "ST write .* no no no no$" $O/write.txt) -ge 5 ] && [ "$sum" = "$(real)" ]'
 # update, uninstall
-n=$(new $BL); $CLI --install $SA/st2.apk > /dev/null 2>&1; chk "an update: verified, its record" 'tail -n +$((n + 1)) $BL | grep -q "certificates of $P verified" && grep -qx "version 2" $REC'
-again 12; chk "... and not again" 'listed && ! verified $P'
-$CLI --remove $P > /dev/null 2>&1; chk "--remove: no record" '[ ! -e $REC ] && grep -q "^$P .* kept=2:" $REG/packages.conf'
-chk "... the data still for its signer" '[ $(rc $CLI --install $SA/st_key.apk) = 1 ]'
-$CLI --remove --purge $P > /dev/null 2>&1 || $CLI --remove $P --purge > /dev/null 2>&1; chk "--purge, then another signer's: verified" '[ $(rc $CLI --install $SA/st_key.apk) = 0 ] && [ -s $REC ] && grep -qx "version 1" $REC'
+$CLI --install $SA/st2.apk > $O/update.txt 2>&1; chk "an update: installed, its version recorded" 'grep -qx Success $O/update.txt && dump && grep -q "versionCode=2 " $O/dump.txt'
+again 6; chk "... and not verified again" 'listed && ! collected'
+chk "an update by another signer: refused" '[ $(rc $CLI --install $SA/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
+$CLI --remove $P > /dev/null 2>&1; chk "--remove: the data still for its signer" '! $CLI --list | grep -q "^$P" && [ $(rc $CLI --install $SA/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
+$CLI --remove $P --purge > /dev/null 2>&1; chk "--purge, then another signer's: installed" '[ $(rc $CLI --install $SA/st_key.apk) = 0 ]'
 cat $O/summary.txt
 [ $ok = 0 ]

@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
  * told by its pid, as ActivityManagerService has it (getRunningAppProcesses): logd knows a writer by its credentials,
  * and an app's sandbox maps its uid only inside, so logd sees the desktop user's uid for every process of the world.
  * The user reads the file there, and the starter's open_logs and recordings take it from there, as on the host-ART path.
+ * The lines of this process (system_server's: PackageManagerService, ActivityManagerService ...) go to AHL_LOG/system.log.
  */
 final class AppLogs {
     /** threadtime: DATE TIME PID TID PRIO TAG: MESSAGE (logprint.cpp) */
@@ -43,7 +44,7 @@ final class AppLogs {
                 Matcher m = LINE.matcher(l);
                 if (!m.matches()) continue;
                 int pid = Integer.parseInt(m.group(1));
-                String pkg = names.get(pid);
+                String pkg = pid == android.os.Process.myPid() ? "system" : names.get(pid);
                 long now = android.os.SystemClock.uptimeMillis();
                 // a process not seen yet, or not as an app's (it may not have attached yet): asked again, at most once a second
                 if (pkg == null || pkg.isEmpty() && now - asked > 1000) {
