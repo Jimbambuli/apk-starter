@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Package, device policy, shortcut and app op calls an app makes, each compared with what AOSP answers on a device
- * with or without the device_admin feature, without a launcher that pins shortcuts and without an owner: one "PT api NAME ok|FAIL
+ * with or without the device_admin feature, with the starter as the launcher that pins shortcuts and without an owner: one "PT api NAME ok|FAIL
  * ..." line each, then "PT api done failures N". Runs off the main thread (callbacks come on the main executor).
  */
 final class Api {
@@ -51,9 +51,9 @@ final class Api {
         check("dpm camera disabled", dpm.getCameraDisabled(null), false);
         check("dpm keyguard disabled features", dpm.getKeyguardDisabledFeatures(null), 0);
         List<ComponentName> admins = dpm.getActiveAdmins();
-        // DevicePolicyManagerService: an empty list without the device admin feature, null with it and no admin
-        boolean feature = c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_DEVICE_ADMIN);
-        check("dpm active admins", admins == null ? "null" : admins.toString(), feature ? "null" : "[]");
+        // DevicePolicyManagerService.getActiveAdmins: null without an admin, with the device admin feature or without it
+        // (isDeviceAdminFeatureDisabled: the feature check is removed by the build's flag removeDeviceAdminFeatureChecks)
+        check("dpm active admins", admins == null ? "null" : admins.toString(), "null");
         check("dpm admin active", dpm.isAdminActive(me), false);
         check("dpm maximum time to lock", dpm.getMaximumTimeToLock(null), 0L);
         check("dpm lock task permitted", dpm.isLockTaskPermitted(c.getPackageName()), false);
@@ -78,22 +78,28 @@ final class Api {
         check("shortcut disabled dynamic one removed", ids.toString(), "[b]");
         check("shortcut enable", thrown(() -> sm.enableShortcuts(List.of("b"))), "none");
         check("shortcut report used", thrown(() -> sm.reportShortcutUsed("b")), "none");
-        check("shortcut result intent without launcher", sm.createShortcutResultIntent(sm.getDynamicShortcuts().get(0)), null);
-        check("shortcut pin supported", sm.isRequestPinShortcutSupported(), false);
+        // the world's default launcher (the starter, holder of the HOME role) confirms pin requests (the part shortcut)
+        check("shortcut pin supported", sm.isRequestPinShortcutSupported(), true);
+        check("shortcut result intent with that launcher", sm.createShortcutResultIntent(sm.getDynamicShortcuts().get(0)) != null, true);
         sm.removeAllDynamicShortcuts();
     }
 
-    /** a dangerous permission's op noted on itself reaches the app's OnOpNotedCallback (AppOpsService.shouldCollectNotes) */
+    /** an op noted on itself reaches the app's OnOpNotedCallback when it is allowed (AppOpsManager.noteOpNoThrow collects
+     *  MODE_ALLOWED only): VIBRATE is; READ_CONTACTS, a permission the app does not hold, is not (PermissionPolicyService
+     *  keeps the op of a runtime permission that is not granted at MODE_IGNORED) */
     private void appOps() throws InterruptedException {
         AppOpsManager ops = c.getSystemService(AppOpsManager.class);
         CountDownLatch noted = new CountDownLatch(1);
+        java.util.Set<String> all = java.util.concurrent.ConcurrentHashMap.newKeySet();
         ops.setOnOpNotedCallback(c.getMainExecutor(), new AppOpsManager.OnOpNotedCallback() {
             @Override public void onNoted(android.app.SyncNotedAppOp op) { }
-            @Override public void onSelfNoted(android.app.SyncNotedAppOp op) { if (op.getOp().equals(AppOpsManager.OPSTR_READ_CONTACTS)) noted.countDown(); }
+            @Override public void onSelfNoted(android.app.SyncNotedAppOp op) { all.add(op.getOp()); if (op.getOp().equals(AppOpsManager.OPSTR_VIBRATE)) noted.countDown(); }
             @Override public void onAsyncNoted(android.app.AsyncNotedAppOp op) { }
         });
-        ops.noteOpNoThrow(AppOpsManager.OPSTR_READ_CONTACTS, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
+        int contacts = ops.noteOpNoThrow(AppOpsManager.OPSTR_READ_CONTACTS, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
+        ops.noteOpNoThrow(AppOpsManager.OPSTR_VIBRATE, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
         check("appops self noted", noted.await(5, TimeUnit.SECONDS), true);
+        check("appops op of a permission not held", contacts + " noted " + all.contains(AppOpsManager.OPSTR_READ_CONTACTS), AppOpsManager.MODE_IGNORED + " noted false");
         ops.setOnOpNotedCallback(null, null);
     }
 

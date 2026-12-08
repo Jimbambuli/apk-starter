@@ -26,7 +26,7 @@
 // it gets here at the same point, its setresuid: getuid() and geteuid() report the isolated uid (Process.myUid()); its
 // service manager is its own broker socket /dev/socket/isolated/UID (box.sh appzygote; connect() to
 // /dev/socket/rpc_servicemanager goes there: the broker knows the caller by the socket); and Landlock (jni/seal.h) leaves it
-// the device's read-only partitions and no other UNIX socket than that one and logd's, no TCP/UDP, no abstract socket or
+// the device's read-only partitions, its app's code and no other UNIX socket than that one and logd's, no TCP/UDP, no abstract socket or
 // signal outside. Without the kernel's confinement of UNIX sockets (Landlock ABI 9) it could reach its app's broker
 // socket, so it does not run there (it ends before any of its code).
 // The sandbox of the system's packages (AHL_UIDS, box.sh appzygote with AHL_APP_SHARED: one zygote for all of them, as on a
@@ -94,10 +94,13 @@ static int32_t is_isolated(uid_t u) { return u % 100000 >= 90000 && u % 100000 <
 static void isolate(uid_t u) {
     char sock[64];
     snprintf(sock, sizeof(sock), "/dev/socket/isolated/%u", (uint32_t)u);
+    // /data/app: the code of its app, the only one the sandbox shows (box.sh appzygote), as SELinux lets every app domain
+    // read and run apk_data_file (app.te); last in the list, left out where the sandbox has none
     const char* ro[] = {"/system", "/vendor", "/product", "/apex", "/linkerconfig", "/dev/__properties__", "/proc",
-                        "/sys/devices/system/cpu", "/data/resource-cache"};
+                        "/sys/devices/system/cpu", "/data/resource-cache", "/data/app"};
     const char* sockets[] = {sock, "/dev/socket/logdw"};
-    if (seal_landlock_abi() < 9 || seal_landlock(ro, sizeof(ro) / sizeof(ro[0]), NULL, sockets, 2) != 0) {
+    size_t n = sizeof(ro) / sizeof(ro[0]) - (access("/data/app", F_OK) == 0 ? 0 : 1);
+    if (seal_landlock_abi() < 9 || seal_landlock(ro, n, NULL, sockets, 2) != 0) {
         fprintf(stderr, "ahl-appzygote: isolated uid %u: no Landlock confinement of UNIX sockets (ABI %ld < 9) or it failed: ends\n",
                 (uint32_t)u, seal_landlock_abi());
         _exit(127);

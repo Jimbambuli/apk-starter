@@ -77,8 +77,8 @@ public class Starter extends Activity {
                     java.lang.Process p = pb.start();
                     // a refused program waits for its service manager without end (libbinder tries again): ended here
                     boolean ended = p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                    String out = ended ? new String(p.getInputStream().readAllBytes()) : "";
                     if (!ended) p.destroyForcibly();
-                    String out = new String(p.getInputStream().readAllBytes());
                     log("socket uid " + (uid == null ? "own" : uid) + " exit " + (ended ? String.valueOf(p.waitFor()) : "none") + " " + out.replace('\n', ' ').trim());
                     break;
                 }
