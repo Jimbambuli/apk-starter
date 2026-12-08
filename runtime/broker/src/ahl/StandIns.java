@@ -135,7 +135,8 @@ final class StandIns {
     /** installd as far as the services need it (AHL draft 7.2 §4: IInstalld minimal answer, app data without chown). An app's
      *  data of user 0 has one place: AHL_APPS/PKG/ce and de, which its sandbox binds as /data/user/0/PKG and
      *  /data/user_de/0/PKG (box.sh zygote); here those two paths are links to them, so that the services see the app's own
-     *  data. createAppData and createAppDataBatched make the directories, destroyAppData removes them, rmPackageDir removes
+     *  data. createAppData and createAppDataBatched make the directories (and answer their inodes), destroyAppData removes
+     *  them, clearAppData empties them, rmPackageDir removes
      *  a package's code directory under /data/app (installd's checks: validate_apk_path); other users' data stays under
      *  /data, which no app sees. Every other call as a stand-in */
     static final class Installd extends StandIn {
@@ -153,6 +154,25 @@ final class StandIns {
                         if ((fl & 1) != 0) remove(user, pkg, false);   // FLAG_STORAGE_DE
                         if ((fl & 2) != 0) remove(user, pkg, true);    // FLAG_STORAGE_CE
                         D.log("stand-in: installd destroyAppData " + pkg + " user " + user + " flags " + fl);
+                        reply.writeNoException();
+                        return true;
+                    }
+                    case "clearAppData": {
+                        data.enforceInterface("android.os.IInstalld");
+                        data.readString();   // uuid: the internal volume only
+                        String pkg = data.readString();
+                        int user = data.readInt(), fl = data.readInt();
+                        // as InstalldNativeService::clearAppData: the contents of CE and DE, or only their cache or code_cache
+                        // (FLAG_CLEAR_CACHE_ONLY 0x10, FLAG_CLEAR_CODE_CACHE_ONLY 0x20); no shared storage is mounted here
+                        String sub = (fl & 0x10) != 0 ? "cache" : (fl & 0x20) != 0 ? "code_cache" : null;
+                        for (boolean ce : new boolean[] {true, false}) {
+                            if ((fl & (ce ? 2 : 1)) == 0) continue;
+                            java.nio.file.Path d = user == 0 ? shared(pkg, ce) : dir(user, pkg, ce);
+                            if (sub != null) d = d.resolve(sub);
+                            java.io.File[] l = d.toFile().listFiles();
+                            if (l != null) for (java.io.File f : l) deleteTree(f.toPath());
+                        }
+                        D.log("stand-in: installd clearAppData " + pkg + " user " + user + " flags " + fl);
                         reply.writeNoException();
                         return true;
                     }
@@ -185,9 +205,11 @@ final class StandIns {
             for (int i = 0; i < args.length; i++) {
                 String pkg = (String) a.getField("packageName").get(args[i]);
                 int user = a.getField("userId").getInt(args[i]), fl = a.getField("flags").getInt(args[i]);
-                if ((fl & 1) != 0) make(user, pkg, false);   // FLAG_STORAGE_DE
-                if ((fl & 2) != 0) make(user, pkg, true);    // FLAG_STORAGE_CE
                 res[i] = (android.os.Parcelable) r.getConstructor().newInstance();
+                // the inodes of the directories, as installd answers: PackageManager keeps them (a package uninstalled
+                // with DELETE_KEEP_DATA has data while one is not 0, PackageUserState.dataExists)
+                if ((fl & 1) != 0) r.getField("deDataInode").setLong(res[i], make(user, pkg, false));   // FLAG_STORAGE_DE
+                if ((fl & 2) != 0) r.getField("ceDataInode").setLong(res[i], make(user, pkg, true));    // FLAG_STORAGE_CE
             }
             if (SEEN.add("installd/" + m)) D.log("stand-in: installd " + m + " (" + args.length + " packages)");
             reply.writeNoException();
@@ -245,16 +267,22 @@ final class StandIns {
             return java.nio.file.Paths.get("/data/" + (ce ? "user/" : "user_de/") + user + "/" + pkg);
         }
 
-        /** the app's data directory: for user 0 the one its sandbox sees (AHL_APPS/PKG/ce or de) with a link to it at dir */
-        private static void make(int user, String pkg, boolean ce) throws java.io.IOException {
+        /** the app's data directory: for user 0 the one its sandbox sees (AHL_APPS/PKG/ce or de) with a link to it at dir;
+         *  its inode */
+        private static long make(int user, String pkg, boolean ce) throws java.io.IOException {
             java.nio.file.Path d = dir(user, pkg, ce);
-            if (user != 0) { java.nio.file.Files.createDirectories(d); return; }
+            if (user != 0) { java.nio.file.Files.createDirectories(d); return inode(d); }
             java.nio.file.Path real = shared(pkg, ce);
             java.nio.file.Files.createDirectories(real);
-            if (java.nio.file.Files.isSymbolicLink(d)) return;
-            if (java.nio.file.Files.isDirectory(d)) deleteTree(d);   // an empty double of an earlier stand-in: the app never saw it
-            java.nio.file.Files.createDirectories(d.getParent());
-            java.nio.file.Files.createSymbolicLink(d, real);
+            if (!java.nio.file.Files.isSymbolicLink(d)) {
+                if (java.nio.file.Files.isDirectory(d)) deleteTree(d);   // an empty double of an earlier stand-in: the app never saw it
+                java.nio.file.Files.createDirectories(d.getParent());
+                java.nio.file.Files.createSymbolicLink(d, real);
+            }
+            return inode(real);
+        }
+        private static long inode(java.nio.file.Path p) throws java.io.IOException {
+            try { return android.system.Os.stat(p.toString()).st_ino; } catch (android.system.ErrnoException e) { throw new java.io.IOException(p + ": " + e); }
         }
 
         /** the directory of an app's data of user 0 that its sandbox sees (layout.sh: AHL_APPS) */

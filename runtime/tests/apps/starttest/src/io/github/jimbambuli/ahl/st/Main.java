@@ -122,7 +122,7 @@ public class Main extends Activity {
             int id = pi.createSession(p);
             try (android.content.pm.PackageInstaller.Session s = pi.openSession(id)) {
                 String apk = cmd.getStringExtra("apk");
-                try (java.io.InputStream in = new java.io.FileInputStream(new java.io.File(getExternalFilesDir(null), apk != null ? apk : "mod.apk")); java.io.OutputStream o = s.openWrite("base", 0, -1)) { in.transferTo(o); s.fsync(o); }
+                try (java.io.InputStream in = new java.io.FileInputStream(new java.io.File(getFilesDir(), apk != null ? apk : "mod.apk")); java.io.OutputStream o = s.openWrite("base", 0, -1)) { in.transferTo(o); s.fsync(o); }
                 s.commit(android.app.PendingIntent.getBroadcast(this, id, new Intent("io.github.jimbambuli.ahl.st.SESSION").setPackage(getPackageName()),
                         android.app.PendingIntent.FLAG_MUTABLE).getIntentSender());
             }

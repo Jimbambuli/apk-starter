@@ -1,0 +1,18 @@
+// Files of the desktop for an app (AHL draft 7.2 §4): a documents provider of its own package and uid, as AOSP's
+// ExternalStorageProvider is one, so that a Uri grant to an app comes from the provider's owner (UriGrantsManagerService
+// refuses grants issued by the system uid). The broker (ahl.app_config) holds the files the command line opened and
+// grants the app read access to one; this provider serves the documents.
+android_app {
+    name: "AhlDesktopFiles",
+    manifest: "AndroidManifest.xml",
+    srcs: ["src/**/*.java"],
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    optimize: {
+        enabled: false,
+    },
+    dex_preopt: {
+        enabled: false,
+    },
+}
