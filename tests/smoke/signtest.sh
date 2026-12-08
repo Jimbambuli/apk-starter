@@ -22,7 +22,8 @@ dump() { $CLI shell dumpsys package $P > $O/dump.txt 2>&1; }
 $CLI --install $SA/st.apk > $O/install.txt 2>&1; A=$(apk)
 chk "installed, its signer recorded" 'grep -qx Success $O/install.txt && [ -n "$A" ] && dump && grep -q "signatures:\[[0-9a-f]\{8\}" $O/dump.txt && grep -q "versionCode=1 " $O/dump.txt'
 again 1; chk "not again while its file stays" 'listed && ! collected'
-chk "no system package is verified again" '! since $SYS $S | grep -q "^.* /\(system\|product\|apex\|vendor\)/.* changed; collecting certs"'
+# (APEXes are left out: the world decompresses them at each start, /system/apex/decompressed, so their files are new each time)
+chk "no system app is verified again" '! since $SYS $S | grep -v "\.apex changed" | grep -q "^.* /\(system\|product\|vendor\)/.* changed; collecting certs"'
 touch $A; again 2; chk "another modification time: verified" 'listed && collected'
 again 3; chk "... once" 'listed && ! collected'
 # what is not what was installed

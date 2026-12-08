@@ -119,6 +119,7 @@ final class Shell {
                     a = rest;
                 }
                 p.setInstallerPackageName("com.android.shell");   // as pm install: the shell's package is the installer
+                p.installFlags |= PackageManager.INSTALL_REPLACE_EXISTING;   // and an installed app is updated (pm install's default)
                 int id = pi.createSession(p);
                 int parts = 1;
                 while (parts < a.length && !a[parts].equals("--")) parts++;
