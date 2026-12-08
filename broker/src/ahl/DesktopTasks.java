@@ -1,7 +1,10 @@
 package ahl;
 
 import android.app.ActivityManager;
+import android.app.ActivityTaskManager;
+import android.app.WindowConfiguration;
 import android.content.ComponentName;
+import android.graphics.Rect;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
@@ -16,12 +19,15 @@ import java.nio.charset.StandardCharsets;
  * composer, a HAL process) shows every task SurfaceFlinger names in its layers (the task id WMS sets on a task's surface,
  * frameworks-native-0022) as an xdg_toplevel and tells this class what the desktop does with the window; this is the part
  * of WMShell's window decoration on a device with a caption: closing the window removes the task
- * (ActivityTaskManagerService.removeTask, as the caption's close button), activating it focuses the task (setFocusedTask);
+ * (ActivityTaskManagerService.removeTask, as the caption's close button), activating it focuses the task (setFocusedTask),
+ * resizing it resizes the task (resizeTask, as the caption's drag); and of WMShell's desktop mode: a new freeform task that
+ * lies on another goes beside it on the display (as large as the desktop's output, the bridge's display), because the bridge
+ * shows each window's part of one composed display;
  * the desktop is right (§9): a task Android brought to the front whose activation the desktop refused gives the focus back
  * to the active one. For a new task's window it names the app: the desktop's app id (the package, in a Flatpak with the
  * launcher's prefix, as the desktop entries name it: DesktopEntries) and the title (the app's label).
- * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "task ID", "close ID", "focus ID", "refused ID ACTIVE"
- * (others are only reported: "gone", "blur", "resize", "shown", "decoration"); out "app ID APPID TITLE".
+ * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "task ID", "close ID", "focus ID", "refused ID ACTIVE",
+ * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE".
  */
 final class DesktopTasks {
     private DesktopTasks() {}
@@ -56,17 +62,20 @@ final class DesktopTasks {
                 long token = Binder.clearCallingIdentity();
                 try {
                     if (w[0].equals("task")) {
+                        place(atm, id);
                         String app = app(atm, ctx, id);
                         if (app != null) out.write(("app " + id + " " + app + "\n").getBytes(StandardCharsets.UTF_8));
                     } else if (w[0].equals("close")) {
                         D.log("desktop tasks: task " + id + " removed: " + atm.removeTask(id));
+                    } else if (w[0].equals("resize") && w.length > 3) {
+                        resize(atm, id, Integer.parseInt(w[2]), Integer.parseInt(w[3]));
                     } else if (w[0].equals("focus")) {
                         atm.setFocusedTask(id);
                     } else if (w[0].equals("refused") && w.length > 2 && w[2].matches("[1-9][0-9]*")) {
                         // the desktop did not activate the task Android brought to the front: the active window keeps the focus
                         atm.setFocusedTask(Integer.parseInt(w[2]));
                     }
-                } catch (RuntimeException e) {
+                } catch (RuntimeException e) {   // NumberFormatException among them
                     D.log("desktop tasks: " + line + ": " + e);
                 } finally {
                     Binder.restoreCallingIdentity(token);
@@ -75,6 +84,46 @@ final class DesktopTasks {
         } catch (java.io.IOException e) {
             D.log("desktop tasks: the Wayland bridge's connection: " + e);
         }
+    }
+
+    private static ActivityManager.RunningTaskInfo info(com.android.server.wm.ActivityTaskManagerService atm, int id) {
+        for (ActivityManager.RunningTaskInfo i : atm.getTasks(Integer.MAX_VALUE)) if (i.taskId == id) return i;
+        return null;
+    }
+
+    private static boolean freeform(ActivityManager.RunningTaskInfo i) {
+        return i != null && i.configuration.windowConfiguration.getWindowingMode() == WindowConfiguration.WINDOWING_MODE_FREEFORM;
+    }
+
+    /** a new freeform task on another visible one goes right of the rightmost of them, if the display has room there */
+    private static void place(com.android.server.wm.ActivityTaskManagerService atm, int id) {
+        ActivityManager.RunningTaskInfo me = info(atm, id);
+        if (!freeform(me)) return;
+        Rect b = me.configuration.windowConfiguration.getBounds(), max = me.configuration.windowConfiguration.getMaxBounds();
+        boolean covered = false;
+        int right = max.left;
+        for (ActivityManager.RunningTaskInfo o : atm.getTasks(Integer.MAX_VALUE)) {
+            if (o.taskId == id || !o.isVisible || !freeform(o)) continue;
+            Rect ob = o.configuration.windowConfiguration.getBounds();
+            covered |= Rect.intersects(ob, b);
+            right = Math.max(right, ob.right);
+        }
+        if (!covered || right + b.width() > max.right) return;
+        Rect to = new Rect(right, b.top, right + b.width(), b.bottom);
+        D.log("desktop tasks: task " + id + " " + b.toShortString() + " beside the others: " + to.toShortString());
+        atm.resizeTask(id, to, ActivityTaskManager.RESIZE_MODE_SYSTEM);
+    }
+
+    /** the desktop's size of the window (W x H) is the task's, at its place on the display, within the display */
+    private static void resize(com.android.server.wm.ActivityTaskManagerService atm, int id, int width, int height) {
+        ActivityManager.RunningTaskInfo me = info(atm, id);
+        if (!freeform(me)) return;
+        Rect b = me.configuration.windowConfiguration.getBounds(), max = me.configuration.windowConfiguration.getMaxBounds();
+        Rect to = new Rect(b.left, b.top, b.left + Math.min(width, max.width()), b.top + Math.min(height, max.height()));
+        to.offset(Math.min(0, max.right - to.right), Math.min(0, max.bottom - to.bottom));
+        if (to.equals(b)) return;
+        D.log("desktop tasks: task " + id + " " + b.toShortString() + " resized: " + to.toShortString());
+        atm.resizeTask(id, to, ActivityTaskManager.RESIZE_MODE_USER);
     }
 
     /** "APPID TITLE" of the task's app (its base activity), or null for a task that is not there (any more) */

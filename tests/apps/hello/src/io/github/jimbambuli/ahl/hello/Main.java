@@ -199,6 +199,7 @@ public class Main extends Activity {
         catch (SecurityException e) { log("provider private: SecurityException"); }
         probeServices();
         probeComponents();
+        log("window " + getWindowManager().getCurrentWindowMetrics().getBounds().toShortString() + " task " + getTaskId());
         log("onResume wall " + System.currentTimeMillis());
         // headless: no window (finished before handleResumeActivity would add it); the process keeps running
         if (getIntent().getBooleanExtra("io.github.jimbambuli.ahl.headless", false)) finish();

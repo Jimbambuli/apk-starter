@@ -34,6 +34,7 @@
 
 #include "Display.h"
 #include "Layer.h"
+#include "Time.h"
 #include "linux-dmabuf-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
@@ -55,6 +56,11 @@ namespace {
 constexpr const char* kAppId = "io.github.Jimbambuli.ApkStarter";
 constexpr int64_t kGoneAfterNs = 500000000;   // a task without layers for this long is gone (not between two of its frames)
 constexpr int32_t kTouch = 1, kKeyboard = 2;   // devices of the EventHub source (vendor/ahl/input/EventHubSource.cpp)
+constexpr int32_t kNoOpWidth = 720, kNoOpHeight = 1280, kNoOpDpi = 320;   // as findNoOpDisplays (DisplayFinder.cpp)
+constexpr uint32_t kNoOpHz = 30;
+
+// the logical size of the desktop's output (init), for the display finder
+std::atomic<int32_t> gOutputWidth{0}, gOutputHeight{0};
 
 struct WireEvent {   // as EventHubSource.cpp reads it
     int64_t when;
@@ -109,6 +115,10 @@ struct WaylandFrameComposer::State {
     wl_seat* seat = nullptr;
     wl_pointer* pointer = nullptr;
     wl_keyboard* keyboard = nullptr;
+    wl_output* output = nullptr;
+    int32_t outputWidth = 0, outputHeight = 0, outputScale = 1;   // its current mode and scale
+    int32_t displayWidth = kNoOpWidth, displayHeight = kNoOpHeight;   // the display (findWaylandDisplays)
+    int32_t touchWidth = kNoOpWidth, touchHeight = kNoOpHeight;   // the touch screen's axes (EventHubSource)
 
     std::mutex mu;   // buffers, tasks, last; the event thread dispatches without it
     std::condition_variable released;
@@ -160,10 +170,11 @@ struct WaylandFrameComposer::State {
             if (t->surface == s) return t.get();
         return nullptr;
     }
-    void touchAt() {
+    void touchAt() {   // display pixels to the touch screen's axes (InputReader maps those onto the display)
         if (pointerTask == nullptr) return;
-        input(kTouch, EV_ABS, ABS_X, pointerTask->x + static_cast<int32_t>(px));
-        input(kTouch, EV_ABS, ABS_Y, pointerTask->y + static_cast<int32_t>(py));
+        const double x = pointerTask->x + px, y = pointerTask->y + py;
+        input(kTouch, EV_ABS, ABS_X, static_cast<int32_t>(x * touchWidth / displayWidth));
+        input(kTouch, EV_ABS, ABS_Y, static_cast<int32_t>(y * touchHeight / displayHeight));
     }
 
     void taskLine(const std::string& line);
@@ -306,6 +317,17 @@ void seatCapabilities(void* data, wl_seat* seat, uint32_t caps) {
 void seatName(void*, wl_seat*, const char*) {}
 const wl_seat_listener kSeat = {seatCapabilities, seatName};
 
+// ---- output: its current mode and scale give the display's size
+
+void outputGeometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {}
+void outputMode(void* data, wl_output*, uint32_t flags, int32_t width, int32_t height, int32_t) {
+    auto* st = static_cast<State*>(data);
+    if (flags & WL_OUTPUT_MODE_CURRENT) st->outputWidth = width, st->outputHeight = height;
+}
+void outputDone(void*, wl_output*) {}
+void outputScale(void* data, wl_output*, int32_t factor) { static_cast<State*>(data)->outputScale = std::max(factor, 1); }
+const wl_output_listener kOutput = {outputGeometry, outputMode, outputDone, outputScale};
+
 // ---- registry
 
 void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32_t version) {
@@ -324,6 +346,9 @@ void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32
         st->decorations = static_cast<zxdg_decoration_manager_v1*>(bind(&zxdg_decoration_manager_v1_interface, 1));
     } else if (!strcmp(iface, xdg_activation_v1_interface.name)) {
         st->activation = static_cast<xdg_activation_v1*>(bind(&xdg_activation_v1_interface, 1));
+    } else if (!strcmp(iface, wl_output_interface.name) && st->output == nullptr) {
+        st->output = static_cast<wl_output*>(bind(&wl_output_interface, 2));
+        wl_output_add_listener(st->output, &kOutput, st);
     } else if (!strcmp(iface, wl_seat_interface.name) && st->seat == nullptr) {
         st->seat = static_cast<wl_seat*>(bind(&wl_seat_interface, 5));
         wl_seat_add_listener(st->seat, &kSeat, st);
@@ -545,12 +570,29 @@ HWC3::Error WaylandFrameComposer::init() {
         s.dpy = nullptr;
         return HWC3::Error::None;
     }
-    ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s", s.decorations ? "yes" : "no",
-          s.activation ? "yes" : "no", s.seat ? "yes" : "no");
+    if (s.outputWidth > 0 && s.outputHeight > 0)
+        s.displayWidth = s.outputWidth / s.outputScale, s.displayHeight = s.outputHeight / s.outputScale;
+    gOutputWidth = s.displayWidth, gOutputHeight = s.displayHeight;
+    s.touchWidth = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_width", kNoOpWidth);
+    s.touchHeight = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_height", kNoOpHeight);
+    ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s; output %dx%d scale %d: display %dx%d",
+          s.decorations ? "yes" : "no", s.activation ? "yes" : "no", s.seat ? "yes" : "no", s.outputWidth, s.outputHeight,
+          s.outputScale, s.displayWidth, s.displayHeight);
     s.tasksPath = ::android::base::GetProperty("ro.vendor.hwcomposer.wayland.tasks", "/dev/socket/desktop/tasks");
     s.inputPath = ::android::base::GetProperty("ro.input.event_hub_socket", "/dev/socket/desktop/input");
     if (pipe2(s.wake, O_CLOEXEC | O_NONBLOCK) != 0) return HWC3::Error::NoResources;
     s.thread = std::thread([&s] { s.loop(); });
+    return HWC3::Error::None;
+}
+
+HWC3::Error findWaylandDisplays(std::vector<DisplayMultiConfigs>* outDisplays) {
+    const int32_t w = gOutputWidth > 0 ? gOutputWidth.load() : kNoOpWidth, h = gOutputHeight > 0 ? gOutputHeight.load() : kNoOpHeight;
+    outDisplays->push_back(DisplayMultiConfigs{
+        .displayId = 0,
+        .activeConfigId = 0,
+        .configs = {DisplayConfig(0, w, h, kNoOpDpi, kNoOpDpi, HertzToPeriodNanos(kNoOpHz))},
+    });
+    ALOGI("hwc3-wayland: display %dx%d", w, h);
     return HWC3::Error::None;
 }
 

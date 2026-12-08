@@ -30,6 +30,11 @@ android.test.base.impl android.test.mock.impl android.test.runner.impl
 # (framework-minus-apex-install-dependencies, frameworks/base/Android.bp, as far as their jars and apps are in the world)
 framework-platform-compat-config services-platform-compat-config framework-location-compat-config icu4j-platform-compat-config
 settings-platform-compat-config
+# the VINTF metadata (Build.isBuildConsistent: VintfObject.verifyBuildAtBoot at boot): the framework manifest and matrices of
+# /system, the device manifest and matrix of /vendor (the product's DEVICE_MANIFEST_FILE, DEVICE_MATRIX_FILE)
+system_manifest.xml framework_compatibility_matrix.xml vendor_manifest.xml vendor_compatibility_matrix.xml
+# a desktop device: the PC form factor and freeform window management (the product's PRODUCT_COPY_FILES)
+vendor/etc/permissions/android.software.freeform_window_management.xml vendor/etc/permissions/ahl_desktop.xml
 # init's role (device-world.sh): property area, linker configuration at run time is the built one, the log daemon
 ahl_property_area logd logcat sh toybox
 # the property files init loads; system/... and vendor/... are files of the make part of the build (no module installs them)
