@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files of the desktop for an app: the documents a Uri grant names (DesktopDocuments), read only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.desktopfiles">
+    <application android:label="Desktop files" android:hasCode="true">
+        <provider android:name=".DesktopDocuments" android:authorities="io.github.jimbambuli.apkstarter.desktop.documents"
+            android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+    </application>
+</manifest>

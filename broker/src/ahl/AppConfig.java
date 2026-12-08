@@ -25,10 +25,13 @@ import java.util.concurrent.ConcurrentHashMap;
  *   put PACKAGE {KEY: VALUE, null removes}    once PACKAGE {sdk, debug}: the next start only, the app is stopped
  *   session {id} -> package, label, version, installer of a session that waits for the user's answer
  *   menu PACKAGE {on: boolean}   makes or removes the desktop entry
- *   file PACKAGE {fd, name} -> uri, type: an open file of the desktop for PACKAGE (not built yet)
+ *   file PACKAGE {fd, name} -> uri, type: an open file of the desktop for PACKAGE: a document of AhlDesktopFiles' provider
+ *   (DESKTOP_FILES), which PACKAGE may read (a Uri grant of the provider's owner, as UriGrantsManagerService has it)
+ * For AhlDesktopFiles' provider only: document ID -> name, type, size;  open ID -> fd (read only)
  */
 final class AppConfig {
     static final String AUTH = "io.github.jimbambuli.apkstarter.config", STARTER = "io.github.jimbambuli.apkstarter";
+    static final String DESKTOP_FILES = "io.github.jimbambuli.ahl.desktopfiles", DOCUMENTS = "io.github.jimbambuli.apkstarter.desktop.documents";
     private static final Path FILE = Paths.get("/data/system/app-config");
     private static Map<String, String> all;
     private static final Map<String, String> ONCE = new ConcurrentHashMap<>();   // "PACKAGE KEY" of the next start
@@ -90,8 +93,60 @@ final class AppConfig {
     }
 
     // ---- the calls: the provider is the system package AhlAppConfig's (aosp/vendor/ahl/appconfig), which hands each call
-    // here with its caller's identity; the packages are the PackageManager's. "file" (a file of the desktop for the app)
-    // is not built yet.
+    // here with its caller's identity; the packages are the PackageManager's. AhlDesktopFiles' provider calls directly.
+
+    /** a file of the desktop the command line opened: kept open while the broker runs, the app reads it through the
+     *  documents provider (a new open file each time: /proc/self/fd) */
+    private static final class Doc {
+        final android.os.ParcelFileDescriptor fd; final String name, type;
+        Doc(android.os.ParcelFileDescriptor fd, String name, String type) { this.fd = fd; this.name = name; this.type = type; }
+    }
+    private static final Map<String, Doc> DOCS = new ConcurrentHashMap<>();
+    private static final java.util.concurrent.atomic.AtomicInteger DOC_IDS = new java.util.concurrent.atomic.AtomicInteger();
+    private static android.os.IBinder grants;   // the owner of the grants of these files (UriGrantsManagerInternal)
+
+    private static Bundle file(android.content.pm.PackageManager pm, String pkg, Bundle x) {
+        android.os.ParcelFileDescriptor fd = x == null ? null : x.getParcelable("fd", android.os.ParcelFileDescriptor.class);
+        String name = x == null ? null : x.getString("name");
+        if (fd == null || name == null) throw new IllegalArgumentException("file: fd and name");
+        int dot = name.lastIndexOf('.');
+        String type = dot < 0 ? null : android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT));
+        if (type == null) type = "application/octet-stream";
+        String id = "f:" + DOC_IDS.incrementAndGet();
+        DOCS.put(id, new Doc(fd, name, type));
+        android.net.Uri u = android.provider.DocumentsContract.buildDocumentUri(DOCUMENTS, id);
+        android.content.pm.ApplicationInfo f = info(pm, DESKTOP_FILES);
+        if (f == null) throw new IllegalStateException("no " + DESKTOP_FILES + " in the device world");
+        try {
+            synchronized (DOCS) {
+                if (grants == null) grants = com.android.server.LocalServices.getService(com.android.server.uri.UriGrantsManagerInternal.class)
+                        .newUriPermissionOwner("desktop files");
+            }
+            // on behalf of the provider's package: the system's own uid may not issue a grant (checkGrantUriPermissionUnlocked)
+            android.app.UriGrantsManager.getService().grantUriPermissionFromOwner(grants, f.uid, pkg, u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    android.os.UserHandle.USER_SYSTEM, android.os.UserHandle.USER_SYSTEM);
+        } catch (android.os.RemoteException e) { throw e.rethrowAsRuntimeException(); }
+        Bundle r = new Bundle();
+        r.putString("uri", u.toString());
+        r.putString("type", type);
+        return r;
+    }
+
+    /** document and open: for the provider's package only */
+    private static Bundle document(String method, String id) {
+        Doc d = id == null ? null : DOCS.get(id);
+        if (d == null) return null;
+        Bundle r = new Bundle();
+        if (method.equals("open")) {
+            try { r.putParcelable("fd", android.os.ParcelFileDescriptor.open(new java.io.File("/proc/self/fd/" + d.fd.getFd()), android.os.ParcelFileDescriptor.MODE_READ_ONLY)); }
+            catch (java.io.FileNotFoundException e) { return null; }
+        } else {
+            r.putString("name", d.name);
+            r.putString("type", d.type);
+            r.putLong("size", d.fd.getStatSize());
+        }
+        return r;
+    }
 
     /** ahl.app_config: method, argument and extras in; the result Bundle or the exception out. */
     static final class Service extends Binder {
@@ -113,14 +168,19 @@ final class AppConfig {
         android.content.pm.PackageManager pm = SystemServices.ctx.getPackageManager();
         long id = Binder.clearCallingIdentity();
         try {
+            if (method.equals("document") || method.equals("open")) {
+                android.content.pm.ApplicationInfo f = info(pm, DESKTOP_FILES);
+                if (f == null || f.uid != uid) throw new SecurityException("uid " + uid + ": only for " + DESKTOP_FILES);
+                return document(method, pkg);
+            }
             if (uid != android.os.Process.SHELL_UID) {
                 android.content.pm.ApplicationInfo s = info(pm, STARTER);
                 if (s == null || s.uid != uid || !s.isPrivilegedApp()) throw new SecurityException("uid " + uid + ": only for the starter");
             }
             if (method.equals("session")) return asked(pm, x == null ? -1 : x.getInt("id"));
-            if (method.equals("file")) throw new UnsupportedOperationException(method + ": not built yet");
             android.content.pm.ApplicationInfo a = info(pm, pkg);
             if (a == null) throw new IllegalArgumentException("not installed: " + pkg);
+            if (method.equals("file")) return file(pm, pkg, x);
             switch (method) {
                 case "get": {
                     Bundle r = new Bundle();

@@ -113,8 +113,9 @@ final class SystemZygote {
             }
             android.content.pm.ApplicationInfo ai = SystemServices.ctx.getPackageManager().getApplicationInfo(pkg, 0);
             boolean installed = ai.sourceDir != null && ai.sourceDir.startsWith("/data/app/");
-            // the starter app is a privileged app of /product (device-world.sh) with a sandbox of its own, as an installed app
-            if (!installed && !pkg.equals(webViewProvider()) && !pkg.equals(AppConfig.STARTER)) {
+            // the starter app is a privileged app of /product (device-world.sh) with a sandbox of its own, as an installed app;
+            // so is AhlDesktopFiles (the documents provider of the desktop's files, a package of its own as the owner of their grants)
+            if (!installed && !pkg.equals(webViewProvider()) && !pkg.equals(AppConfig.STARTER) && !pkg.equals(AppConfig.DESKTOP_FILES)) {
                 if (nice != null && nice.startsWith("WebViewLoader-")) relroRefused(nice);
                 D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: no app of its own (" + ai.sourceDir + ")");
                 return -1;
