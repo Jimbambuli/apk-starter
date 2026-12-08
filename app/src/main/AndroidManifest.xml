@@ -39,9 +39,12 @@
         android:theme="@style/Theme.Starter">
         <!-- resizing between phone and desktop width only re-lays out (SlidingPaneLayout), so install results that
              arrive while the system's confirmation is open are not lost to a recreated activity -->
+        <!-- directBootAware: ActivityManagerService starts the home activity when the system is ready, before the user is
+             unlocked; PackageManager resolves only direct boot aware components then -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:directBootAware="true"
             android:launchMode="singleTask"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|navigation">
             <intent-filter>
