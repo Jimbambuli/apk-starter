@@ -299,6 +299,17 @@ private:
             if (work) work->worklets.front()->output.configUpdate.push_back(C2Param::Copy(pixelFormat));
             mHalPixelFormat = format;
         }
+        if (!mPoolLogged) {
+            // where the pictures go: with an output surface the pool's blocks are the surface's buffers (BUFFERQUEUE or
+            // IGBA), which the helper writes on the GPU and the consumer gets as they are
+            mPoolLogged = true;
+            const C2Allocator::id_t id = pool->getAllocatorId();
+            ALOGI("output pool %llu: allocator %u (%s)", static_cast<unsigned long long>(pool->getLocalId()), id,
+                  id == C2PlatformAllocatorStore::BUFFERQUEUE ? "bufferqueue"
+                  : id == C2PlatformAllocatorStore::IGBA      ? "igba"
+                  : id == C2PlatformAllocatorStore::GRALLOC   ? "gralloc"
+                                                              : "other");
+        }
         std::shared_ptr<C2GraphicBlock> block;
         const C2MemoryUsage usage = {C2MemoryUsage::CPU_READ, C2MemoryUsage::CPU_WRITE};
         c2_status_t err = pool->fetchGraphicBlock(mWidth, mHeight, format, usage, &block);
@@ -350,6 +361,7 @@ private:
     std::unique_ptr<VaapiSession> mSession;
     std::shared_ptr<C2StreamPixelFormatInfo::output> mPixelFormatInfo;
     bool mP010 = false;
+    bool mPoolLogged = false;
     uint32_t mHalPixelFormat = HAL_PIXEL_FORMAT_YCBCR_420_888;
     bool mSignalledError = false;
     uint32_t mWidth = 0, mHeight = 0;

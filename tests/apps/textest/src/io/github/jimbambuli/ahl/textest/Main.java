@@ -22,7 +22,7 @@ import java.util.concurrent.*;
  * Each check logs "TEX ok NAME ..." or "TEX FAIL NAME ...". The pattern is red, green / blue, white ("RGBW").
  */
 public class Main extends Activity {
-    static final String MEDIA = "/storage/emulated/0/Android/media/io.github.jimbambuli.ahl.textest/";
+    String MEDIA;   // the test media and the encoder's clip: the app's own storage (getFilesDir)
     TextureView tv;
     FrameLayout root;
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -31,6 +31,7 @@ public class Main extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        MEDIA = getFilesDir() + "/";
         root = new FrameLayout(this);
         setContentView(root);
         bg.start();
@@ -54,7 +55,7 @@ public class Main extends Activity {
 
     void all() {
         String[] mode = {""};
-        try (BufferedReader r = new BufferedReader(new FileReader(new File(getExternalFilesDir(null), "mode")))) { mode[0] = r.readLine(); } catch (IOException e) { }
+        try (BufferedReader r = new BufferedReader(new FileReader(new File(MEDIA + "mode")))) { mode[0] = r.readLine(); } catch (IOException e) { }
         if (mode[0].equals("perf")) { perf(); log("done"); return; }
         check("canvas", this::canvas);
         check("hwcanvas", this::hwCanvas);
@@ -68,8 +69,10 @@ public class Main extends Activity {
         check("single", this::single);
         check("reader", this::reader);
         check("encoder", this::encoder);
-        check("camera2", this::camera2);
-        check("camera1", this::camera1);
+        if (cameras()) {
+            check("camera2", this::camera2);
+            check("camera1", this::camera1);
+        } else log("not checked camera2 camera1: no camera");
         check("leak", this::leak);
         check("viewleak", this::viewLeak);
         log("done");
@@ -284,6 +287,7 @@ public class Main extends Activity {
             pix = g.read();
             frames++;
         }
+        String name = c.getName();
         c.release();
         x.release();
         expect("picture", "RGBW", pix);
@@ -291,7 +295,7 @@ public class Main extends Activity {
         s.release();
         st.release();
         g.release();
-        return pix + " frames " + frames;
+        return name + " " + pix + " frames " + frames;
     }
 
     // ---- SurfaceTexture with the app's GL
@@ -439,7 +443,7 @@ public class Main extends Activity {
         c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         Surface s = c.createInputSurface();
         c.start();
-        MediaMuxer mux = new MediaMuxer(new File(getExternalFilesDir(null), "gl.mp4").getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        MediaMuxer mux = new MediaMuxer(new File(MEDIA + "gl.mp4").getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
         Gl g = new Gl(s, 0, 0, 0);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int track = -1, out = 0;
@@ -465,6 +469,9 @@ public class Main extends Activity {
     }
 
     // ---- camera
+    boolean cameras() {
+        try { return getSystemService(CameraManager.class).getCameraIdList().length > 0; } catch (Exception e) { return false; }
+    }
     String camera2() throws Exception {
         CameraManager m = getSystemService(CameraManager.class);
         String r = "";
