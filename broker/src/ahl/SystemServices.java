@@ -261,8 +261,9 @@ final class SystemServices {
             // from the start, not only 10 minutes after the unlock (OomAdjuster.shouldKillExcessiveProcesses,
             // ActivityManagerConstants DEFAULT_NO_KILL_CACHED_PROCESSES_POST_BOOT_COMPLETED_DURATION_MILLIS). AOSP has the
             // value as a device config flag only
-            android.provider.DeviceConfig.setProperty(android.provider.DeviceConfig.NAMESPACE_ACTIVITY_MANAGER,
-                    "no_kill_cached_processes_post_boot_completed_duration_millis", "0", false);
+            // (DeviceConfig is a class of the configinfrastructure module, not of the jars the broker is compiled against)
+            call("android.provider.DeviceConfig", "setProperty", new Class<?>[] {String.class, String.class, String.class, boolean.class},
+                    "activity_manager", "no_kill_cached_processes_post_boot_completed_duration_millis", "0", false);
             ams.bootAnimationComplete();
             java.lang.reflect.Method m = com.android.server.am.ActivityManagerService.class.getDeclaredMethod("ensureBootCompleted");
             m.setAccessible(true);
