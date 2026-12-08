@@ -87,14 +87,16 @@ step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.ja
 step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, systemReady of the services
 step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
 #
-# Stand-ins (named gaps, draft 7.1 §4): binders that answer every call without an exception and with zero values, logged once
-# per method; NAME DESCRIPTOR, then why. Those with a class of their own answer some calls (ahl.StandIns).
-standin installd android.os.IInstalld                              no installd: app data without chown (draft 7.1 §4); StandIns.Installd
-standin vold android.os.IVold                                      no vold until CTS asks for it (draft 7.1 §4); StandIns.Vold
-standin android.system.suspend.ISystemSuspend/default android.system.suspend.ISystemSuspend   Android never suspends the computer (draft 7.1 §4 energy)
-standin suspend_control android.system.suspend.ISuspendControlService   as above
-standin suspend_control_internal android.system.suspend.internal.ISuspendControlServiceInternal   as above (PowerManagerService's
+# Stand-ins (named gaps, draft 7.2 §4): NAME DESCRIPTOR zero:METHODS, then why. The methods of zero: (comma-separated, * for
+# all) are answered without an exception and with zero values, every other one with EX_UNSUPPORTED_OPERATION (draft 7.2 §4:
+# what is not implemented fails); each method is logged once. Those with a class of their own answer some calls (ahl.StandIns).
+# The zero lists hold the calls the services make in the smoke runs (broker.log "stand-in: NAME METHOD").
+standin installd android.os.IInstalld zero:invalidateMounts,migrateAppData,fixupAppData,cleanupInvalidPackageDirs,createUserData,setFirstBoot   no installd: app data without chown, in the place the app sees (draft 7.2 §4); StandIns.Installd
+standin vold android.os.IVold zero:setListener,supportsCheckpoint,needsCheckpoint,commitChanges,reset,onUserAdded,onUserStarted,setCeStorageProtection,fixupAppDir,onSecureKeyguardStateChanged   no vold until CTS asks for it (draft 7.1 §4); StandIns.Vold
+standin android.system.suspend.ISystemSuspend/default android.system.suspend.ISystemSuspend zero:*   Android never suspends the computer (draft 7.1 §4 energy)
+standin suspend_control android.system.suspend.ISuspendControlService zero:*   as above
+standin suspend_control_internal android.system.suspend.internal.ISuspendControlServiceInternal zero:*   as above (PowerManagerService's
 #                       enableAutoSuspend waits for it without a time limit, holding its lock)
-standin netd android.net.INetd                                     netd as a minimal answer from NetworkManager (draft 7.1 §4), not built yet
-standin netstats android.net.INetworkStatsService                  NetworkStatsService lives in service-connectivity (C1); StandIns.Netstats
-standin android.service.gatekeeper.IGateKeeperService android.service.gatekeeper.IGateKeeperService   no credential of user 0 (gate Keystore)
+standin netd android.net.INetd zero:*   netd as a minimal answer from NetworkManager (draft 7.1 §4), not built yet
+standin netstats android.net.INetworkStatsService zero:registerUsageCallback,noteUidForeground,notifyNetworkStatus,advisePersistThreshold,setStatsProviderWarningAndLimitAsync   NetworkStatsService lives in service-connectivity (C1); StandIns.Netstats
+standin android.service.gatekeeper.IGateKeeperService android.service.gatekeeper.IGateKeeperService zero:getSecureUserId,clearSecureUserId,reportDeviceSetupComplete   no credential of user 0 (gate Keystore)

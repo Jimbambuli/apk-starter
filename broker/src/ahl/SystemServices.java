@@ -228,7 +228,7 @@ final class SystemServices {
         for (String line : java.nio.file.Files.readAllLines(java.nio.file.Paths.get(list))) {
             String[] w = line.trim().split("\\s+");
             if (w[0].equals("step")) want.add(w[1]);
-            else if (w[0].equals("standin")) Broker.SERVICES.put(w[1], StandIns.of(w[1], w[2]));
+            else if (w[0].equals("standin")) Broker.SERVICES.put(w[1], StandIns.of(w[1], w[2], StandIns.zero(w[3])));
             else if (w[0].equals("native")) Hals.startNative(w[1]);
         }
         // as ZygoteInit.prefetchStandaloneSystemServerJars before SystemServer.main: the class loaders of the standalone system
