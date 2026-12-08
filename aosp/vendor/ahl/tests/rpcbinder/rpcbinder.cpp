@@ -22,7 +22,7 @@
  *     session: the call is refused, as from a proxy that marks its Parcel;
  *   - without objects, when it has the kernel's format (made before the process knew that it has no kernel binder).
  * A Parcel of the kernel's format with objects is refused, as it was. And what the writing again costs: the time of a
- * call whose Parcel is marked for the target against one that is written again.
+ * call whose Parcel is marked for the target against one that is written again (CPU time of the calling thread).
  *
  * without session: a process without the kernel's binder that has no default session (the broker: one session per
  * process of the world) makes its Parcels in the RPC format for no session (aosp/patches/frameworks-native-0028). Such
@@ -57,6 +57,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <time.h>
 #include <unistd.h>
 
 using namespace android;
@@ -338,11 +339,20 @@ bool echo(const sp<IBinder>& service, const sp<IBinder>& proxy) {
             arrived(service, data, true, proxy != nullptr);
 }
 
-// the mean time in ns of a call SET_CALLBACK (with a binder) or COUNT (without); marked: its Parcel is marked for the service
+// this thread's CPU time so far in ns
+int64_t threadCpuNs() {
+    timespec t = {};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<int64_t>(t.tv_sec) * 1000000000 + t.tv_nsec;
+}
+
+// the mean CPU time in ns that the calling thread spends on a call SET_CALLBACK (with a binder) or COUNT (without), from
+// the making of its Parcel to the reply (what the machine does besides does not count); marked: the Parcel is marked for
+// the service
 int64_t callNs(const sp<IBinder>& service, bool marked, bool withBinder) {
     constexpr int32_t kCalls = 2000;
     const sp<IBinder> local = sp<BBinder>::make();
-    const auto t = std::chrono::steady_clock::now();
+    const int64_t t = threadCpuNs();
     for (int32_t i = 0; i < kCalls; ++i) {
         Parcel data, reply;
         if (marked) data.markForBinder(service);
@@ -353,7 +363,7 @@ int64_t callNs(const sp<IBinder>& service, bool marked, bool withBinder) {
         }
         if (service->transact(withBinder ? SET_CALLBACK : COUNT, data, &reply) != OK) return -1;
     }
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t).count() / kCalls;
+    return (threadCpuNs() - t) / kCalls;
 }
 
 // early, earlyObjects: ECHO's Parcels in the kernel's format, without and with objects
@@ -376,7 +386,7 @@ bool handWritten(const std::string& dir, const Parcel& early, const Parcel& earl
            "objects: %s\n",
            own ? "arrived" : "failed", other ? "arrived" : "failed", refused ? "refused" : "not refused",
            kernelPlain ? "arrived" : "failed", kernelObjectsRefused ? "refused" : "not refused");
-    printf("rpcbinder cost: ns per call, Parcel marked / made for another session: with a binder %lld / %lld\n",
+    printf("rpcbinder cost: the caller's CPU time in ns per call, Parcel marked / made for another session: with a binder %lld / %lld\n",
            static_cast<long long>(binderMarked), static_cast<long long>(binderOther));
     return own && other && refused && kernelPlain && kernelObjectsRefused && binderMarked > 0 && binderOther > 0;
 }
@@ -427,7 +437,7 @@ bool withoutSession(const std::string& dir) {
            readBack ? "as written" : "failed", first ? "arrived" : "failed", second ? "arrived" : "failed",
            again ? "arrived" : "failed", afterAppend ? "arrived" : "failed", own ? "arrived" : "failed",
            refused ? "refused" : "not refused", reaches ? "the target reaches that session's service" : "failed");
-    printf("rpcbinder cost: ns per call, Parcel marked / of no session: without objects %lld / %lld, with a binder %lld / %lld\n",
+    printf("rpcbinder cost: the caller's CPU time in ns per call, Parcel marked / of no session: without objects %lld / %lld, with a binder %lld / %lld\n",
            static_cast<long long>(plainMarked), static_cast<long long>(plainNone), static_cast<long long>(binderMarked),
            static_cast<long long>(binderNone));
     return readBack && first && second && again && afterAppend && own && refused && reaches && plainMarked > 0 &&
