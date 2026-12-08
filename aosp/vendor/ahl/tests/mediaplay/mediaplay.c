@@ -76,6 +76,7 @@ static int64_t decode(int fd, off64_t size, size_t track, FILE* video, struct pc
     while (!output_done && now_us() - t0 < 30000000) {
         if (!input_done) {
             const ssize_t i = AMediaCodec_dequeueInputBuffer(codec, 10000);
+            if (i < AMEDIACODEC_INFO_TRY_AGAIN_LATER) { printf("mediaplay: %s: dequeueInputBuffer error %zd\n", name, i); break; }
             if (i >= 0) {
                 size_t cap = 0;
                 uint8_t* b = AMediaCodec_getInputBuffer(codec, (size_t)i, &cap);
@@ -91,6 +92,7 @@ static int64_t decode(int fd, off64_t size, size_t track, FILE* video, struct pc
         }
         AMediaCodecBufferInfo info;
         const ssize_t o = AMediaCodec_dequeueOutputBuffer(codec, &info, 10000);
+        if (o < AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) { printf("mediaplay: %s: dequeueOutputBuffer error %zd\n", name, o); break; }
         if (o == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
             AMediaFormat_delete(out);
             out = AMediaCodec_getOutputFormat(codec);

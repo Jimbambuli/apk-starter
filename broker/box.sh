@@ -82,7 +82,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     # keystore2's get_hidl_instances dereferences it); nothing opens it
     [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder)
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
-    else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
+    else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --dev-bind-try /dev/dma_heap /dev/dma_heap --unshare-user --uid $uid --gid $uid); fi
     exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --no-network --forward-fd=200)
