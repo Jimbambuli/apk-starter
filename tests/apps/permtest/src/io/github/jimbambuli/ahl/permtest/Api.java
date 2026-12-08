@@ -84,23 +84,19 @@ final class Api {
         sm.removeAllDynamicShortcuts();
     }
 
-    private static final String VIBRATE = "android:vibrate";   // AppOpsManager.OPSTR_VIBRATE, not in the SDK
-    /** an op noted on itself reaches the app's OnOpNotedCallback when it is allowed (AppOpsManager.noteOpNoThrow collects
-     *  MODE_ALLOWED only): VIBRATE is; READ_CONTACTS, a permission the app does not hold, is not (PermissionPolicyService
-     *  keeps the op of a runtime permission that is not granted at MODE_IGNORED) */
+    /** An op noted on itself reaches the app's OnOpNotedCallback only for the op of a dangerous permission
+     *  (AppOpsService.shouldCollectNotes) and only when it is allowed (AppOpsManager.noteOpNoThrow collects MODE_ALLOWED).
+     *  READ_CONTACTS, a permission the app does not hold: PermissionPolicyService keeps its op at MODE_IGNORED, no note. */
     private void appOps() throws InterruptedException {
         AppOpsManager ops = c.getSystemService(AppOpsManager.class);
         CountDownLatch noted = new CountDownLatch(1);
-        java.util.Set<String> all = java.util.concurrent.ConcurrentHashMap.newKeySet();
         ops.setOnOpNotedCallback(c.getMainExecutor(), new AppOpsManager.OnOpNotedCallback() {
             @Override public void onNoted(android.app.SyncNotedAppOp op) { }
-            @Override public void onSelfNoted(android.app.SyncNotedAppOp op) { all.add(op.getOp()); if (op.getOp().equals(VIBRATE)) noted.countDown(); }
+            @Override public void onSelfNoted(android.app.SyncNotedAppOp op) { if (op.getOp().equals(AppOpsManager.OPSTR_READ_CONTACTS)) noted.countDown(); }
             @Override public void onAsyncNoted(android.app.AsyncNotedAppOp op) { }
         });
-        int contacts = ops.noteOpNoThrow(AppOpsManager.OPSTR_READ_CONTACTS, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
-        ops.noteOpNoThrow(VIBRATE, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
-        check("appops self noted", noted.await(5, TimeUnit.SECONDS), true);
-        check("appops op of a permission not held", contacts + " noted " + all.contains(AppOpsManager.OPSTR_READ_CONTACTS), AppOpsManager.MODE_IGNORED + " noted false");
+        int mode = ops.noteOpNoThrow(AppOpsManager.OPSTR_READ_CONTACTS, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
+        check("appops op of a permission not held", mode + " noted " + noted.await(2, TimeUnit.SECONDS), AppOpsManager.MODE_IGNORED + " noted false");
         ops.setOnOpNotedCallback(null, null);
     }
 
