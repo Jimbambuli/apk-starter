@@ -4,7 +4,7 @@ frameworks/base frameworks-base-0013-attribution-source-pid-namespace.diff
 frameworks/base frameworks-base-0015-debug-vmap-stack-without-kernel-config.diff
 frameworks/base frameworks-base-0016-vintf-boot-check-without-runtime-info.diff
 frameworks/base frameworks-base-0017-child-zygote-filesystem-socket.diff
-frameworks/base frameworks-base-0018-own-pid-named-from-another-pid-namespace.diff
+frameworks/base frameworks-base-0018-own-pid-with-own-uid.diff
 frameworks/base frameworks-base-0019-access-state-written-at-shutdown.diff
 frameworks/native frameworks-native-0001-rpc-binder.diff
 frameworks/native frameworks-native-0006-rpc-append-fd-index.diff

@@ -108,9 +108,10 @@ SN=$(new $SL)
 n=$(new $BL); $CLI shell revoke $P android.permission.CAMERA
 chk "a revoked permission ends the process" 'swait $BL $n "process $P pid .* ended" 10; sleep 1; n=$(new $L); $CLI $P > /dev/null; swait $L $n "ST create .*camera false" 15; ! since $SL $SN | grep -q "ST ended"'
 # an app's pid is one of its own pid namespace: with the number the system's process has in its own, the app is not the system
-# (ActivityManagerService grants its own pid every permission and every URI; the app's process gets that number sooner or later)
+# (ActivityManagerService grants its own pid every permission and every URI; the app's process gets that number sooner or later);
+# the same asked through a service that asks with its own identity (media session: is that pid trusted)
 SP=$(grep -a ' I ActivityManager: ' $AHL_HOME/log/system.log | tail -1 | awk '{print $3}'); n=$(new $L); $CLI $P -- --es cmd perm --ei pid $SP > /dev/null
-chk "the system's pid named by an app is not the system" 'swait $L $n "ST perm pid $SP camera false uri false" 10'
+chk "the system's pid named by an app is not the system" 'swait $L $n "ST perm pid $SP camera false uri false trusted false" 10'
 $CLI shell grant $P android.permission.CAMERA
 n=$(new $BL); $CLI clear $P > $O/clear.txt
 chk "clear: data, permission decisions; the process ended" 'grep -qx Success $O/clear.txt && n2=$(new $L) && $CLI $P > /dev/null && swait $L $n2 "ST create .*marker false .*camera false" 15'
