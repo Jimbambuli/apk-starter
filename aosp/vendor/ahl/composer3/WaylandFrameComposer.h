@@ -40,8 +40,9 @@ class WaylandFrameComposer : public FrameComposer {
     std::unique_ptr<State> mState;
 };
 
-// The display of the Wayland bridge: one, the logical size of the desktop's (first) output as init() found it, with the
-// density and refresh rate of the no-op display (density per output: not yet); without a desktop the no-op display's size.
+// The display of the Wayland bridge: one, the logical size and the refresh rate of the desktop's (first) output as init()
+// found it, with the density of the no-op display (density per output: not yet); without a desktop the no-op display's
+// size and rate. Its vsyncs follow the output a window is shown on (wp_presentation, Display::setVsyncTimeline).
 HWC3::Error findWaylandDisplays(std::vector<DisplayMultiConfigs>* outDisplays);
 
 }  // namespace aidl::android::hardware::graphics::composer3::impl
