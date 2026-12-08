@@ -11,9 +11,10 @@
 #    c2.android.aac.decoder), AAudio plays the sound through audioserver;
 #  - all 90 video frames decoded, bit-exact against the host's ffmpeg (SHA-256 of the I420 frames), the frames' count and
 #    decoding time in the summary;
-#  - open (reported, not checked): the sound. media.swcodec's AAC decoder gets no output block from the pool it makes for
-#    the app ("failed to fetch a linear block (14)", C2_CORRUPTED from C2PooledBlockPool, with gralloc BLOB buffers and with
-#    a DMA-BUF heap alike); the summary has what the program got and the recording's peak frequencies;
+#  - the sound: AOSP's AAC decoder (in media.swcodec, its output blocks from the bufferpool media.swcodec makes for the app)
+#    decodes the whole track; its PCM is the same as ffmpeg's with the same decoder library (libfdk_aac) up to the last
+#    AAC frame; the app's AAudio stream reaches the private PipeWire on the app's own node
+#    (android.app.UID, as part devaudio) and the recording of the sink has 440 Hz at a level above silence;
 #  - every process ends with the broker.
 # usage: media2.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker; DV=$(readlink -f $T/device)
@@ -78,6 +79,21 @@ for k, c in enumerate(sec):   # RMS and the strongest of 200..2000 Hz (DFT in 20
     best = max(range(200, 2001, 20), key=lambda f: abs(sum(c[j] * cmath.exp(-2j * math.pi * f * j / r) for j in range(0, r, 8))))
     print('second', k, 'rms', int(rms), 'peak frequency', best if rms > 20 else '-')
 PY
+# the decoder's PCM against ffmpeg's with the same decoder library (libfdk_aac): both start after the encoder delay; they are
+# compared up to the track's last AAC frame (1024 PCM frames), whose end each decoder makes in its own way
+ffmpeg -hide_banner -loglevel error -c:a libfdk_aac -i $O/a.mp4 -map 0:a:0 -f s16le $O/ref.s16
+python3 -I - $O/play/audio.s16 $O/ref.s16 > $O/pcm.txt <<'PY'
+import sys, hashlib
+try:
+    got = open(sys.argv[1], 'rb').read()
+except OSError:
+    print('pcm none'); sys.exit()
+ref = open(sys.argv[2], 'rb').read(); n = max(len(ref) - 1024 * 4, 0)   # 2 channels of 16 bit
+same = next((i for i in range(0, n, 4) if got[i:i + 4] != ref[i:i + 4]), n) // 4
+h = lambda b: hashlib.sha256(b).hexdigest()[:16]
+print('pcm %s: the first %d of %d frames equal (SHA-256 %s / %s); decoder %d frames, ffmpeg %d'
+      % ('same' if same == n // 4 and n > 0 else 'differs', same, n // 4, h(got[:n]), h(ref[:n]), len(got) // 4, len(ref) // 4))
+PY
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 GOT=$(sha256sum < $O/play/video.i420 2>/dev/null | cut -c1-64)
@@ -88,8 +104,12 @@ chk "the app is installed and started through PMS and AMS" "grep -q '^Success' $
 chk "the app's MediaExtractor finds both tracks (in mediaextractor)" "grep -q 'track 0 .*video/avc' $O/mediaplay.txt && grep -q 'track 1 .*audio/mp4a-latm' $O/mediaplay.txt"
 chk "AOSP's software H.264 decoder decodes all 90 frames in the app's process" "grep -q 'mediaplay: c2.android.avc.decoder video/avc: 90 frames in' $O/mediaplay.txt"
 chk "the frames are bit-exact (SHA-256 of the I420 frames as ffmpeg decodes them)" "[ -n '$REF' ] && [ '$GOT' = '$REF' ]"
-# open: the sound (see above), what there is of it
-echo "open the sound: $(grep -h -E 'aac.decoder|frames played' $O/mediaplay.txt | tr '\n' ' ')seconds with 440 Hz: $(grep -c 'peak frequency 440$' $O/freq.txt)" >> $O/summary.txt
+chk "AOSP's software AAC decoder decodes the whole track in the app's process" "grep -q 'mediaplay: c2.android.aac.decoder audio/mp4a-latm: [0-9]* audio frames in [0-9]* ms (first after [0-9]* ms)$' $O/mediaplay.txt"
+chk "the PCM is the same as ffmpeg's with libfdk_aac (up to the last AAC frame)" "grep -q '^pcm same' $O/pcm.txt"
+chk "the app plays it through AAudio without underruns" "grep -q 'mediaplay: [0-9]* frames played, 0 underruns' $O/mediaplay.txt"
+chk "the app's stream is on its own PipeWire node" "grep -q 'android.app.$U' $O/nodes.txt"
+chk "the sink's recording has 440 Hz above silence in at least two seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 2 ]"
+cat $O/pcm.txt >> $O/summary.txt; grep -h 'frames played' $O/mediaplay.txt >> $O/summary.txt; grep '^second' $O/freq.txt >> $O/summary.txt
 echo "reference $REF decoded ${GOT:-none}" >> $O/summary.txt
 grep 'mediaplay: c2' $O/mediaplay.txt >> $O/summary.txt
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
