@@ -2,6 +2,8 @@
 // interface pipewire.h there). The HAL's worker thread moves data through a ring buffer; PipeWire's process callback
 // (its real-time thread) takes it out or puts it in, so the sound server's clock paces the HAL as an ALSA device's would.
 #include <errno.h>
+#include <pthread.h>
+#include <pipewire/extensions/metadata.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/utils/ringbuffer.h>
@@ -90,10 +92,108 @@ EXPORT void ahl_pw_close(ahl_pw_stream* s) {
     free(s);
 }
 
+static void init_pipewire(void) {
+    pw_init(NULL, NULL);
+}
+
+static void init_once(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, init_pipewire);
+}
+
+// ---- the graph's period: the sound server's settings (metadata "settings": clock.quantum and clock.rate, or their forced values)
+struct settings {
+    struct pw_main_loop* loop;
+    struct pw_core* core;
+    struct pw_registry* registry;
+    struct pw_metadata* metadata;
+    struct spa_hook core_listener, registry_listener, metadata_listener;
+    int32_t seq;
+    uint32_t quantum, force_quantum, rate, force_rate;
+};
+
+static int on_setting(void* d, uint32_t subject, const char* key, const char* type, const char* value) {
+    struct settings* q = d;
+    (void)type;
+    if (subject != PW_ID_CORE || key == NULL || value == NULL) return 0;
+    const uint32_t v = (uint32_t)strtoul(value, NULL, 10);
+    if (strcmp(key, "clock.quantum") == 0) q->quantum = v;
+    else if (strcmp(key, "clock.force-quantum") == 0) q->force_quantum = v;
+    else if (strcmp(key, "clock.rate") == 0) q->rate = v;
+    else if (strcmp(key, "clock.force-rate") == 0) q->force_rate = v;
+    return 0;
+}
+
+static const struct pw_metadata_events SETTINGS_EVENTS = { PW_VERSION_METADATA_EVENTS, .property = on_setting };
+
+static void on_global(void* d, uint32_t id, uint32_t permissions, const char* type, uint32_t version, const struct spa_dict* props) {
+    struct settings* q = d;
+    (void)permissions; (void)version;
+    if (q->metadata != NULL || strcmp(type, PW_TYPE_INTERFACE_Metadata) != 0) return;
+    const char* name = props != NULL ? spa_dict_lookup(props, PW_KEY_METADATA_NAME) : NULL;
+    if (name == NULL || strcmp(name, "settings") != 0) return;
+    q->metadata = pw_registry_bind(q->registry, id, type, PW_VERSION_METADATA, 0);
+    if (q->metadata == NULL) return;
+    pw_metadata_add_listener(q->metadata, &q->metadata_listener, &SETTINGS_EVENTS, q);
+    q->seq = pw_core_sync(q->core, PW_ID_CORE, q->seq);   // its properties come before this round trip ends
+}
+
+static const struct pw_registry_events REGISTRY_EVENTS = { PW_VERSION_REGISTRY_EVENTS, .global = on_global };
+
+static void on_done(void* d, uint32_t id, int seq) {
+    struct settings* q = d;
+    if (id == PW_ID_CORE && seq == q->seq) pw_main_loop_quit(q->loop);
+}
+
+static void on_core_error(void* d, uint32_t id, int seq, int res, const char* message) {
+    struct settings* q = d;
+    (void)seq; (void)res; (void)message;
+    if (id == PW_ID_CORE) pw_main_loop_quit(q->loop);
+}
+
+static const struct pw_core_events CORE_EVENTS = { PW_VERSION_CORE_EVENTS, .done = on_done, .error = on_core_error };
+
+static void on_timeout(void* d, uint64_t expirations) {
+    struct settings* q = d;
+    (void)expirations;
+    pw_main_loop_quit(q->loop);
+}
+
+EXPORT int32_t ahl_pw_period(uint32_t rate, uint32_t* frames) {
+    init_once();
+    struct settings q = { 0 };
+    int32_t r = -ENOMEM;
+    q.loop = pw_main_loop_new(NULL);
+    struct pw_context* context = q.loop != NULL ? pw_context_new(pw_main_loop_get_loop(q.loop), NULL, 0) : NULL;
+    if (context != NULL) q.core = pw_context_connect(context, NULL, 0);
+    if (q.core != NULL) {
+        pw_core_add_listener(q.core, &q.core_listener, &CORE_EVENTS, &q);
+        q.registry = pw_core_get_registry(q.core, PW_VERSION_REGISTRY, 0);
+        pw_registry_add_listener(q.registry, &q.registry_listener, &REGISTRY_EVENTS, &q);
+        q.seq = pw_core_sync(q.core, PW_ID_CORE, 0);
+        // a sound server that does not answer is not waited for: one second, as a stream's transfer gives it
+        struct spa_source* timer = pw_loop_add_timer(pw_main_loop_get_loop(q.loop), on_timeout, &q);
+        struct timespec value = { .tv_sec = 1 };
+        if (timer != NULL) pw_loop_update_timer(pw_main_loop_get_loop(q.loop), timer, &value, NULL, false);
+        pw_main_loop_run(q.loop);
+        if (q.metadata != NULL) pw_proxy_destroy((struct pw_proxy*)q.metadata);
+        pw_proxy_destroy((struct pw_proxy*)q.registry);
+        pw_core_disconnect(q.core);
+        const uint32_t quantum = q.force_quantum != 0 ? q.force_quantum : q.quantum;
+        const uint32_t graph = q.force_rate != 0 ? q.force_rate : q.rate;
+        r = -ENODATA;
+        if (quantum != 0 && graph != 0) { *frames = (uint32_t)(((uint64_t)quantum * rate + graph - 1) / graph); r = 0; }
+    } else if (context != NULL) {
+        r = -ECONNREFUSED;
+    }
+    if (context != NULL) pw_context_destroy(context);
+    if (q.loop != NULL) pw_main_loop_destroy(q.loop);
+    return r;
+}
+
 EXPORT ahl_pw_stream* ahl_pw_open(uint8_t is_input, uint32_t rate, uint32_t channels, uint32_t format,
                                   uint32_t buffer_frames, const char* name, const char* app) {
-    static uint8_t initialized;
-    if (!initialized) { pw_init(NULL, NULL); initialized = 1; }
+    init_once();
     enum spa_audio_format f = spa_format(format);
     if (f == SPA_AUDIO_FORMAT_UNKNOWN || channels == 0 || channels > SPA_AUDIO_MAX_CHANNELS || rate == 0) return NULL;
     struct ahl_pw_stream* s = calloc(1, sizeof(*s));
@@ -182,6 +282,26 @@ EXPORT int64_t ahl_pw_delay(ahl_pw_stream* s) {
     pw_thread_loop_unlock(s->loop);
     int64_t graph = t.rate.denom != 0 ? t.delay * (int64_t)s->rate * t.rate.num / t.rate.denom : 0;
     return SPA_MAX(filled, 0) / (int64_t)s->stride + graph;
+}
+
+EXPORT int32_t ahl_pw_position(ahl_pw_stream* s, int64_t* pending, int64_t* now_ns) {
+    uint32_t index;
+    struct pw_time t = { 0 }, again = { 0 };
+    int32_t filled = 0;
+    // the ring's fill and the graph's time of the same cycle: its process callback runs without the loop's lock
+    pw_thread_loop_lock(s->loop);
+    for (uint8_t i = 0; i < 3; i++) {
+        pw_stream_get_time_n(s->stream, &t, sizeof(t));
+        filled = s->input ? spa_ringbuffer_get_read_index(&s->ring, &index) : spa_ringbuffer_get_write_index(&s->ring, &index);
+        pw_stream_get_time_n(s->stream, &again, sizeof(again));
+        if (again.now == t.now) break;
+    }
+    pw_thread_loop_unlock(s->loop);
+    if (t.now == 0 || t.rate.denom == 0) return -EAGAIN;   // no cycle of the graph yet
+    const int64_t delay = t.delay * (int64_t)s->rate * t.rate.num / t.rate.denom;
+    *pending = SPA_MAX(filled, 0) / (int64_t)s->stride + (int64_t)(t.queued / s->stride) + (int64_t)t.buffered + delay;
+    *now_ns = t.now;
+    return 0;
 }
 
 EXPORT int32_t ahl_pw_set_active(ahl_pw_stream* s, uint8_t active) {

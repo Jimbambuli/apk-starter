@@ -64,6 +64,10 @@ done >> $V/props1.txt
 posix_tag() { local v=${1%%[.@]*}; [ -n "$v" ] && [ "$v" != C ] && [ "$v" != POSIX ] && echo ${v//_/-}; }
 loc=$(posix_tag "${LC_ALL:-${LC_MESSAGES:-$LANG}}") || loc=
 if [ -n "$loc" ]; then for l in ${LANGUAGE//:/ }; do t=$(posix_tag $l) && { loc=$t; break; }; done; echo persist.sys.locale=$loc >> $V/props1.txt; fi
+# the system's time zone is the desktop's (bionic's tzset and AOSP's time zone detector read persist.sys.timezone, which init
+# loads on a device from the persistent properties): an Olson name in TZ, else the zone /etc/localtime links to; none: GMT
+tz=${TZ#:}; [[ $tz = */* && $tz != /* ]] || { tz=$(readlink -f /etc/localtime 2>/dev/null) && tz=${tz#*/zoneinfo/}; } || tz=
+[[ $tz = */* && $tz != /* ]] && echo persist.sys.timezone=$tz >> $V/props1.txt
 # the patch levels the KeyMint HAL reports (on a device: the vendor build.prop and the bootloader's bootconfig): the system's
 { v=$(g ro.build.version.security_patch); [ -n "$(g ro.vendor.build.security_patch)" ] || echo "ro.vendor.build.security_patch=$v"
   [ -n "$(g ro.vendor.boot_security_patch)" ] || echo "ro.vendor.boot_security_patch=$v"; } >> $V/props1.txt
