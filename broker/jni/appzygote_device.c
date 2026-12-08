@@ -66,8 +66,8 @@ static void isolate(uid_t u) {
     snprintf(sock, sizeof(sock), "/dev/socket/isolated/%u", (uint32_t)u);
     const char* ro[] = {"/system", "/vendor", "/product", "/apex", "/linkerconfig", "/dev/__properties__", "/proc",
                         "/sys/devices/system/cpu", "/data/resource-cache"};
-    const char* unix_sockets[] = {sock, "/dev/socket/logdw"};
-    if (seal_landlock_abi() < 9 || seal_landlock(ro, sizeof(ro) / sizeof(ro[0]), NULL, unix_sockets, 2) != 0) {
+    const char* sockets[] = {sock, "/dev/socket/logdw"};
+    if (seal_landlock_abi() < 9 || seal_landlock(ro, sizeof(ro) / sizeof(ro[0]), NULL, sockets, 2) != 0) {
         fprintf(stderr, "ahl-appzygote: isolated uid %u: no Landlock confinement of UNIX sockets (ABI %ld < 9) or it failed: ends\n",
                 (uint32_t)u, seal_landlock_abi());
         _exit(127);
