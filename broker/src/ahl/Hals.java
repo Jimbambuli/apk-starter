@@ -29,7 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Hals {
     static final String DEVICE = System.getenv("AHL_DEVICE_ART") != null ? "" : "/system/device";
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
-    private static final Map<String, Integer> AID = Map.of("system", 1000, "media", 1013, "keystore", 1017, "audioserver", 1041, "artd", 1082, "nobody", 9999);
+    private static final Map<String, Integer> AID = Map.of("system", 1000, "media", 1013, "keystore", 1017, "mediaex", 1040, "audioserver", 1041,
+            "mediacodec", 1046, "artd", 1082, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;
@@ -39,6 +40,7 @@ final class Hals {
         Rc(String name, List<String> argv, int uid) { this.name = name; this.argv = argv; this.uid = uid; }
     }
     private static Set<String> declared;
+    private static Set<String> frameworkDeclared;
     private static List<Rc> services;
     private static boolean propertiesMade = System.getenv("AHL_DEVICE_ART") != null;   // device-ART path: init's role made it (device-world.sh)
     private static final Map<String, List<IServiceCallback>> CALLBACKS = new ConcurrentHashMap<>();
@@ -49,11 +51,21 @@ final class Hals {
         return declared.contains(name);
     }
 
-    /** servicemanager's getDeclaredInstances: the instances of the manifest fragments for the interface */
+    /** servicemanager's isDeclared, which reads the framework's manifest as well as the device's: the framework's fragments
+     *  in system/etc/vintf/manifest declare the services of system processes and APEXes (mediaserver's declares the software
+     *  Codec2 store that media.swcodec of the APEX com.android.media.swcodec serves); they are no HALs this broker starts */
+    static synchronized boolean declaredAnywhere(String name) {
+        if (frameworkDeclared == null) frameworkDeclared = readManifests(new File(DEVICE + "/system/etc/vintf/manifest"));
+        return declared(name) || frameworkDeclared.contains(name);
+    }
+
+    /** servicemanager's getDeclaredInstances: the instances of the manifest fragments for the interface, both manifests */
     static synchronized List<String> declaredInstances(String iface) {
-        declared("");
+        declaredAnywhere("");
+        Set<String> all = new TreeSet<>(declared);
+        all.addAll(frameworkDeclared);
         List<String> r = new ArrayList<>();
-        for (String d : declared) if (d.startsWith(iface + "/")) r.add(d.substring(iface.length() + 1));
+        for (String d : all) if (d.startsWith(iface + "/")) r.add(d.substring(iface.length() + 1));
         return r;
     }
 
@@ -84,16 +96,20 @@ final class Hals {
         }
     }
 
-    /** init's start of a native service of /system/etc/init (class core, e.g. surfaceflinger): its process, before the
-     *  system services that wait for it (AHL draft 7.2 §3: native services unchanged as bionic processes) */
+    /** init's start of a native service of /system/etc/init or of an APEX's etc (init reads both; media.swcodec of the APEX
+     *  com.android.media.swcodec), e.g. surfaceflinger: its process, before the system services that wait for it (AHL draft
+     *  7.2 §3: native services unchanged as bionic processes) */
     static synchronized void startNative(String name) throws java.io.IOException {
-        for (Rc s : readRcFiles(new File(DEVICE + "/system/etc/init"), name)) {
+        List<File> dirs = new ArrayList<>(List.of(new File(DEVICE + "/system/etc/init")));
+        File[] apexes = new File(DEVICE + "/apex").listFiles(File::isDirectory);
+        if (apexes != null) for (File a : apexes) dirs.add(new File(a, "etc"));
+        for (File d : dirs) for (Rc s : readRcFiles(d, name)) {
             try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
             catch (InterruptedException | java.util.concurrent.ExecutionException e) { throw new java.io.IOException("cannot start " + name, e); }
             NATIVE_UIDS.add(s.uid);
             return;
         }
-        throw new java.io.IOException("no init service " + name + " in " + DEVICE + "/system/etc/init");
+        throw new java.io.IOException("no init service " + name + " in " + DEVICE + "/system/etc/init or an APEX's etc");
     }
 
     private static Map<String, Rc> lazy;
