@@ -32,6 +32,19 @@ world_init() {   # TREE OUTDIR [desktop] -- ARGS (the script's, for its new star
   ok=0; : > $O/summary.txt; rm -f $O/done $O/shot-*.png; L=$O/logcat.txt
 }
 
+world_pipewire() {   # a private PipeWire in the test's runtime directory (no device monitors), its default sink a null sink "out";
+  # for the world: world_start --setenv AHL_PIPEWIRE $XDG_RUNTIME_DIR/pipewire-0. It ends in world_stop
+  mkdir -p $XDG_RUNTIME_DIR/pw/wireplumber/wireplumber.conf.d
+  echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
+  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $XDG_RUNTIME_DIR/pw/wireplumber/wireplumber.conf.d/90-ahl.conf
+  export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PULSE_RUNTIME_PATH=$XDG_RUNTIME_DIR/pulse; unset PIPEWIRE_REMOTE
+  pipewire > $O/pipewire.log 2>&1 & PWS=$!
+  for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done
+  XDG_CONFIG_HOME=$XDG_RUNTIME_DIR/pw wireplumber > $O/wireplumber.log 2>&1 & PWS="$PWS $!"; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PWS="$PWS $!"
+  for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
+  pactl load-module module-null-sink sink_name=out rate=48000 channels=2 > /dev/null; pactl set-default-sink out
+}
+
 world_start() {   # [BWRAP-ARGS...]: the world (and the desktop session's KWin); returns when the broker serves
   H=${WH:-$(mktemp -d /tmp/ahl-world.XXXXXX)}   # short: its sockets' paths have at most 108 bytes; WH: the data of a world before (a restart)
   if [ $WMODE = desktop ]; then
@@ -89,6 +102,7 @@ world_stop() {   # the world ends, and with it every process of the test (the de
   touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
   kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
   [ -n "$KP" ] && { kill $KP 2>/dev/null; wait $KP 2>/dev/null; }; rm -f $O/done
+  [ -n "$PWS" ] && { kill $PWS 2>/dev/null; wait $PWS 2>/dev/null; }
   chk "every process ended with the world" "! pgrep -s $BW > /dev/null && { [ -z '$KP' ] || ! kill -0 $KP 2>/dev/null; }"
   mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; [ "$WKEEP" = 1 ] || { findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H; }; WL=$O/log
 }
