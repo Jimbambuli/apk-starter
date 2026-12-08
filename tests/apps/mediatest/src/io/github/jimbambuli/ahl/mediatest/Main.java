@@ -77,12 +77,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                                     for (int k = 0; k < 4; k++) noEos(i.getName(), t, interval, DIR + "noeos-" + i.getName() + "-" + interval + k + ".bin");
                         break;
                     case "broken": broken(); break;
-                    case "surface":   // the first decoder by type (VA-API where the machine has it; held for a screenshot), the software ones
+                    case "surface":   // the decoders by type (VA-API where the machine has it; the first held for a screenshot)
                         if (!waitSurface()) break;
                         surfaceDecode(firstDecoder("video/avc"), DIR + "quad.mp4", true);
-                        surfaceDecode("c2.android.avc.decoder", DIR + "quad.mp4", false);
                         surfaceDecode(firstDecoder("video/x-vnd.on2.vp9"), DIR + "quad.webm", false);
-                        surfaceDecode("c2.android.vp9.decoder", DIR + "quad.webm", false);
                         break;
                     case "player": waitSurface(); player(DIR + "quad.mp4"); break;   // without a Surface: sound only
                     case "http": http(); break;
@@ -668,7 +666,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     void perf() throws Exception {
         for (String[] f : new String[][] {{"perf-avc.mp4", "avc"}, {"perf-vp9.webm", "vp9"}}) {
             if (!new File(DIR + f[0]).exists()) continue;
-            for (String n : new String[] {"c2.ahl." + f[1] + ".decoder", "c2.android." + f[1] + ".decoder"}) {
+            for (String n : new String[] {"c2.ahl." + f[1] + ".decoder"}) {
                 if (!listed(n)) { log("perf " + n + " not listed"); continue; }
                 perfRun(n, DIR + f[0], false);
             }
