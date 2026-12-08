@@ -322,7 +322,7 @@ IN
 
 none() {
   run none "" "" "" <<'IN'
-am "" biocaps,nfcstate,bioprompt,biocredential; has 20 'done biocredential' $L; sleep 1
+am "" biocaps,nfcstate,bioprompt,biocredential; has 20 'done biocredential' $L; has 15 'bio error 12 ' $L   # the prompt's error comes after it was shown (L5-2: not within 1 s)
 IN
   local L=$O/none/log/io.github.jimbambuli.ahl.dev.log
   chk $L 'bio feature false manager true fingerprint false' "no fprintd: no feature"
