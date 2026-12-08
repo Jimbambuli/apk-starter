@@ -27,7 +27,7 @@ PATHS=$PATHS:/product=$(readlink -f $DV/system/product)   # /product's files are
 # the PackageManager scans it with the system's apps, its privileged permissions from its privapp-permissions file. The
 # links name the files by their device path (/system/product), so an app's sandbox (box.sh appzygote) shows this /product too
 cp -rs /system/product/. $V/product/; S=${AHL_STARTER_APK:-$T/starter/apk-starter.apk}
-if [ -f $S ]; then mkdir -p $V/product/priv-app/ApkStarter $V/product/etc/permissions; cp $S $V/product/priv-app/ApkStarter/ApkStarter.apk
+if [ -f $S ]; then mkdir -p $V/product/priv-app/ApkStarter $V/product/etc/permissions; cp -p $S $V/product/priv-app/ApkStarter/ApkStarter.apk   # -p: its time stays (PackageManager takes another time for a changed package and collects its certificates again)
   cp $B/etc/permissions/privapp-permissions-apkstarter.xml $V/product/etc/permissions/; fi
 # init.rc's directories of /data the services expect (post-fs-data: FontManagerService's updatable fonts)
 mkdir -p $AHL_REG $AHL_APPS $AHL_SYS/system $AHL_SYS/tombstones $AHL_SYS/dalvik-cache $AHL_SYS/fonts/files $AHL_SYS/fonts/config $AHL_STORE $AHL_LOG $AHL_RUN/sock $AHL_RUN/shell

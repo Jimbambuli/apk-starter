@@ -2,7 +2,7 @@
 // AHL draft 7.2 §3, §4: one unchanged AOSP zygote per app in the app's sandbox). The sandbox has no capabilities and maps
 // only the app's uid; AOSP's zygote runs as root on a device and specializes a child with calls such a sandbox refuses
 // (com_android_internal_os_Zygote.cpp: UnmountStorageOnInit, SpecializeCommon). Each refused call below is a change the
-// sandbox already made or one without an object here, so it reports success without effect (named deviation, as
+// sandbox already made or one without an object here, so it reports success without effect (NAMED DEVIATION, as
 // libahl_d_prio for the broker):
 //   unshare(CLONE_NEWNS)            the sandbox is a mount namespace of the app already
 //   mount("/", MS_REC|MS_SLAVE)     propagation of that namespace (the sandbox's choice)
@@ -10,19 +10,31 @@
 //   setgroups                       no supplementary groups exist for an app here
 //   setresuid/setresgid             to another uid than the sandbox's only one: the app's uid stays (one app per sandbox)
 //   setpriority                     a refused niceness (RLIMIT_NICE 0) keeps the current one
+//   capset                          capabilities the sandbox has none of (SetInheritable: CAP_SYS_NICE for the gid
+//                                   virtualmachine, com.android.shell; AOSP masks the others itself, CalculateCapabilities)
 //   chown/lchown/fchown             files stay the sandbox's uid's (app_process: /data/dalvik-cache to root)
-// and one view: the credentials of a peer outside the sandbox's pid namespace (SO_PEERCRED pid 0) are the system's (uid
-// 1000): that is the broker (ahl.SystemZygote) on the zygote's socket, the only one outside that reaches it; with only the
-// app's uid mapped it would show as the app's (ZygoteConnection lets only the system uid in). The app's own processes keep
-// theirs and are refused, as on a device.
+// and one view (NAMED DEVIATION): the credentials of a peer outside the sandbox's pid namespace (SO_PEERCRED pid 0) are
+// the system's (uid 1000). The sandbox's user namespace maps one uid, so the kernel reports every peer of the user as the
+// app's uid; this is the inverse of that mapping for the peers the sandbox itself keeps apart: outside its pid namespace
+// only the broker's side reaches the zygote's socket (ahl.SystemZygote; no other app's sandbox has the socket's
+// directory). Who may connect and which uids it may ask for stays AOSP's decision, unchanged (ZygoteConnection, Zygote
+// applyUidSecurityPolicy, ZygoteCommandBuffer.cpp use the credentials at several places); the app's own processes keep
+// theirs and are refused, as on a device. The view is here, at the system call, and not a patch there: the kernel's
+// answer is what differs from a device, and a patch would carry the sandbox's layout into the zygote's checks.
 // An isolated process (a uid of the isolated ranges, Process.isIsolated: the WebView's renderers, forked for the WebView
 // zygote, ahl.SystemZygote) runs under its app's uid as well. What a device gives it by uid and SELinux (isolated_app),
 // it gets here at the same point, its setresuid: getuid() and geteuid() report the isolated uid (Process.myUid()); its
 // service manager is its own broker socket /dev/socket/isolated/UID (box.sh appzygote; connect() to
 // /dev/socket/rpc_servicemanager goes there: the broker knows the caller by the socket); and Landlock (jni/seal.h) leaves it
-// the device's read-only partitions and no other UNIX socket than that one and logd's, no TCP/UDP, no abstract socket or
+// the device's read-only partitions, its app's code and no other UNIX socket than that one and logd's, no TCP/UDP, no abstract socket or
 // signal outside. Without the kernel's confinement of UNIX sockets (Landlock ABI 9) it could reach its app's broker
 // socket, so it does not run there (it ends before any of its code).
+// The sandbox of the system's packages (AHL_UIDS, box.sh appzygote with AHL_APP_SHARED: one zygote for all of them, as on a
+// device) holds processes of several uids under the sandbox's one. As for an isolated process, the refused setresuid and
+// setresgid are where a process gets what its uid gives it on a device: getuid()/geteuid() and getgid()/getegid() report
+// them, and its service manager is the broker socket of its uid, /dev/socket/uid/UID. It cannot name another uid's:
+// the broker serves a socket only to a process forked for its uid (aosp/vendor/ahl/rpc: checked sandbox). To the zygote a peer inside the
+// sandbox is nobody (uid 9999), not the sandbox's uid (the system's): ZygoteConnection refuses it, as on a device.
 // The zygote's init sockets (init.zygote64.rc: socket zygote, socket usap_pool_primary): made here, at their fixed paths
 // (the zygote's descriptor check before each fork knows /dev/socket/ only), when AHL_ZYGOTE_SOCKETS is set; init passes
 // them as ANDROID_SOCKET_<name> as well. Every first use of a deviation is logged once per process (tag ahl-appzygote).
@@ -39,6 +51,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <linux/capability.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -69,6 +82,9 @@ static int32_t refused(int32_t rc) { return rc != 0 && (errno == EPERM || errno 
 
 static int32_t isolated = -1;   // the isolated uid of this process, or -1
 static int32_t app_uid = -1;    // AHL_UID (Flatpak), or -1
+static int32_t shared;          // AHL_UIDS: the sandbox of the system's packages
+static int32_t own_uid = -1;    // there: the uid this process was specialized to, or -1 (the zygote)
+static int32_t own_gid = -1;
 static char world[256];         // AHL_WORLD (Flatpak), or empty
 static size_t world_len;
 
@@ -78,10 +94,13 @@ static int32_t is_isolated(uid_t u) { return u % 100000 >= 90000 && u % 100000 <
 static void isolate(uid_t u) {
     char sock[64];
     snprintf(sock, sizeof(sock), "/dev/socket/isolated/%u", (uint32_t)u);
+    // /data/app: the code of its app, the only one the sandbox shows (box.sh appzygote), as SELinux lets every app domain
+    // read and run apk_data_file (app.te); last in the list, left out where the sandbox has none
     const char* ro[] = {"/system", "/vendor", "/product", "/apex", "/linkerconfig", "/dev/__properties__", "/proc",
-                        "/sys/devices/system/cpu", "/data/resource-cache"};
+                        "/sys/devices/system/cpu", "/data/resource-cache", "/data/app"};
     const char* sockets[] = {sock, "/dev/socket/logdw"};
-    if (seal_landlock_abi() < 9 || seal_landlock(ro, sizeof(ro) / sizeof(ro[0]), NULL, sockets, 2) != 0) {
+    size_t n = sizeof(ro) / sizeof(ro[0]) - (access("/data/app", F_OK) == 0 ? 0 : 1);
+    if (seal_landlock_abi() < 9 || seal_landlock(ro, n, NULL, sockets, 2) != 0) {
         fprintf(stderr, "ahl-appzygote: isolated uid %u: no Landlock confinement of UNIX sockets (ABI %ld < 9) or it failed: ends\n",
                 (uint32_t)u, seal_landlock_abi());
         _exit(127);
@@ -96,14 +115,21 @@ int setresuid(uid_t r, uid_t e, uid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresuid, r, e, s);   // bionic: a plain system call as well
     if (!refused(rc)) return rc;
     if (is_isolated(r)) isolate(r);
+    else if (shared) {   // also for a program this process runs (its environment)
+        char v[16];
+        snprintf(v, sizeof(v), "%u", (uint32_t)r);
+        setenv("AHL_OWN_UID", v, 1);
+        own_uid = (int32_t)r;
+        tell(0, "setresuid refused by the sandbox, the uid reported and its broker socket used");
+    }
     else tell(0, "setresuid refused by the sandbox, the app's uid kept");
     errno = 0;
     return 0;
 }
-uid_t getuid(void) { return isolated >= 0 ? (uid_t)isolated : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_getuid); }
-uid_t geteuid(void) { return isolated >= 0 ? (uid_t)isolated : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_geteuid); }
-gid_t getgid(void) { return app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getgid); }
-gid_t getegid(void) { return app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getegid); }
+uid_t getuid(void) { return isolated >= 0 ? (uid_t)isolated : own_uid >= 0 ? (uid_t)own_uid : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_getuid); }
+uid_t geteuid(void) { return isolated >= 0 ? (uid_t)isolated : own_uid >= 0 ? (uid_t)own_uid : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_geteuid); }
+gid_t getgid(void) { return own_gid >= 0 ? (gid_t)own_gid : app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getgid); }
+gid_t getegid(void) { return own_gid >= 0 ? (gid_t)own_gid : app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getegid); }
 
 ssize_t readlink(const char* p, char* buf, size_t n) {
     ssize_t r = ((ssize_t (*)(const char*, char*, size_t))real("readlink"))(p, buf, n);
@@ -117,14 +143,16 @@ ssize_t readlink(const char* p, char* buf, size_t n) {
 int connect(int fd, const struct sockaddr* a, socklen_t len) {
     int (*f)(int, const struct sockaddr*, socklen_t) = (int (*)(int, const struct sockaddr*, socklen_t))real("connect");
     const struct sockaddr_un* u = (const struct sockaddr_un*)a;
-    if (isolated < 0 || a == NULL || a->sa_family != AF_UNIX || strcmp(u->sun_path, "/dev/socket/rpc_servicemanager") != 0) return f(fd, a, len);
+    if ((isolated < 0 && own_uid < 0) || a == NULL || a->sa_family != AF_UNIX || strcmp(u->sun_path, "/dev/socket/rpc_servicemanager") != 0) return f(fd, a, len);
     struct sockaddr_un own = {.sun_family = AF_UNIX};
-    snprintf(own.sun_path, sizeof(own.sun_path), "/dev/socket/isolated/%u", (uint32_t)isolated);
+    if (isolated >= 0) snprintf(own.sun_path, sizeof(own.sun_path), "/dev/socket/isolated/%u", (uint32_t)isolated);
+    else snprintf(own.sun_path, sizeof(own.sun_path), "/dev/socket/uid/%u", (uint32_t)own_uid);
     return f(fd, (const struct sockaddr*)&own, sizeof(own));
 }
 int setresgid(gid_t r, gid_t e, gid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresgid, r, e, s);
     if (!refused(rc)) return rc;
+    if (shared) own_gid = (int32_t)r;
     tell(1, "setresgid refused by the sandbox, the app's gid kept");
     errno = 0;
     return 0;
@@ -173,6 +201,13 @@ static int32_t owner_kept(int32_t rc) {
 int chown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("chown"))(p, u, g)); }
 int lchown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("lchown"))(p, u, g)); }
 int fchown(int fd, uid_t u, gid_t g) { return owner_kept(((int (*)(int, uid_t, gid_t))real("fchown"))(fd, u, g)); }
+int capset(cap_user_header_t h, const cap_user_data_t d) {
+    int32_t rc = (int32_t)syscall(SYS_capset, h, d);   // bionic: a plain system call as well
+    if (rc == 0 || errno != EPERM) return rc;
+    tell(12, "capset refused by the sandbox (it has no capabilities), reported as done");
+    errno = 0;
+    return 0;
+}
 int setpriority(int which, id_t who, int prio) {
     int32_t rc = ((int (*)(int, id_t, int))real("setpriority"))(which, who, prio);
     if (rc == 0 || (errno != EACCES && errno != EPERM)) return rc;
@@ -186,6 +221,7 @@ int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
     if (rc != 0 || level != SOL_SOCKET || name != SO_PEERCRED || len == NULL || *len < sizeof(struct ucred)) return rc;
     struct ucred* c = (struct ucred*)value;
     if (c->pid != 0) {
+        if (shared && own_uid < 0) { c->uid = 9999; c->gid = 9999; return rc; }   // the shared zygote: a peer inside is AID_NOBODY
         if (app_uid < 0) return rc;
         c->uid = (uid_t)(isolated >= 0 ? isolated : app_uid);   // a process of this sandbox: the app's, not the user's uid
         c->gid = (gid_t)app_uid;
@@ -239,6 +275,9 @@ static void init_socket(const char* name) {
 __attribute__((constructor)) static void zygote_sockets(void) {
     const char* v = getenv("AHL_UID");   // the zygote's views (Flatpak, above), kept by its children (forks), not in their environment
     if (v != NULL) { app_uid = (int32_t)strtol(v, NULL, 10); unsetenv("AHL_UID"); }
+    if (getenv("AHL_UIDS") != NULL) { shared = 1; unsetenv("AHL_UIDS"); }
+    v = getenv("AHL_OWN_UID");   // a program run by a process of the shared sandbox: that process' uid
+    if (v != NULL) { shared = 1; own_uid = own_gid = (int32_t)strtol(v, NULL, 10); }
     v = getenv("AHL_WORLD");
     if (v != NULL && strlen(v) < sizeof(world)) { strcpy(world, v); world_len = strlen(world); unsetenv("AHL_WORLD"); }
     const char* sdk = getenv("AHL_SDK");

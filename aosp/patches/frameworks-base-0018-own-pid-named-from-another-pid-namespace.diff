@@ -1,0 +1,57 @@
+diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
+--- a/services/core/java/com/android/server/am/ActivityManagerService.java
++++ b/services/core/java/com/android/server/am/ActivityManagerService.java
+@@ -6301,7 +6301,43 @@
+         if (permission == null) {
+             return PackageManager.PERMISSION_DENIED;
+         }
+-        return checkComponentPermission(permission, pid, uid, deviceId, -1, true);
++        return checkComponentPermission(permission, ownPidNamedByCaller(pid), uid, deviceId, -1,
++                true);
++    }
++
++    // AHL: a pid the caller names that is this process's own number. An app runs in a pid namespace
++    // of its own and names the pids of that namespace, itself by Process.myPid(): the same number
++    // is another process there, not this one. The caller's own pid becomes the one this process
++    // sees it by, any other pid of its namespace is no process here.
++    private static int ownPidNamedByCaller(int pid) {
++        final int callingPid = Binder.getCallingPid();
++        if (pid != MY_PID || callingPid == MY_PID) {
++            return pid;
++        }
++        final int inner = pidInOwnNamespace(callingPid);
++        if (inner == callingPid) {
++            return pid; // the caller shares this process's pid namespace
++        }
++        return inner == pid ? callingPid : Process.INVALID_PID;
++    }
++
++    // AHL: the pid that process pid (as this process sees it) has in its own, innermost pid
++    // namespace (/proc/PID/status "NSpid:", the last one), Process.INVALID_PID if unknown.
++    private static int pidInOwnNamespace(int pid) {
++        final StrictMode.ThreadPolicy policy = StrictMode.allowThreadDiskReads();
++        try (java.io.BufferedReader r = new java.io.BufferedReader(
++                new java.io.FileReader("/proc/" + pid + "/status"))) {
++            for (String l = r.readLine(); l != null; l = r.readLine()) {
++                if (!l.startsWith("NSpid:")) continue;
++                final String[] f = l.substring(6).trim().split("\\s+");
++                return Integer.parseInt(f[f.length - 1]);
++            }
++        } catch (java.io.IOException | NumberFormatException e) {
++            // gone, or not in a pid namespace this process sees
++        } finally {
++            StrictMode.setThreadPolicy(policy);
++        }
++        return Process.INVALID_PID;
+     }
+ 
+     /**
+@@ -6811,7 +6847,7 @@
+         enforceNotIsolatedCaller(methodName);
+ 
+         // Our own process gets to do everything.
+-        if (pid == MY_PID) {
++        if (ownPidNamedByCaller(pid) == MY_PID) {
+             return PackageManager.PERMISSION_GRANTED;
+         }
+         if (uid != ROOT_UID) { // bypass the root

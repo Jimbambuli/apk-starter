@@ -6,7 +6,6 @@
 # activity top, cmd window dump-visible-window-views, input). A WebView app; an app for Android 8 (its shared libraries).
 # AOSP's means of the device world's driver world.sh (its functions on this world: sh, dumpsys, frames, winpos, chk): the start's
 # first frame from am start -W (TotalTime, apk-starter start prints it) and the frames from dumpsys gfxinfo. Results in $O/summary.txt.
-# Not here: uses-library in an isolated process of the app (open, see the part iso in new-path-open.txt).
 B=$T/broker WL=$APPSLOG L=$AHL_HOME/log/system.log; export AHL_B=$B; . $B/layout.sh; ahl_layout $AHL_HOME   # as world_start
 . $B/world.sh; ok=0; : > $O/summary.txt
 P=io.github.jimbambuli.ahl.split
@@ -39,6 +38,7 @@ waitlog $APPSLOG/io.github.jimbambuli.ahl.split.log 'SPLIT libs app' 30 > /dev/n
 J=/system/framework
 # (ApplicationPackageManager asks with GET_SHARED_LIBRARY_FILES always: its sDefaultFlags, so flags 0 has the files too)
 chk "uses-library: required, optional, a library's dependencies; not the one nobody has" "grep -q 'SPLIT libs app lib lib lib lib' $O/app.log"
+chk "... in an isolated process" "grep -q 'SPLIT libs iso lib lib lib lib' $O/app.log"
 chk "... ApplicationInfo, PackageManager" "grep -qF 'SPLIT files [$J/android.test.base.jar, $J/android.test.mock.jar, $J/android.test.runner.jar, $J/org.apache.http.legacy.jar] queried [$J/android.test.base.jar, $J/android.test.mock.jar, $J/android.test.runner.jar, $J/org.apache.http.legacy.jar] [$J/android.test.base.jar, $J/android.test.mock.jar, $J/android.test.runner.jar, $J/org.apache.http.legacy.jar] system true used by [android.test.base, android.test.mock, android.test.runner, org.apache.http.legacy]' $O/app.log"
 chk "a required library is missing: refused, the installed one stays" "grep -q 'Failure \\[INSTALL_FAILED_MISSING_SHARED_LIBRARY.*io.github.jimbambuli.ahl.none' $O/install-missing.txt && grep -q '^io.github.jimbambuli.ahl.split 1.0 (1) uid 1' $O/list-missing.txt"
 chk "an app for Android 8 has org.apache.http.legacy and android.test.base" "grep -q 'SPLIT libs app lib none none lib' $O/app-old.log"

@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Package, device policy, shortcut and app op calls an app makes, each compared with what AOSP answers on a device
- * with or without the device_admin feature, without a launcher that pins shortcuts and without an owner: one "PT api NAME ok|FAIL
+ * with or without the device_admin feature, with the starter as the launcher that pins shortcuts and without an owner: one "PT api NAME ok|FAIL
  * ..." line each, then "PT api done failures N". Runs off the main thread (callbacks come on the main executor).
  */
 final class Api {
@@ -51,9 +51,9 @@ final class Api {
         check("dpm camera disabled", dpm.getCameraDisabled(null), false);
         check("dpm keyguard disabled features", dpm.getKeyguardDisabledFeatures(null), 0);
         List<ComponentName> admins = dpm.getActiveAdmins();
-        // DevicePolicyManagerService: an empty list without the device admin feature, null with it and no admin
-        boolean feature = c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_DEVICE_ADMIN);
-        check("dpm active admins", admins == null ? "null" : admins.toString(), feature ? "null" : "[]");
+        // DevicePolicyManagerService.getActiveAdmins: null without an admin, with the device admin feature or without it
+        // (isDeviceAdminFeatureDisabled: the feature check is removed by the build's flag removeDeviceAdminFeatureChecks)
+        check("dpm active admins", admins == null ? "null" : admins.toString(), "null");
         check("dpm admin active", dpm.isAdminActive(me), false);
         check("dpm maximum time to lock", dpm.getMaximumTimeToLock(null), 0L);
         check("dpm lock task permitted", dpm.isLockTaskPermitted(c.getPackageName()), false);
@@ -78,12 +78,15 @@ final class Api {
         check("shortcut disabled dynamic one removed", ids.toString(), "[b]");
         check("shortcut enable", thrown(() -> sm.enableShortcuts(List.of("b"))), "none");
         check("shortcut report used", thrown(() -> sm.reportShortcutUsed("b")), "none");
-        check("shortcut result intent without launcher", sm.createShortcutResultIntent(sm.getDynamicShortcuts().get(0)), null);
-        check("shortcut pin supported", sm.isRequestPinShortcutSupported(), false);
+        // the world's default launcher (the starter, holder of the HOME role) confirms pin requests (the part shortcut)
+        check("shortcut pin supported", sm.isRequestPinShortcutSupported(), true);
+        check("shortcut result intent with that launcher", sm.createShortcutResultIntent(sm.getDynamicShortcuts().get(0)) != null, true);
         sm.removeAllDynamicShortcuts();
     }
 
-    /** a dangerous permission's op noted on itself reaches the app's OnOpNotedCallback (AppOpsService.shouldCollectNotes) */
+    /** An op noted on itself reaches the app's OnOpNotedCallback only for the op of a dangerous permission
+     *  (AppOpsService.shouldCollectNotes) and only when it is allowed (AppOpsManager.noteOpNoThrow collects MODE_ALLOWED).
+     *  READ_CONTACTS, a permission the app does not hold: PermissionPolicyService keeps its op at MODE_IGNORED, no note. */
     private void appOps() throws InterruptedException {
         AppOpsManager ops = c.getSystemService(AppOpsManager.class);
         CountDownLatch noted = new CountDownLatch(1);
@@ -92,8 +95,8 @@ final class Api {
             @Override public void onSelfNoted(android.app.SyncNotedAppOp op) { if (op.getOp().equals(AppOpsManager.OPSTR_READ_CONTACTS)) noted.countDown(); }
             @Override public void onAsyncNoted(android.app.AsyncNotedAppOp op) { }
         });
-        ops.noteOpNoThrow(AppOpsManager.OPSTR_READ_CONTACTS, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
-        check("appops self noted", noted.await(5, TimeUnit.SECONDS), true);
+        int mode = ops.noteOpNoThrow(AppOpsManager.OPSTR_READ_CONTACTS, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
+        check("appops op of a permission not held", mode + " noted " + noted.await(2, TimeUnit.SECONDS), AppOpsManager.MODE_IGNORED + " noted false");
         ops.setOnOpNotedCallback(null, null);
     }
 
@@ -118,6 +121,16 @@ final class Api {
         android.content.pm.PackageInstaller.SessionParams ip = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_INHERIT_EXISTING);
         ip.setAppPackageName(c.getPackageName());
         int child = pi.createSession(ip);
+        // (PackageInstallerService removes an abandoned session on its handler and tells its callbacks after that: onFinished)
+        java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
+        android.content.pm.PackageInstaller.SessionCallback cb = new android.content.pm.PackageInstaller.SessionCallback() {
+            @Override public void onCreated(int i) { }
+            @Override public void onBadgingChanged(int i) { }
+            @Override public void onActiveChanged(int i, boolean a) { }
+            @Override public void onProgressChanged(int i, float f) { }
+            @Override public void onFinished(int i, boolean ok) { if (i == parent) finished.countDown(); }
+        };
+        pi.registerSessionCallback(cb, new android.os.Handler(android.os.Looper.getMainLooper()));
         try (android.content.pm.PackageInstaller.Session p = pi.openSession(parent); android.content.pm.PackageInstaller.Session ch = pi.openSession(child)) {
             p.addChildSessionId(child);
             check("session child", Arrays.toString(p.getChildSessionIds()) + " parent " + (ch.getParentSessionId() == parent), "[" + child + "] parent true");
@@ -125,7 +138,9 @@ final class Api {
             check("session child not committed alone", thrown(() -> ch.commit(null)), "IllegalStateException");
             p.abandon();
         }
-        check("session children abandoned with the parent", pi.getSessionInfo(child), null);
+        boolean told = finished.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        pi.unregisterSessionCallback(cb);
+        check("session children abandoned with the parent", told ? pi.getSessionInfo(child) : "onFinished did not come", null);
     }
 
     private void packages() throws Exception {

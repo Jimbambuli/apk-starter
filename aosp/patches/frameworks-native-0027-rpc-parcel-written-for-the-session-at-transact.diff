@@ -1,0 +1,75 @@
+diff --git a/libs/binder/RpcSession.cpp b/libs/binder/RpcSession.cpp
+--- a/libs/binder/RpcSession.cpp
++++ b/libs/binder/RpcSession.cpp
+@@ -293,6 +293,14 @@ bool RpcSession::shutdownAndWait(bool wait) {
+ 
+ status_t RpcSession::transact(const sp<IBinder>& binder, uint32_t code, const Parcel& data,
+                               Parcel* reply, uint32_t flags) {
++    // a Parcel that was not made for this session is written again for it (RpcState::craftParcel), before a
++    // connection is taken
++    Parcel crafted;
++    const Parcel* sent;
++    if (status_t st = RpcState::craftParcel(sp<RpcSession>::fromExisting(this), data, &crafted, &sent);
++        st != OK) {
++        return st;
++    }
+     ExclusiveConnection connection;
+     status_t status =
+             ExclusiveConnection::find(sp<RpcSession>::fromExisting(this),
+@@ -300,7 +308,7 @@ status_t RpcSession::transact(const sp<IBinder>& binder, uint32_t code, const Pa
+                                                                      : ConnectionUse::CLIENT,
+                                       &connection);
+     if (status != OK) return status;
+-    return state()->transact(connection.get(), binder, code, data,
++    return state()->transact(connection.get(), binder, code, *sent,
+                              sp<RpcSession>::fromExisting(this), reply, flags);
+ }
+ 
+diff --git a/libs/binder/RpcState.cpp b/libs/binder/RpcState.cpp
+--- a/libs/binder/RpcState.cpp
++++ b/libs/binder/RpcState.cpp
+@@ -1753,6 +1753,23 @@ status_t RpcState::doDecStrong(const sp<RpcSession>& session, uint64_t addr, uin
+     return OK;
+ }
+ 
++status_t RpcState::craftParcel(const sp<RpcSession>& session, const Parcel& data, Parcel* crafted,
++                               const Parcel** sent) {
++    *sent = &data;
++    if (const auto* rpcFields = data.maybeRpcFields(); rpcFields != nullptr && rpcFields->mSession == session) {
++        return OK;
++    }
++    // Objects of the kernel's format have another size: a length written before them (a parcelable's) would not
++    // fit what is written again. Such a Parcel is not sent (validateParcel).
++    if (const auto* kernelFields = data.maybeKernelFields(); kernelFields != nullptr && kernelFields->mObjectsSize != 0) {
++        return OK;
++    }
++    crafted->markForRpc(session);
++    if (data.mDeallocZero) crafted->markSensitive();
++    *sent = crafted;
++    return crafted->appendFrom(&data, 0, data.dataSize());
++}
++
+ status_t RpcState::validateParcel(const sp<RpcSession>& session, const Parcel& parcel,
+                                   std::string* errorMsg) {
+     auto* rpcFields = parcel.maybeRpcFields();
+diff --git a/libs/binder/RpcState.h b/libs/binder/RpcState.h
+--- a/libs/binder/RpcState.h
++++ b/libs/binder/RpcState.h
+@@ -139,6 +139,17 @@ public:
+      */
+     static sp<IBinder> binderForSession(const sp<RpcSession>& session, const sp<IBinder>& binder);
+ 
++    /**
++     * The Parcel to send on session for data: data itself if it was made for the session
++     * (Parcel::markForBinder, Parcel::setDefaultRpcSession). Proxies written by hand for the
++     * kernel's binder, which has one format for every target, fill their Parcel without marking
++     * it: one made for another session, or one of the kernel's format without objects, is sent as
++     * crafted, which gets its content written for the session (Parcel::appendFrom: the same
++     * bytes, binders and file descriptors of the other session written again).
++     */
++    [[nodiscard]] static status_t craftParcel(const sp<RpcSession>& session, const Parcel& data,
++                                              Parcel* crafted, const Parcel** sent);
++
+     /**
+      * Called by Parcel for outgoing binders. This implies one refcount of
+      * ownership to the outgoing binder.
