@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  * the app buffers (`-v threadtime`), and each line of an app process goes to the file of its package. The process is
  * told by its pid, as ahl.SystemZygote forked it or ActivityManagerService has it (getRunningAppProcesses): logd knows a writer by its credentials,
  * and an app's sandbox maps its uid only inside, so logd sees the desktop user's uid for every process of the world.
- * The user reads the file there, and the starter's open_logs and recordings take it from there, as on the host-ART path.
+ * The user reads the file there, and the starter's open_logs and recordings take it from there.
  * The lines of this process (system_server's: PackageManagerService, ActivityManagerService ...) go to AHL_LOG/system.log.
  */
 final class AppLogs {
