@@ -104,7 +104,7 @@ final class Life {
         D.log("broker: nothing to do, ends");
         halt();
     }
-    private static void halt() {
+    static void halt() {
         new java.io.File(Broker.SHELL).delete();
         Rpc.stop(Broker.sockDir + "/shell.sock");
         Runtime.getRuntime().halt(0);

@@ -120,18 +120,18 @@ cli() {
   cat > $D/inner.sh <<IN
 export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c AHL_HOME=$D/w AHL_TREE=$T AHL_INPUT= AHL_PIPEWIRE= AHL_PULSE= AHL_DESKTOP_DATA= AHL_STARTER_APK=/nonexistent
 unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER
-# the first broker in a new home compiles the system packages in the background (dexopt) and ends 10 s after that: measure
+# the first broker in a new home compiles the system packages in the background (dexopt) and ends 30 s after that: measure
 # a second one, which has nothing but the command to do
 bash $B/apk-starter list > $D/list0.txt 2>&1; t=\$(date +%s)
 while ! flock -n $D/w/broker.lock true && [ \$((\$(date +%s) - t)) -lt 90 ]; do sleep 0.2; done
 bash $B/apk-starter list > $D/list.txt 2>&1; t=\$(date +%s)
-while ! flock -n $D/w/broker.lock true && [ \$((\$(date +%s) - t)) -lt 40 ]; do sleep 0.2; done
+while ! flock -n $D/w/broker.lock true && [ \$((\$(date +%s) - t)) -lt 50 ]; do sleep 0.2; done
 echo "ended after \$((\$(date +%s) - t)) s"
 ls $D/w/run/sock | sed 's/^/left /'
 bash $B/apk-starter list > $D/list2.txt 2>&1; echo "again rc \$?"; bash $B/apk-starter stop
 IN
   timeout 160 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
-  chk "the broker ends after a command" "grep -qE 'ended after ([89]|1[0-9]) s' $D/out.txt && ! grep -q '^left' $D/out.txt"
+  chk "the broker ends after a command" "grep -qE 'ended after 3[0-9] s' $D/out.txt && ! grep -q '^left' $D/out.txt"
   chk "and starts again" "grep -q 'again rc 0' $D/out.txt && cmp -s $D/list.txt $D/list2.txt"
 }
 
@@ -183,7 +183,8 @@ CLI="bash $B/apk-starter"
 runs() { ! flock -n $D/w/broker.lock true; }
 pid() { grep -o 'broker pid [0-9]*' $D/w/log/broker.log; }
 \$CLI install $B/mod.apk
-for i in \$(seq 600); do grep -q 'boot image .* made\|no boot image' $D/w/log/broker.log && break; runs || break; sleep 0.1; done; sleep 12
+for i in \$(seq 600); do grep -q 'boot image .* made\|no boot image' $D/w/log/broker.log && break; runs || break; sleep 0.1; done
+for i in \$(seq 500); do runs || break; sleep 0.1; done   # the broker ends after 30 s without work (DeviceLife)
 echo "off: runs \$(runs && echo yes || echo no) entry \$(ls \$E 2>/dev/null | wc -l)"
 \$CLI shell config put \$S background 2; echo "wrong value rc \$?"
 \$CLI shell config put io.github.jimbambuli.ahl.mod background 1; echo "another package rc \$?"
@@ -193,17 +194,17 @@ P=\$(pid); echo another > $D/w/run/version; \$CLI list > /dev/null; [ "\$P" != "
 \$CLI stop; sleep 2; echo "stopped: runs \$(runs && echo yes || echo no) entry \$(ls \$E | wc -l)"
 \$CLI boot; sleep 14; echo "boot: runs \$(runs && echo yes || echo no)"
 \$CLI shell config put \$S background; t=\$(date +%s); for i in \$(seq 30); do [ -f \$E ] || break; sleep 0.1; done; echo "off again: entry \$(ls \$E 2>/dev/null | wc -l)"
-while runs && [ \$((\$(date +%s) - t)) -lt 40 ]; do sleep 0.2; done; echo "off again: ended after \$((\$(date +%s) - t)) s"
+while runs && [ \$((\$(date +%s) - t)) -lt 50 ]; do sleep 0.2; done; echo "off again: ended after \$((\$(date +%s) - t)) s"
 \$CLI stop
 IN
-  timeout 180 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
+  timeout 240 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
   chk "background off: no entry, the broker ends" "grep -qx 'off: runs no entry 0' $D/out.txt"
   chk "only 1, only of the starter" "grep -q 'wrong value rc [1-9]' $D/out.txt && grep -q 'another package rc [1-9]' $D/out.txt"
   chk "on: the entry at once, the broker stays" "grep -qx 'on: entry 1' $D/out.txt && grep -qx 'on: runs yes' $D/out.txt"
   chk "a new version replaces it" "grep -qx 'replaced: runs yes entry 1' $D/out.txt"
   chk "stop ends it until the next start, the entry stays" "grep -qx 'stopped: runs no entry 1' $D/out.txt"
   chk "with the session: it starts and stays" "grep -qx 'boot: runs yes' $D/out.txt"
-  chk "off: the entry goes, it ends after 10 s" "grep -qx 'off again: entry 0' $D/out.txt && grep -qE 'off again: ended after ([89]|1[0-4]) s' $D/out.txt"
+  chk "off: the entry goes, it ends after 30 s" "grep -qx 'off again: entry 0' $D/out.txt && grep -qE 'off again: ended after 3[0-9] s' $D/out.txt"
 }
 
 # thread priority (jni/ahlprio.c, jni/prio.c, ahl.Priority) at niceness 19: io.github.jimbambuli.ahl.mod's prio command (PRIO_N=100:
