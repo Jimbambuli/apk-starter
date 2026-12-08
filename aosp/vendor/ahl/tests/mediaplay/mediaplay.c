@@ -1,7 +1,8 @@
-// ahl_mediaplay FILE OUTDIR [VIDEO_CODEC]: decodes the first video and the first audio track of FILE with the NDK's media API,
-// as an app does: AMediaExtractor for the samples, an AMediaCodec decoder by MIME type (the video one by name if VIDEO_CODEC
-// is given) in ByteBuffer mode (no surface). The video
-// frames go to OUTDIR/video.i420 (planes without padding, for a comparison with a reference decoder), the decoded sound
+// ahl_mediaplay FILE OUTDIR [VIDEO_CODEC|- [p010]]: decodes the first video and the first audio track of FILE with the NDK's
+// media API, as an app does: AMediaExtractor for the samples, an AMediaCodec decoder by MIME type (the video one by name if
+// VIDEO_CODEC is given and not -) in ByteBuffer mode (no surface); with p010 the video decoder is asked for
+// COLOR_FormatYUVP010. The video frames go to OUTDIR/video.i420 (planes without padding, for a comparison with a reference
+// decoder; P010 as 16-bit little-endian samples of 10 bit, as ffmpeg's yuv420p10le), the decoded sound
 // to OUTDIR/audio.s16 (interleaved 16-bit PCM as the decoder gives it) and is played through an AAudio output stream
 // (usage media). Prints per track the codec's name, the format and what was decoded, and
 // for the sound the frames written and the stream's underruns. Exit status 0 if both tracks were decoded and played.
@@ -41,6 +42,19 @@ static void write_i420(FILE* out, const uint8_t* b, AMediaFormat* f) {
     const int32_t w = get_i32(f, AMEDIAFORMAT_KEY_WIDTH, 0), h = get_i32(f, AMEDIAFORMAT_KEY_HEIGHT, 0);
     const int32_t stride = get_i32(f, AMEDIAFORMAT_KEY_STRIDE, w), slice = get_i32(f, AMEDIAFORMAT_KEY_SLICE_HEIGHT, h);
     const int32_t color = get_i32(f, AMEDIAFORMAT_KEY_COLOR_FORMAT, 19);
+    if (color == 54) {   // COLOR_FormatYUVP010: 16-bit samples, the 10 bits at the top; stride and slice height in bytes, rows
+        for (int32_t y = 0; y < h; y++) {
+            const uint16_t* row = (const uint16_t*)(b + (size_t)y * (size_t)stride);
+            for (int32_t x = 0; x < w; x++) { const uint16_t v = row[x] >> 6; fwrite(&v, 2, 1, out); }
+        }
+        const uint8_t* uv = b + (size_t)stride * (size_t)slice;
+        for (uint32_t plane = 0; plane < 2u; plane++)
+            for (int32_t y = 0; y < h / 2; y++) {
+                const uint16_t* row = (const uint16_t*)(uv + (size_t)y * (size_t)stride);
+                for (int32_t x = 0; x < w / 2; x++) { const uint16_t v = row[2 * x + (int32_t)plane] >> 6; fwrite(&v, 2, 1, out); }
+            }
+        return;
+    }
     for (int32_t y = 0; y < h; y++) fwrite(b + (size_t)y * (size_t)stride, 1, (size_t)w, out);
     const uint8_t* c = b + (size_t)stride * (size_t)slice;
     if (color == 21) {   // COLOR_FormatYUV420SemiPlanar: interleaved UV
@@ -56,6 +70,7 @@ static void write_i420(FILE* out, const uint8_t* b, AMediaFormat* f) {
 }
 
 static const char* video_codec;   // VIDEO_CODEC, or NULL
+static int32_t p010;              // ask the video decoder for COLOR_FormatYUVP010
 
 // decodes track `track` of fd; video frames to `video` (may be NULL), sound to `pcm` (may be NULL); returns the frames decoded
 static int64_t decode(int fd, off64_t size, size_t track, FILE* video, struct pcm* pcm) {
@@ -70,6 +85,7 @@ static int64_t decode(int fd, off64_t size, size_t track, FILE* video, struct pc
     if (codec == NULL) { printf("mediaplay: no decoder for %s\n", mime); return -1; }
     char* name = NULL;
     AMediaCodec_getName(codec, &name);
+    if (video != NULL && p010) AMediaFormat_setInt32(in, AMEDIAFORMAT_KEY_COLOR_FORMAT, 54);
     if (AMediaCodec_configure(codec, in, NULL, NULL, 0) != AMEDIA_OK || AMediaCodec_start(codec) != AMEDIA_OK) {
         printf("mediaplay: %s: configure/start failed\n", name);
         return -1;
@@ -168,8 +184,9 @@ static int32_t play(const struct pcm* pcm) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3) { fprintf(stderr, "usage: ahl_mediaplay FILE OUTDIR [VIDEO_CODEC]\n"); return 2; }
-    video_codec = argc > 3 ? argv[3] : NULL;
+    if (argc < 3) { fprintf(stderr, "usage: ahl_mediaplay FILE OUTDIR [VIDEO_CODEC|- [p010]]\n"); return 2; }
+    video_codec = argc > 3 && strcmp(argv[3], "-") != 0 ? argv[3] : NULL;
+    p010 = argc > 4 && strcmp(argv[4], "p010") == 0;
     const int32_t fd = open(argv[1], O_RDONLY | O_CLOEXEC);
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0) { printf("mediaplay: cannot open %s\n", argv[1]); return 1; }

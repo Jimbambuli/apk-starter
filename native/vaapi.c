@@ -30,12 +30,13 @@
 #define LOG(...) fprintf(stderr, "ahl_vaapi: " __VA_ARGS__)
 #define MAX_PICTURES 64u
 
-/* FFmpeg's own decoder of each kind by name: those have the VA-API hwaccel (for AV1 FFmpeg's default is libdav1d, without) */
-static const struct { const char* decoder; VAProfile profile; } kinds[AHL_VAAPI_KINDS] = {
-    [AHL_VAAPI_AVC] = {"h264", VAProfileH264High},
-    [AHL_VAAPI_HEVC] = {"hevc", VAProfileHEVCMain},
-    [AHL_VAAPI_VP9] = {"vp9", VAProfileVP9Profile0},
-    [AHL_VAAPI_AV1] = {"av1", VAProfileAV1Profile0},
+/* FFmpeg's own decoder of each kind by name: those have the VA-API hwaccel (for AV1 FFmpeg's default is libdav1d, without);
+ * the VA-API profiles of its 8 and 10 bit streams (VAProfileNone: none; AV1's profile 0 has both) */
+static const struct { const char* decoder; VAProfile profile, profile10; } kinds[AHL_VAAPI_KINDS] = {
+    [AHL_VAAPI_AVC] = {"h264", VAProfileH264High, VAProfileNone},
+    [AHL_VAAPI_HEVC] = {"hevc", VAProfileHEVCMain, VAProfileHEVCMain10},
+    [AHL_VAAPI_VP9] = {"vp9", VAProfileVP9Profile0, VAProfileVP9Profile2},
+    [AHL_VAAPI_AV1] = {"av1", VAProfileAV1Profile0, VAProfileAV1Profile0},
 };
 
 static AVBufferRef* device;   /* the VA-API device of the render node, NULL without one */
@@ -73,6 +74,16 @@ static int32_t done(int32_t s, int32_t status) {
     return send_msg(s, &m, -1);
 }
 
+/* 1 if the driver decodes streams of profile */
+static int32_t decodes(VAProfile profile) {
+    VAEntrypoint ep[32];
+    int32_t n = 0;
+    if (profile == VAProfileNone || vaMaxNumEntrypoints(display()) > 32
+            || vaQueryConfigEntrypoints(display(), profile, ep, &n) != VA_STATUS_SUCCESS) return 0;
+    for (int32_t i = 0; i < n; i++) if (ep[i] == VAEntrypointVLD) return 1;
+    return 0;
+}
+
 static uint32_t probe(void) {
     static int32_t probed = 0;
     static uint32_t mask = 0;
@@ -83,12 +94,8 @@ static uint32_t probe(void) {
         LOG("no VA-API device\n");
         return 0;
     }
-    for (uint32_t k = 0; k < AHL_VAAPI_KINDS; k++) {
-        VAEntrypoint ep[32];
-        int32_t n = 0;
-        if (vaMaxNumEntrypoints(display()) > 32 || vaQueryConfigEntrypoints(display(), kinds[k].profile, ep, &n) != VA_STATUS_SUCCESS) continue;
-        for (int32_t i = 0; i < n; i++) if (ep[i] == VAEntrypointVLD) mask |= 1u << k;
-    }
+    for (uint32_t k = 0; k < AHL_VAAPI_KINDS; k++)
+        if (decodes(kinds[k].profile)) mask |= 1u << k | (uint32_t)decodes(kinds[k].profile10) << (AHL_VAAPI_10BIT + k);
     LOG("%s: decodes mask 0x%x\n", vaQueryVendorString(display()), mask);
     return mask;
 }
@@ -136,7 +143,9 @@ static int32_t receive(session* s) {
         const uint32_t id = s->next_id++ % MAX_PICTURES;
         av_frame_free(&s->pictures[id]);   /* one the HAL never took: dropped */
         s->pictures[id] = f;
-        ahl_vaapi_msg m = {.type = AHL_VAAPI_FRAME, .tag = (uint64_t)f->pts, .id = id, .width = (uint32_t)f->width, .height = (uint32_t)f->height};
+        const AVHWFramesContext* frames = (const AVHWFramesContext*)f->hw_frames_ctx->data;
+        ahl_vaapi_msg m = {.type = AHL_VAAPI_FRAME, .tag = (uint64_t)f->pts, .id = id, .width = (uint32_t)f->width, .height = (uint32_t)f->height,
+                           .flags = frames->sw_format == AV_PIX_FMT_P010 ? AHL_VAAPI_FLAG_FRAME_10BIT : 0u};
         if (send_msg(s->sock, &m, -1) != 0) return -EPIPE;
     }
 }
@@ -163,19 +172,20 @@ static int32_t decode(session* s, const ahl_vaapi_msg* m) {
     return 0;
 }
 
-/* picture id by the video processor into the dma-buf fd (linear NV12 by the HAL's plane layout) */
+/* picture id by the video processor into the dma-buf fd (linear NV12 or P010 by the HAL's plane layout) */
 static int32_t output(session* s, const ahl_vaapi_msg* m, int32_t fd) {
     AVFrame* f = m->id < MAX_PICTURES ? s->pictures[m->id] : NULL;
     if (f == NULL) return -ENOENT;
     const off_t size = lseek(fd, 0, SEEK_END);
     if (size <= 0) return -EINVAL;
     VADRMPRIMESurfaceDescriptor d = {0};
-    d.fourcc = VA_FOURCC_NV12; d.width = m->width; d.height = m->height; d.num_objects = 1;
+    const int32_t p010 = (m->flags & AHL_VAAPI_FLAG_OUTPUT_P010) != 0;
+    d.fourcc = p010 ? VA_FOURCC_P010 : VA_FOURCC_NV12; d.width = m->width; d.height = m->height; d.num_objects = 1;
     d.objects[0].fd = fd; d.objects[0].size = (uint32_t)size; d.objects[0].drm_format_modifier = 0;   /* DRM_FORMAT_MOD_LINEAR */
     d.num_layers = 2;
-    d.layers[0].drm_format = 0x20203852; d.layers[0].num_planes = 1;   /* R8 */
+    d.layers[0].drm_format = p010 ? 0x20363152 : 0x20203852; d.layers[0].num_planes = 1;   /* R16 or R8 */
     d.layers[0].offset[0] = m->offset[0]; d.layers[0].pitch[0] = m->pitch[0];
-    d.layers[1].drm_format = 0x38385247; d.layers[1].num_planes = 1;   /* GR88 */
+    d.layers[1].drm_format = p010 ? 0x32335247 : 0x38385247; d.layers[1].num_planes = 1;   /* GR1616 or GR88 */
     d.layers[1].offset[0] = m->offset[1]; d.layers[1].pitch[0] = m->pitch[1];
     VASurfaceAttrib a[2] = {0};
     a[0].type = VASurfaceAttribMemoryType; a[0].flags = VA_SURFACE_ATTRIB_SETTABLE;
@@ -183,7 +193,7 @@ static int32_t output(session* s, const ahl_vaapi_msg* m, int32_t fd) {
     a[1].type = VASurfaceAttribExternalBufferDescriptor; a[1].flags = VA_SURFACE_ATTRIB_SETTABLE;
     a[1].value.type = VAGenericValueTypePointer; a[1].value.value.p = &d;
     VASurfaceID dst;
-    if (vaCreateSurfaces(display(), VA_RT_FORMAT_YUV420, m->width, m->height, &dst, 1, a, 2) != VA_STATUS_SUCCESS) return -EINVAL;
+    if (vaCreateSurfaces(display(), p010 ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420, m->width, m->height, &dst, 1, a, 2) != VA_STATUS_SUCCESS) return -EINVAL;
     int32_t r = 0;
     if (s->vpp == VA_INVALID_ID) {
         if (vaCreateConfig(display(), VAProfileNone, VAEntrypointVideoProc, NULL, 0, &s->vpp_config) != VA_STATUS_SUCCESS

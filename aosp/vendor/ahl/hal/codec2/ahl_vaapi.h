@@ -17,18 +17,22 @@
 enum ahl_vaapi_kind { AHL_VAAPI_AVC = 0, AHL_VAAPI_HEVC = 1, AHL_VAAPI_VP9 = 2, AHL_VAAPI_AV1 = 3, AHL_VAAPI_KINDS = 4 };
 
 enum ahl_vaapi_type {
-    AHL_VAAPI_PROBE = 1,   /* control: reply DONE, status = bit mask (1 << kind) of the kinds the GPU decodes */
+    AHL_VAAPI_PROBE = 1,   /* control: reply DONE, status = bit mask (1 << kind) of the kinds the GPU decodes with 8 bit,
+                              (1 << (AHL_VAAPI_10BIT + kind)) of those it also decodes with 10 bit */
     AHL_VAAPI_OPEN = 2,    /* control: status = kind; reply DONE with the session socket as fd (status 0), or status < 0 */
     AHL_VAAPI_INPUT = 3,   /* session: a memfd (fd) of size bytes for the bitstream; no reply */
     AHL_VAAPI_DECODE = 4,  /* session: size bytes at the start of the input memfd, tag, flags; replies FRAME ..., then DONE */
-    AHL_VAAPI_FRAME = 5,   /* helper: a decoded picture: id, the tag of its input, width, height */
-    AHL_VAAPI_OUTPUT = 6,  /* session: picture id into the dma-buf (fd: NV12, offset/pitch of Y and CbCr); reply DONE.
-                              Without fd the picture is dropped (no reply) */
+    AHL_VAAPI_FRAME = 5,   /* helper: a decoded picture: id, the tag of its input, width, height, flags (FRAME_10BIT) */
+    AHL_VAAPI_OUTPUT = 6,  /* session: picture id into the dma-buf (fd: NV12, or P010 with flags OUTPUT_P010; offset/pitch
+                              of Y and CbCr); reply DONE. Without fd the picture is dropped (no reply) */
     AHL_VAAPI_FLUSH = 7,   /* session: all pictures dropped, the decoder starts over; reply DONE */
     AHL_VAAPI_DONE = 8,    /* helper: status 0, or a negative errno */
 };
 
-#define AHL_VAAPI_FLAG_EOS 1u   /* DECODE: no more input; every picture comes out */
+#define AHL_VAAPI_10BIT 4                 /* PROBE: the shift of the 10-bit kinds in the mask */
+#define AHL_VAAPI_FLAG_EOS 1u             /* DECODE: no more input; every picture comes out */
+#define AHL_VAAPI_FLAG_FRAME_10BIT 1u     /* FRAME: the picture has 10 bit per sample */
+#define AHL_VAAPI_FLAG_OUTPUT_P010 1u     /* OUTPUT: the dma-buf is P010 (else NV12; a 10-bit picture is then rounded to 8 bit) */
 
 typedef struct ahl_vaapi_msg {
     uint32_t type;

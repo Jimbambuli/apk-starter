@@ -15,7 +15,7 @@ namespace ahl::codec2 {
 class VaapiControl {
 public:
     static VaapiControl& get();
-    uint32_t kinds() const { return mKinds; }   // bit mask (1 << ahl_vaapi_kind)
+    uint32_t kinds() const { return mKinds; }   // bit mask (1 << ahl_vaapi_kind), 10 bit at AHL_VAAPI_10BIT
     int32_t open(uint32_t kind);                // a session socket, or -errno
 
 private:
@@ -28,14 +28,14 @@ private:
 // C2_CORRUPTED; there is no other decoder behind it).
 class VaapiSession {
 public:
-    struct Picture { uint32_t id, width, height; uint64_t tag; };
+    struct Picture { uint32_t id, width, height; uint64_t tag; bool tenBit; };
     explicit VaapiSession(uint32_t kind);
     ~VaapiSession();
     bool ok() const { return mSock >= 0; }
     // size bytes of data (the end of the stream with eos); the pictures that came out, in output order
     int32_t decode(const uint8_t* data, uint32_t size, uint64_t tag, bool eos, std::vector<Picture>* out);
-    // picture id into the dma-buf fd (NV12: offset and pitch of Y and CbCr)
-    int32_t output(const Picture& p, int32_t fd, const uint32_t offset[2], const uint32_t pitch[2]);
+    // picture id into the dma-buf fd (NV12, or P010 with p010: offset and pitch of Y and CbCr)
+    int32_t output(const Picture& p, int32_t fd, const uint32_t offset[2], const uint32_t pitch[2], bool p010);
     void drop(const Picture& p);
     int32_t flush();
 
