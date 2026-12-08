@@ -123,10 +123,10 @@ index 337b58e..de515ea 100644
  			    BO_USE_SW_READ_OFTEN | BO_USE_SW_WRITE_OFTEN | BO_USE_SW_READ_RARELY | \
 diff --git a/udmabuf.c b/udmabuf.c
 new file mode 100644
-index 0000000..16f637e
+index 0000000..f3dbcb1
 --- /dev/null
 +++ b/udmabuf.c
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,358 @@
 +/*
 + * Copyright 2026 The Chromium OS Authors. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
@@ -267,8 +267,12 @@ index 0000000..16f637e
 +	return -EINVAL;
 +}
 +
-+/* The planes of a new buffer. */
-+static void udmabuf_layout(struct bo *bo, uint32_t width, uint32_t height, uint32_t format)
++/*
++ * The planes of a new buffer. Without a Vulkan device there is no GPU with demands, and a format
++ * the device has no linear image of is not imported by it: both get the format's own layout. A
++ * device that has the image and takes none of the layouts is an error.
++ */
++static int udmabuf_layout(struct bo *bo, uint32_t width, uint32_t height, uint32_t format)
 +{
 +	struct udmabuf_layout *cached = NULL;
 +	struct udmabuf_vk_layout planes;
@@ -277,7 +281,7 @@ index 0000000..16f637e
 +	/* Android's BLOB buffers are bytes, no image. */
 +	if (format == DRM_FORMAT_R8 && height == 1) {
 +		udmabuf_layout_by_format(bo, width, height, format);
-+		return;
++		return 0;
 +	}
 +
 +	pthread_mutex_lock(&udmabuf_cache.lock);
@@ -293,12 +297,17 @@ index 0000000..16f637e
 +
 +	if (!cached) {
 +		ret = udmabuf_layout_by_driver(bo, width, height, format, &planes);
++		if (ret == -EINVAL) {
++			drv_loge("%.4s %ux%u: %s takes no layout of the format\n",
++				 (const char *)&format, width, height, udmabuf_vk_device_name());
++			return ret;
++		}
 +		if (ret) {
 +			/* Without a Vulkan device: logged once (udmabuf_vk.c). */
 +			if (ret != -ENODEV)
-+				drv_logi("%.4s %ux%u: no linear image in %s (%d), layout by format\n",
++				drv_logi("%.4s %ux%u: no linear image in %s, layout by format\n",
 +					 (const char *)&format, width, height,
-+					 udmabuf_vk_device_name(), ret);
++					 udmabuf_vk_device_name());
 +			udmabuf_layout_by_format(bo, width, height, format);
 +			udmabuf_layout_from_bo(bo, &planes);
 +		} else {
@@ -323,6 +332,7 @@ index 0000000..16f637e
 +	memcpy(bo->meta.offsets, planes.offsets, sizeof(planes.offsets));
 +	memcpy(bo->meta.sizes, planes.sizes, sizeof(planes.sizes));
 +	bo->meta.total_size = planes.total_size;
++	return 0;
 +}
 +
 +static int udmabuf_bo_create(struct bo *bo, uint32_t width, uint32_t height, uint32_t format,
@@ -334,7 +344,9 @@ index 0000000..16f637e
 +	if (bo->drv->fd < 0)
 +		return -ENODEV;
 +
-+	udmabuf_layout(bo, width, height, format);
++	ret = udmabuf_layout(bo, width, height, format);
++	if (ret)
++		return ret;
 +	bo->meta.format_modifier = DRM_FORMAT_MOD_LINEAR;
 +	bo->meta.total_size = ALIGN(bo->meta.total_size, (uint64_t)getpagesize());
 +
@@ -475,7 +487,7 @@ index 0000000..16f637e
 +}
 diff --git a/udmabuf_vk.c b/udmabuf_vk.c
 new file mode 100644
-index 0000000..0821930
+index 0000000..274bcbd
 --- /dev/null
 +++ b/udmabuf_vk.c
 @@ -0,0 +1,276 @@
@@ -585,7 +597,7 @@ index 0000000..0821930
 +
 +	result = vkCreateInstance(&instance_info, NULL, &vk.instance);
 +	if (result != VK_SUCCESS) {
-+		drv_logi("no Vulkan instance (%d): layouts by format alone\n", result);
++		drv_logi("no Vulkan instance (%d): no GPU, layouts by format\n", result);
 +		return;
 +	}
 +	result = vkEnumeratePhysicalDevices(vk.instance, &count, physical_devices);
@@ -606,7 +618,7 @@ index 0000000..0821930
 +		drv_logi("linear layouts from %s\n", vk.name);
 +		return;
 +	}
-+	drv_logi("no Vulkan device with DRM format modifiers (%u devices): layouts by format alone\n",
++	drv_logi("no Vulkan device with DRM format modifiers (%u devices): layouts by format\n",
 +		 count);
 +	vkDestroyInstance(vk.instance, NULL);
 +	vk.instance = VK_NULL_HANDLE;
@@ -734,7 +746,7 @@ index 0000000..0821930
 +	}
 +	result = vkCreateImage(vk.device, &image_info, NULL, &image);
 +	if (result != VK_SUCCESS)
-+		return wanted ? -EINVAL : -ENOTSUP;
++		return -EINVAL;
 +
 +	memset(layout, 0, sizeof(*layout));
 +	for (uint32_t plane = 0; plane < num_planes; plane++) {
@@ -757,7 +769,7 @@ index 0000000..0821930
 +}
 diff --git a/udmabuf_vk.h b/udmabuf_vk.h
 new file mode 100644
-index 0000000..c0dbfa3
+index 0000000..e52869e
 --- /dev/null
 +++ b/udmabuf_vk.h
 @@ -0,0 +1,35 @@
@@ -787,7 +799,7 @@ index 0000000..c0dbfa3
 + * The layout of a linear image of this format and size in the process's Vulkan driver. Without
 + * wanted: the layout the driver chooses. With wanted: its strides and offsets, if the driver takes
 + * them. Returns 0, -ENODEV without a Vulkan device that has DRM format modifiers, -ENOTSUP if the
-+ * device has no linear image of this format and size, -EINVAL if it refuses the wanted layout.
++ * device has no linear image of this format and size, -EINVAL if it refuses the image it has.
 + */
 +int udmabuf_vk_layout(uint32_t format, uint32_t width, uint32_t height,
 +		      const struct udmabuf_vk_layout *wanted, struct udmabuf_vk_layout *layout);
