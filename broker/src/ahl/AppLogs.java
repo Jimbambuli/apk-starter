@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * The log of each app as a file of the desktop (AHL_LOG/PACKAGE.log, Zygote.log) on the device-ART path. There an app
  * logs to logd as on a device (RuntimeInit sends System.out and System.err there, too); one logcat of the world follows
  * the app buffers (`-v threadtime`), and each line of an app process goes to the file of its package. The process is
- * told by its pid, as ActivityManagerService has it (getRunningAppProcesses): logd knows a writer by its credentials,
+ * told by its pid, as ahl.SystemZygote forked it or ActivityManagerService has it (getRunningAppProcesses): logd knows a writer by its credentials,
  * and an app's sandbox maps its uid only inside, so logd sees the desktop user's uid for every process of the world.
  * The user reads the file there, and the starter's open_logs and recordings take it from there, as on the host-ART path.
  * The lines of this process (system_server's: PackageManagerService, ActivityManagerService ...) go to AHL_LOG/system.log.
@@ -23,6 +23,11 @@ import java.util.regex.Pattern;
 final class AppLogs {
     /** threadtime: DATE TIME PID TID PRIO TAG: MESSAGE (logprint.cpp) */
     private static final Pattern LINE = Pattern.compile("^\\S+ \\S+ +(\\d+) .*$");
+
+    /** pid -> package of the processes ahl.SystemZygote had forked, known before their first line (AMS knows a process
+     *  only once it attached) */
+    private static final Map<Integer, String> FORKED = new java.util.concurrent.ConcurrentHashMap<>();
+    static void forked(int pid, String pkg) { FORKED.put(pid, pkg); }
 
     static void start() {
         Thread t = new Thread(AppLogs::follow, "app logs");
@@ -36,7 +41,7 @@ final class AppLogs {
         pb.environment().put("PATH", "/system/bin");
         pb.redirectError(ProcessBuilder.Redirect.to(new java.io.File("/dev/null")));   // no Redirect.DISCARD on Android
         android.app.ActivityManager am = SystemServices.ctx.getSystemService(android.app.ActivityManager.class);
-        Map<Integer, String> names = new HashMap<>();   // pid -> package; "" for a process of no app
+        Map<Integer, String> names = new HashMap<>();   // pid -> package from getRunningAppProcesses; "" for a process of no app
         Map<String, OutputStream> files = new HashMap<>();
         long asked = 0;
         try (BufferedReader r = new BufferedReader(new InputStreamReader(pb.start().getInputStream(), StandardCharsets.UTF_8))) {
@@ -44,7 +49,7 @@ final class AppLogs {
                 Matcher m = LINE.matcher(l);
                 if (!m.matches()) continue;
                 int pid = Integer.parseInt(m.group(1));
-                String pkg = pid == android.os.Process.myPid() ? "system" : names.get(pid);
+                String pkg = pid == android.os.Process.myPid() ? "system" : FORKED.getOrDefault(pid, names.get(pid));
                 long now = android.os.SystemClock.uptimeMillis();
                 // a process not seen yet, or not as an app's (it may not have attached yet): asked again, at most once a second
                 if (pkg == null || pkg.isEmpty() && now - asked > 1000) {

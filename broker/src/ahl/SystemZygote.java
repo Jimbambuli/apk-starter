@@ -113,7 +113,8 @@ final class SystemZygote {
             }
             android.content.pm.ApplicationInfo ai = SystemServices.ctx.getPackageManager().getApplicationInfo(pkg, 0);
             boolean installed = ai.sourceDir != null && ai.sourceDir.startsWith("/data/app/");
-            if (!installed && !pkg.equals(webViewProvider())) {
+            // the starter app is a privileged app of /product (device-world.sh) with a sandbox of its own, as an installed app
+            if (!installed && !pkg.equals(webViewProvider()) && !pkg.equals(AppConfig.STARTER)) {
                 if (nice != null && nice.startsWith("WebViewLoader-")) relroRefused(nice);
                 D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: no app of its own (" + ai.sourceDir + ")");
                 return -1;
@@ -134,6 +135,7 @@ final class SystemZygote {
             if (inner <= 0) { D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + ": the app's zygote answered " + inner); return -1; }
             // the zygote reports the pid in the app's own pid namespace; AMS needs the one Binder.getCallingPid gives here
             int pid = outerPid(z.pid, inner);
+            AppLogs.forked(pid, pkg);
             D.log("system zygote: " + nice + (child != null ? " isolated uid " + uid + " of " + pkg + " (code " + child.app.packageName + ")" : " uid " + uid)
                     + " seq " + seq + " forked by AOSP's zygote as pid " + inner + ", here " + pid);
             return pid;
