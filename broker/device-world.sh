@@ -28,15 +28,17 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
   sed -E -i 's#^(namespace\.[^ ]+\.permitted\.paths) *\+?= */data(/.*)?$#&\n\1 += '$(readlink -f /data)'\2#' $f; done
 # init's property loading (build.prop files in init's order, later values win) and what AHL sets as init: no kernel binder,
 # no HIDL, ashmem over memfd, logd without kernel log and audit readers (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106);
-# graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf), GLES over ANGLE, Vulkan from SwiftShader (the CPU
-# until Venus is a part of the build), composer3 (ranchu) with its no-op display (720x1280; the Wayland bridge is
-# ro.vendor.hwcomposer.mode=wayland, F1); PinnerService keeps the WebView provider out of locked memory (the sandbox's
+# graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf; Mesa finds them through its gralloc0 module), GLES
+# over ANGLE, Vulkan from Mesa's Venus over vtest to the process's own render server at /dev/socket/venus (Mesa reads
+# VN_DEBUG and VTEST_SOCKET_NAME from vendor.mesa.*, os_misc.c; broker/box.sh hal), composer3 (ranchu) with its no-op
+# display (720x1280; the Wayland bridge is ro.vendor.hwcomposer.mode=wayland, F1); PinnerService keeps the WebView provider out of locked memory (the sandbox's
 # RLIMIT_MEMLOCK is the desktop's: mlock of its 20 MB fails, SystemImpl.pinWebviewIfRequired then ends the provider's preparation)
 { cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true sys.use_memfd=true ro.ahl.memfd_without_ashmem=true \
     hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false \
     media.c2.hal.selection=aidl ro.audio.ihaladaptervendorextension_enabled=true pm.dexopt.install=skip pinner.pin_webview_size=0 ro.input.event_hub_library=libahl_eventhub.so \
-    ro.hardware.gralloc=minigbm ro.hardware.egl=angle ro.hardware.vulkan=pastel debug.renderengine.backend=skiaglthreaded \
+    ro.hardware.gralloc=minigbm ro.hardware.egl=angle ro.hardware.vulkan=virtio debug.renderengine.backend=skiaglthreaded \
+    vendor.mesa.vn.debug=vtest vendor.mesa.vtest.socket.name=/dev/socket/venus \
     ro.vendor.hwcomposer.mode=noop ro.vendor.hwcomposer.display_finder_mode=noop \
     ro.product.cpu.abilist=x86_64 ro.product.cpu.abilist32= ro.system.product.cpu.abilist=x86_64 ro.system.product.cpu.abilist32= \
     ro.vendor.product.cpu.abilist=x86_64 ro.vendor.product.cpu.abilist32=; } > $V/props0.txt
@@ -82,6 +84,9 @@ SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
 # (bionic, x86_64 or arm64; the WebView provider's too) through the native bridge of today's app process, as apk-starter
 # names it for the host-ART broker (AHL_BIO, AHL_DGT: box.sh NB)
 NBE=(); for c in bionic:AHL_BIO digitalis:AHL_DGT; do if [ -d $T/${c%:*} ]; then NBE+=(${c#*:}=$(readlink -f $T/${c%:*})); fi; done
+# the GPU of system_server's own windows (hwui's RenderThread, as in group graphics on a device): a render server of its own
+# (render-server.sh), at /dev/socket/venus
+. $B/render-server.sh; render_server $V/venus || exit 1; ln -s $V/venus/vtest /dev/socket/venus
 env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) "${NBE[@]}" \
   AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
   /system/bin/app_process64 -Djava.class.path=$SSCP:$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
