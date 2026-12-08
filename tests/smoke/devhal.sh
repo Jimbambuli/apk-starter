@@ -53,8 +53,10 @@ chk "the broker serves in the device ART" "grep -q 'broker: serving /' $O/broker
 # the services of class early_hal and hal in the world's vendor/etc/init (ahl.Hals starts all of them on the first lookup)
 awk '$1 == "service" {n = $2} $1 == "class" && n != "" && ($2 == "hal" || $2 == "early_hal") {print n; n = ""}' $(readlink -f $T/device)/vendor/etc/init/*.rc | sort > $O/hal-services.txt
 grep -v '^#' $B/system-services.txt | awk '$1 == "native" {print $2}' | sort > $O/native-services.txt
-chk "the list's native services started before its steps" "[ -s $O/native-services.txt ] && [ \"\$(grep -v ' (/vendor/\| (/host/' $O/started-before.txt | sed 's/.*started \([^ ]*\) .*/\1/' | sort)\" = \"\$(cat $O/native-services.txt)\" ]"
-chk "the HALs started when the list's services first looked up an instance, before the shell's lookups" "[ \"\$(grep ' (/vendor/\| (/host/' $O/started-before.txt | sed 's/.*started \([^ ]*\) .*/\1/' | sort)\" = \"\$(cat $O/hal-services.txt)\" ]"
+# what started before the shell's lookups, by service name (a HAL's program may be in an APEX: the audio effects HAL)
+sed 's/.*started \([^ ]*\) .*/\1/' $O/started-before.txt | sort > $O/started-names.txt
+chk "the list's native services started before its steps" "[ -s $O/native-services.txt ] && [ \"\$(comm -23 $O/started-names.txt $O/hal-services.txt)\" = \"\$(cat $O/native-services.txt)\" ]"
+chk "the HALs started when the list's services first looked up an instance, before the shell's lookups" "[ \"\$(comm -12 $O/started-names.txt $O/hal-services.txt)\" = \"\$(cat $O/hal-services.txt)\" ]"
 chk "the world's HALs are declared (its VINTF fragments)" "grep 'hals: declared' $O/broker.log | grep -q 'android.hardware.light.ILights/default' && grep 'hals: declared' $O/broker.log | grep -q 'android.hardware.audio.core.IModule/default'"
 chk "lights: started on the lookup, its instance added as nobody" "added android.hardware.light.ILights/default 9999"
 chk "power: likewise" "added android.hardware.power.IPower/default 9999"
