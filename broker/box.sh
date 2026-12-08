@@ -136,6 +136,8 @@ fi
 # (graphics: Venus, §11), only the app's uid mapped, no capabilities. The broker sockets of the app's isolated processes,
 # one per isolated uid, at /dev/socket/isolated/UID (ahl.SystemZygote: SOCK without .sock, .iso). libahl_d_appzygote: what
 # the sandbox refuses of the zygote's specialization, init's sockets, and an isolated process' confinement.
+# /data/system holds the broker's socket unsolzygotesocket (ahl.SystemZygote reportExits: the zygote's reports of its
+# children's ends), read only for the app natively.
 # The network only for an app of init's group inet (INTERNET, AHL_APP_NET=1 from ahl.SystemZygote), as on a device: the
 # machine's network and the resolver of bionic's processes, DnsResolver's /dev/socket/dnsproxyd (ahl_resolv; netd.rc
 # makes it for group inet only).
@@ -187,7 +189,7 @@ if [ "$role" = appzygote ]; then
   exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid "${net[@]}" \
     --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DW/product /product --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
     --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind $DW/props /dev/__properties__ \
-    --bind $d/root /data "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
+    --bind $d/root /data --ro-bind-try $d/root/system /data/system "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
     --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" "${iso[@]}" \
     --chdir / --clearenv --setenv PATH /system/bin:/vendor/bin "${NE[@]}" --setenv LD_PRELOAD /system/lib64/libahl_d_appzygote.so \
     --setenv AHL_ZYGOTE_SOCKETS 1 ${AHL_SDK:+--setenv AHL_SDK $AHL_SDK --setenv AHL_RELEASE $AHL_RELEASE} /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1

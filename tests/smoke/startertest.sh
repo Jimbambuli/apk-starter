@@ -28,7 +28,8 @@ chk "native code for other processors only: 7" '[ $(rc $CLI --install $B/st_arm.
 ask() { echo $1 | python3 -I -c "import pty, sys; pty.spawn(sys.argv[1:])" bash $CLI $2 $B/st_old.apk > $O/ask-$1.txt 2>&1; }
 chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "App io.github.jimbambuli.ahl.stold targets deprecated sdk version" $AHL_HOME/log/system.log && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 chk "... asked at a terminal, no: not installed" 'ask n --install; grep -q "(target SDK 22).*Install it anyway? \[y/N\]" $O/ask-n.txt && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
-chk "... yes: installed and started" 'ask y; grep -q "installed io.github.jimbambuli.ahl.stold uid .* by com.android.shell" $BL && swait $APPSLOG/io.github.jimbambuli.ahl.stold.log 0 "ST create" 20'
+# (an app built for Android 5 shows PermissionController's review of its permissions before its own activity, ActivityStarter)
+chk "... yes: installed and started, its permissions reviewed first" 'ask y; grep -q "installed io.github.jimbambuli.ahl.stold uid .* by com.android.shell" $BL && grep -q "^Warning: com.android.permissioncontroller/.permission.ui.ReviewPermissionsActivity is shown first" $O/ask-y.txt'
 $CLI uninstall io.github.jimbambuli.ahl.stold > /dev/null 2>&1
 chk "... --allow-old-target: installed without a question" '[ $(rc $CLI --allow-old-target --install $B/st_old.apk) = 0 ] && $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 $CLI uninstall io.github.jimbambuli.ahl.stold > /dev/null 2>&1
@@ -71,7 +72,7 @@ chk "the broker dies meanwhile: said, with its log" '[ $c = 1 ] && grep -q "the 
 $CLI stop > /dev/null; n=$(new $L)
 chk "--sdk 34: this start" '[ $(rc $CLI --sdk 34 $P) = 0 ] && swait $L $n "ST create sdk 34 release 14" 20'
 chk "--sdk of a level there is none: 2" '[ $(rc $CLI --sdk 99 $P) = 2 ]'
-n=$(new $L); chk "--size: remembered" '[ $(rc $CLI --size 700x500 $P -- --es cmd kill) = 0 ]; sleep 2; n=$(new $L); $CLI $P > /dev/null; swait $L $n "ST create .*config 700x500" 20'
+# (--size: the part startersize)
 n=$(new $L); $CLI shell config put $P mouse 1; $CLI shell config put $P sdk 35 > /dev/null; $CLI $P -- --es cmd kill > /dev/null; sleep 2; n=$(new $L)
 chk "sdk setting" '$CLI $P > /dev/null; swait $L $n "ST create sdk 35 release 15" 20'
 swait $L $n 'TIME first_frame' 20; sleep 1
@@ -96,11 +97,6 @@ $CLI $P > /dev/null; SN=$(new $SL); $CLI $P -- --es cmd kill > /dev/null
 chk "APP_ENDED: signal" 'swait $SL $SN "ST ended io.github.jimbambuli.ahl.st code 137 signal 9" 15'
 $CLI $P > /dev/null; SN=$(new $SL); $CLI $P -- --es cmd crash > /dev/null
 chk "APP_ENDED: exception" 'swait $SL $SN "ST ended io.github.jimbambuli.ahl.st code 10 signal -1" 15'
-for i in $(seq 100); do ls $AHL_HOME/log/debug/*.zip > /dev/null 2>&1 && break; sleep 0.1; done
-for Z in $(ls $AHL_HOME/log/debug/$P-*.zip 2> /dev/null); do unzip -l $Z | grep -q Main/activity && break; done
-chk "debug: a recording of the start" '[ -n "$Z" ] && unzip -l $Z | grep -q manifest.json && unzip -l $Z | grep -qE "0[0-9]-Main/(activity.txt|views.zip)" && unzip -p $Z "*/log*.txt" | grep -q "ST intent" && unzip -p $Z "*Main/activity.txt" | grep -q "View Hierarchy"'
-chk "debug: personal data removed" '! unzip -p $Z "*/log*.txt" "*/activity.txt" | grep -qF "$HOME/" && unzip -p $Z "*/CONTENTS.txt" | grep -q Removed'
-chk "debug: listed" '$CLI debug $P | grep -q "$(basename "$Z")"'
 $CLI shell config put $P debug > /dev/null
 $CLI shell grant $P android.permission.CAMERA; n=$(new $L); $CLI $P > /dev/null; swait $L $n 'camera true' 15; SN=$(new $SL)
 # an app with permission definitions of its own comes and goes (PermissionManagerServiceImpl: onPackageInstalled and
@@ -131,34 +127,16 @@ $CLI stop > /dev/null; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... still after the broker started again" 'swait $L $n "ST unknown true" 20'
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES deny >> $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... switched off: false" 'swait $L $n "ST unknown false" 10'
-# (the APK in its own directory of the shared storage: scoped storage shows it no file of others by path)
-D=$AHL_HOME/storage/Android/data/io.github.jimbambuli.ahl.st/files; mkdir -p $D && cp $B/mod.apk $D/
-$CLI $S > /dev/null 2>&1; sleep 1
-SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
-chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm io.github.jimbambuli.ahl.mod Mod 1.0 from io.github.jimbambuli.ahl.st" 5 && $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
-n=$(new $L); $CLI $P -- --es cmd install > /dev/null
-chk "... no" 'swait $L $n "ST session 3 " 20'
-# an update of an app it installed, asked without user action (USER_ACTION_NOT_REQUIRED, UPDATE_PACKAGES_WITHOUT_USER_ACTION)
-SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
-chk "its own installed app updated without asking the user" 'swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 20 && ! since $L $n | grep -q "ST session -1 " && ! since $SL $SN | grep -q "ST confirm"'
-n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
-chk "... again within 30 s: the user is asked (here: no)" 'swait $L $n "ST session 3 " 20 && since $L $n | grep -q "ST session -1 "'
-cp $B/st_old.apk $D/
-n=$(new $L); BN=$(new $BL); $CLI $P -- --es cmd install --es apk st_old.apk --ez bypass true > /dev/null
-chk "an app cannot give itself the bypass of the low target SDK block" 'swait $BL $BN "io.github.jimbambuli.ahl.st uid [0-9]+ may not bypass the low target SDK block: dropped" 20 && swait $L $n "ST session (3|7) " 20 && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
-n=$(new $L); chk "a web link of an app: the desktop's browser" '$CLI $P -- --es cmd web > /dev/null; for i in $(seq 50); do grep -q "OpenURI https://example.org/web" $O/portal.log && break; sleep 0.1; done; grep -q "OpenURI https://example.org/web" $O/portal.log'
-# --- pinned shortcuts (ahl.Shortcuts): the app asks, the default launcher (the starter) confirms, the shortcut gets a desktop entry that starts it
-n=$(new $L); SN=$(new $SL); ES=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.shortcut.pinned.desktop
-chk "requestPinShortcut: the starter confirms, the app gets the result" '$CLI $P -- --es cmd pin > /dev/null; swait $L $n "ST pin supported true requested true" 20 && swait $SL $SN "ST pin shortcut pinned Pinned one valid true accepted true" 20 && swait $L $n "ST pin result 1" 20'
-chk "... its desktop entry starts the shortcut" 'for i in $(seq 50); do [ -f $ES ] && break; sleep 0.1; done; grep -qx "Name=Pinned one" $ES && grep -q "^Exec=.* shortcut $P pinned$" $ES && n=$(new $L) && eval "$(sed -n "s/^Exec=//p" $ES)" > /dev/null 2>&1 && swait $L $n "ST intent android.intent.action.VIEW data ahlst://pinned" 10'
+# (debug recordings, an installer's session, a web link and pinned shortcuts: the part starterplus)
+ES=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.shortcut.pinned.desktop
 chk "--remove of what is not installed: 2" '[ $(rc $CLI --remove org.example.none) = 2 ]'
 chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($CLI --list)" ] && [ ! -e $APPS/$P/ce ] && [ ! -e $E ] && [ ! -e $ES ]'
 SN=$(new $SL); chk "--setup-aurora: the starter" '[ $(rc $CLI --setup-aurora) = 0 ] && swait $SL $SN "ST setup aurora" 15'
 cp $B/mod.apk "$O/else where/mod.apk"; SN=$(new $SL)
 chk "an APK opened with the starter (double click): content://, not installed" '[ $(rc $CLI --uri "file://${O// /%20}/else%20where/mod.apk" $S) = 0 ] && swait $SL $SN "ST view application/vnd.android.package-archive content bytes $(stat -c %s $B/mod.apk)" 15 && ! $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
-# --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -c HOME` opens it
+# --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -a MAIN -c HOME` opens it
 SN=$(new $SL)
-chk "cmd activity start -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && grep -qx "android.app.role.HOME $S" $AHL_HOME/broker/system/roles'
+chk "cmd activity start -a MAIN -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -a android.intent.action.MAIN -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && $CLI shell cmd role get-role-holders android.app.role.HOME > $O/role.txt 2>&1 && grep -qx "$S" $O/role.txt'
 kill $PP
 cat $O/summary.txt
 [ $ok = 0 ]

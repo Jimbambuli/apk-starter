@@ -20,6 +20,8 @@ libamidi libcamera2ndk libOpenMAXAL libOpenSLES libRS libstdc++
 webview android.software.webview.prebuilt.xml
 # the starter's settings of an app: the provider of the system process that hands its calls to the broker (aosp/vendor/ahl/appconfig)
 AhlAppConfig
+# files of the desktop for an app: the documents provider of a package of its own (aosp/vendor/ahl/desktopfiles)
+AhlDesktopFiles
 platform.xml privapp-permissions-platform.xml framework-sysconfig.xml init.environ.rc linker libahl_d_rt_device
 # the shared libraries apps name in <uses-library> : jars and their permission entries
 org.apache.http.legacy.impl org.apache.http.legacy.xml com.android.location.provider.xml com.android.future.usb.accessory.impl
