@@ -155,6 +155,22 @@ struct WaylandFrameComposer::State {
 
     uint64_t frames = 0, acquireFences = 0, acquireSignaled = 0, presentFences = 0, releasedInTime = 0;
 
+    // the task's part of the client target b on its window (mu held)
+    void show(Task* t, Buffer* b) {
+        wl_surface_attach(t->surface, b->wl, 0, 0);
+        wp_viewport_set_source(t->viewport, wl_fixed_from_int(t->x), wl_fixed_from_int(t->y), wl_fixed_from_int(t->w),
+                               wl_fixed_from_int(t->h));
+        wp_viewport_set_destination(t->viewport, t->w, t->h);
+        wl_surface_damage_buffer(t->surface, 0, 0, INT32_MAX, INT32_MAX);
+        wl_surface_commit(t->surface);
+        b->busy = true;
+        if (t->shown) return;
+        t->shown = true;
+        ALOGI("hwc3-wayland: task %d: first frame %.1f ms after its first layers", t->id,
+              static_cast<double>(nowNs() - t->seenAt) / 1e6);
+        tell("shown %d", t->id);
+    }
+
     void tell(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
         char line[256];
         va_list ap;
@@ -208,8 +224,15 @@ void surfaceConfigure(void* data, xdg_surface* xs, uint32_t serial) {
     auto* t = static_cast<State::Task*>(data);
     xdg_surface_ack_configure(xs, serial);
     std::scoped_lock l(t->st->mu);
-    if (!t->configured) ALOGI("hwc3-wayland: task %d: toplevel configured", t->id);
+    if (t->configured) return;
+    ALOGI("hwc3-wayland: task %d: toplevel configured", t->id);
     t->configured = true;
+    // the frame with its first layers came before this: it is shown now, from the client target of that frame, which
+    // SurfaceFlinger keeps until its next one. An app that draws once gives no later frame to show it with
+    if (t->st->last != nullptr && t->missingSince == 0) {
+        t->st->show(t, t->st->last);
+        wl_display_flush(t->st->dpy);
+    }
 }
 const xdg_surface_listener kSurface = {surfaceConfigure};
 
@@ -718,21 +741,9 @@ HWC3::Error WaylandFrameComposer::presentDisplay(
     uint32_t shown = 0;
     for (auto& [id, t] : s.tasks) {
         if (!t->configured) continue;
-        wl_surface_attach(t->surface, b->wl, 0, 0);
-        wp_viewport_set_source(t->viewport, wl_fixed_from_int(t->x), wl_fixed_from_int(t->y), wl_fixed_from_int(t->w),
-                               wl_fixed_from_int(t->h));
-        wp_viewport_set_destination(t->viewport, t->w, t->h);
-        wl_surface_damage_buffer(t->surface, 0, 0, INT32_MAX, INT32_MAX);
-        wl_surface_commit(t->surface);
+        s.show(t.get(), b.get());
         shown++;
-        if (!t->shown) {
-            t->shown = true;
-            ALOGI("hwc3-wayland: task %d: first frame %.1f ms after its first layers", t->id,
-                  static_cast<double>(nowNs() - t->seenAt) / 1e6);
-            s.tell("shown %d", t->id);
-        }
     }
-    if (shown > 0) b->busy = true;
     wl_display_flush(s.dpy);
     // the present fence: the previous client target is given back (wl_buffer.release) and the compositor's reads of it are done
     // (the dma-buf's implicit fences as a sync_file); SurfaceFlinger releases the previous buffer with it

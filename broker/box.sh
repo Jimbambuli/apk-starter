@@ -138,12 +138,21 @@ fi
 # ActivityManagerService's requests, which ahl.SystemZygote hands on to /dev/socket/zygote of this sandbox. The device's
 # layout as for a native service (/system, /vendor, /apex, the linker configuration, the property area read only, logd),
 # the app's broker socket SOCK as its service manager, its data at /data (code as the PackageManagerService installed it:
-# AHL_APP_CODE), the world's app partition /product (the WebView provider, the starter app: device-world.sh), its own render server at /dev/socket/venus
+# AHL_APP_CODE), the world's app partition /product (the WebView provider, the starter app: device-world.sh) and /system_ext as the
+# link into /system it is in the world (the class loader of an app of the system's partitions asks for it), its own render server at /dev/socket/venus
 # (graphics: Venus, §11), only the app's uid mapped, no capabilities. The broker sockets of the app's isolated processes,
 # one per isolated uid, at /dev/socket/isolated/UID (ahl.SystemZygote: SOCK without .sock, .iso). libahl_d_appzygote: what
 # the sandbox refuses of the zygote's specialization, init's sockets, and an isolated process' confinement.
 # /data/system holds the broker's socket unsolzygotesocket (ahl.SystemZygote reportExits: the zygote's reports of its
 # children's ends), read only for the app natively.
+# A privileged or platform-signed app (AHL_APP_STAGED=1 from ahl.SystemZygote) sees /data/app read only, the sessions' staging
+# directories in it: on a device SELinux gives them to priv_app and platform_app (AOSP's PackageInstaller reads a session's APK
+# by its path).
+# The packages of the system's partitions share one sandbox and one zygote, as on a device (AHL_APP_SHARED from
+# ahl.SystemZygote: the file with their names; PACKAGE is the sandbox' name, UID its number, SOCK the directory of the broker
+# sockets of its uids, one per uid, at /dev/socket/uid): the zygote under the system's uid, every listed package's data of
+# user 0, the network and /data/app as above. libahl_d_appzygote (AHL_UIDS) gives each process the uid it was forked for and
+# its socket. The packages in it are not kept apart from each other (NAMED DEVIATION, ahl.SystemZygote).
 # The network only for an app of init's group inet (INTERNET, AHL_APP_NET=1 from ahl.SystemZygote), as on a device: the
 # machine's network and the resolver of bionic's processes, DnsResolver's /dev/socket/dnsproxyd (ahl_resolv; netd.rc
 # makes it for group inet only).
@@ -155,19 +164,21 @@ fi
 # connects (ahl.SystemZygote). The portal maps no uid: libahl_d_appzygote reports the app's (AHL_UID) and the device paths of
 # descriptors in the world (AHL_WORLD) for the zygote's descriptor check.
 if [ "$role" = appzygote ]; then
-  pkg=$1 uid=$2 sock=$3; d=$AHL_APPS/$pkg; S=${sock%.sock}.dev
+  pkg=$1 uid=$2 sock=$3; d=$AHL_APPS/$pkg; base=${sock%.sock}; muid=$uid; SH=(); PK=()
+  if [ -n "$AHL_APP_SHARED" ]; then base=${sock%.uid}; muid=1000; SH=(AHL_UIDS=1); mapfile -t PK < "$AHL_APP_SHARED"; fi
+  S=$base.dev
   ENV=(); while read -r k n v; do [ "$k" = export ] && ENV+=("$n=$v"); done < $DV/init.environ.rc
   while read -r k n v; do [ "$k" = export ] && ENV+=("$n=$v"); done < $DW/classpath.env
   SDKV=(); [ -n "$AHL_SDK" ] && SDKV=(AHL_SDK=$AHL_SDK AHL_RELEASE=$AHL_RELEASE)   # the Android version the app sees (ahl.SystemZygote)
   if [ -n "$IN" ]; then   # the portal sub-sandbox (below): its paths, then the zygote as natively
     echo >&200   # it began (spawn --retry)
     ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)   # init.rc's, as device-world.sh (the portal's limits, not the broker's)
-    ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $DW/product /product; ln -sfn $DV/apex /apex
+    ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $DW/product /product; ln -sfn $DV/apex /apex; ln -sfn $DV/system/system_ext /system_ext
     ln -sfn $DW/linkerconfig /linkerconfig; ln -sfn $DW/props /dev/__properties__; ln -sfn /dev/null /dev/hwbinder
     ln -sfn $S /dev/socket; ln -sfn $d/root /data; cd /
     for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 200 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done   # nothing inherited reaches the zygote
-    $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ENV[@]}" "${SDKV[@]}" LD_PRELOAD=/system/lib64/libahl_d_appzygote.so AHL_ZYGOTE_SOCKETS=1 \
-      AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- &
+    $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ENV[@]}" "${SDKV[@]}" "${SH[@]}" LD_PRELOAD=/system/lib64/libahl_d_appzygote.so AHL_ZYGOTE_SOCKETS=1 \
+      AHL_UID=$muid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- &
     read -r -u 200 &   # it ends with the broker (box.sh hal)
     # then the app's processes as well: forked by the zygote, they would keep the sub-sandbox (its bwrap) alive; this
     # sandbox's pid namespace is the app's alone. Also when the portal's --watch-bus signals this shell alone (FLAT2)
@@ -177,28 +188,36 @@ if [ "$role" = appzygote ]; then
   mkdir -p $d/root/app $d/root/user/0 $d/root/user_de/0 $d/root/dalvik-cache $d/root/misc $d/ce $d/de
   . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
   if [ -n "$FP" ]; then
-    for l in user/0 user_de/0; do t=$d/ce; [ $l = user_de/0 ] && t=$d/de; [ -d $d/root/$l/$pkg ] && [ ! -L $d/root/$l/$pkg ] && rmdir $d/root/$l/$pkg; ln -sfn $t $d/root/$l/$pkg; done
+    [ ${#PK[@]} = 0 ] && for l in user/0 user_de/0; do t=$d/ce; [ $l = user_de/0 ] && t=$d/de; [ -d $d/root/$l/$pkg ] && [ ! -L $d/root/$l/$pkg ] && rmdir $d/root/$l/$pkg; ln -sfn $t $d/root/$l/$pkg; done
     fs=(--sandbox --watch-bus --expose-pids --forward-fd=200 --sandbox-expose-path=$S --sandbox-expose-path=$d
         --sandbox-expose-path-ro=$DW/props --sandbox-expose-path-ro=$DW/linkerconfig --sandbox-expose-path-ro=$DW/product --sandbox-expose-path-ro=$DW/classpath.env)
-    rm -rf $S; mkdir -p $S; ln $sock $S/rpc_servicemanager; ln $DW/venus/app-$uid/vtest $S/venus; [ -S $DW/socket/logdw ] && ln -L $DW/socket/logdw $S/logdw
-    if [ -n "$AHL_APP_CODE" ]; then mkdir -p $d/root/app/${AHL_APP_CODE%/*}; ln -sfn $AHL_REG/$AHL_APP_CODE $d/root/app/$AHL_APP_CODE; fs+=(--sandbox-expose-path-ro=$AHL_REG/$AHL_APP_CODE); fi
-    if [ -d ${sock%.sock}.iso ]; then ln -s ${sock%.sock}.iso $S/isolated; fs+=(--sandbox-expose-path=${sock%.sock}.iso); fi
+    rm -rf $S; mkdir -p $S; ln $DW/venus/app-$uid/vtest $S/venus
+    if [ ${#PK[@]} = 0 ]; then ln $sock $S/rpc_servicemanager; else ln -s $sock $S/uid; mkdir $S/rpc_servicemanager; fs+=(--sandbox-expose-path=$sock)
+      for p in "${PK[@]}"; do mkdir -p $AHL_APPS/$p/ce $AHL_APPS/$p/de; ln -sfn $AHL_APPS/$p/ce $d/root/user/0/$p; ln -sfn $AHL_APPS/$p/de $d/root/user_de/0/$p; fs+=(--sandbox-expose-path=$AHL_APPS/$p); done; fi
+    [ -S $DW/socket/logdw ] && ln -L $DW/socket/logdw $S/logdw
+    if [ "$AHL_APP_STAGED" = 1 ]; then rm -rf $d/root/app; ln -sfn $AHL_REG $d/root/app; fs+=(--sandbox-expose-path-ro=$AHL_REG)
+    elif [ -n "$AHL_APP_CODE" ]; then mkdir -p $d/root/app/${AHL_APP_CODE%/*}; ln -sfn $AHL_REG/$AHL_APP_CODE $d/root/app/$AHL_APP_CODE; fs+=(--sandbox-expose-path-ro=$AHL_REG/$AHL_APP_CODE); fi
+    if [ -d $base.iso ]; then ln -s $base.iso $S/isolated; fs+=(--sandbox-expose-path=$base.iso); fi
     if [ "$AHL_APP_NET" = 1 ]; then [ -S $DW/socket/dnsproxyd ] && ln -L $DW/socket/dnsproxyd $S/dnsproxyd; else fs+=(--no-network); fi
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
     exec $B/spawn - - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh appzygote-in "${ARGS[@]}"
   fi
-  mkdir -p $d/root/user/0/$pkg $d/root/user_de/0/$pkg
+  data=(--bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg) sm=(--bind $sock /dev/socket/rpc_servicemanager)
+  if [ ${#PK[@]} = 0 ]; then mkdir -p $d/root/user/0/$pkg $d/root/user_de/0/$pkg
+  else data=() sm=(--bind $sock /dev/socket/uid --dir /dev/socket/rpc_servicemanager)   # the name libbinder looks for (ProcessState::init: is there a service manager socket); each process connects to its uid's (libahl_d_appzygote)
+    for p in "${PK[@]}"; do mkdir -p $AHL_APPS/$p/ce $AHL_APPS/$p/de $d/root/user/0/$p $d/root/user_de/0/$p; data+=(--bind $AHL_APPS/$p/ce /data/user/0/$p --bind $AHL_APPS/$p/de /data/user_de/0/$p); done; fi
   net=() dns=(); [ "$AHL_APP_NET" = 1 ] && net=(--share-net) dns=(--bind-try $DW/socket/dnsproxyd /dev/socket/dnsproxyd)
   code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
-  iso=(); [ -d ${sock%.sock}.iso ] && iso=(--bind ${sock%.sock}.iso /dev/socket/isolated)
+  [ "$AHL_APP_STAGED" = 1 ] && code=(--ro-bind $AHL_REG /data/app)
+  iso=(); [ -d $base.iso ] && iso=(--bind $base.iso /dev/socket/isolated)
   NE=(); for v in "${ENV[@]}"; do NE+=(--setenv "${v%%=*}" "${v#*=}"); done
-  exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid "${net[@]}" \
-    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DW/product /product --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
+  exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $muid --gid $muid "${net[@]}" \
+    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DW/product /product --ro-bind $DV/apex /apex --symlink system/system_ext /system_ext --ro-bind $DW/linkerconfig /linkerconfig \
     --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind $DW/props /dev/__properties__ \
-    --bind $d/root /data --ro-bind-try $d/root/system /data/system "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
-    --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" "${iso[@]}" \
+    --bind $d/root /data --ro-bind-try $d/root/system /data/system "${code[@]}" "${data[@]}" \
+    "${sm[@]}" --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" "${iso[@]}" \
     --chdir / --clearenv --setenv PATH /system/bin:/vendor/bin "${NE[@]}" --setenv LD_PRELOAD /system/lib64/libahl_d_appzygote.so \
-    --setenv AHL_ZYGOTE_SOCKETS 1 ${AHL_SDK:+--setenv AHL_SDK $AHL_SDK --setenv AHL_RELEASE $AHL_RELEASE} /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
+    --setenv AHL_ZYGOTE_SOCKETS 1 ${AHL_APP_SHARED:+--setenv AHL_UIDS 1} ${AHL_SDK:+--setenv AHL_SDK $AHL_SDK --setenv AHL_RELEASE $AHL_RELEASE} /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
 fi
 # box.sh am [cmd] COMMAND...   the shell client (ahl.Shell, AHL draft 7.2 §4): app_process64 of the device world with
 # broker.dex, in a sandbox of its own with the device's layout as a native service has it (/system, /vendor, /apex, the

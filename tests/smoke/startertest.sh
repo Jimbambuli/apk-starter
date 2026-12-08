@@ -107,13 +107,20 @@ chk "a granted permission stays while an app with own permissions is installed a
 SN=$(new $SL)
 n=$(new $BL); $CLI shell revoke $P android.permission.CAMERA
 chk "a revoked permission ends the process" 'swait $BL $n "process $P pid .* ended" 10; sleep 1; n=$(new $L); $CLI $P > /dev/null; swait $L $n "ST create .*camera false" 15; ! since $SL $SN | grep -q "ST ended"'
+# an app's pid is one of its own pid namespace: with the number the system's process has in its own, the app is not the system
+# (ActivityManagerService grants its own pid every permission and every URI; the app's process gets that number sooner or later)
+SP=$(grep -a ' I ActivityManager: ' $AHL_HOME/log/system.log | tail -1 | awk '{print $3}'); n=$(new $L); $CLI $P -- --es cmd perm --ei pid $SP > /dev/null
+chk "the system's pid named by an app is not the system" 'swait $L $n "ST perm pid $SP camera false uri false" 10'
 $CLI shell grant $P android.permission.CAMERA
 n=$(new $BL); $CLI clear $P > $O/clear.txt
 chk "clear: data, permission decisions; the process ended" 'grep -qx Success $O/clear.txt && n2=$(new $L) && $CLI $P > /dev/null && swait $L $n2 "ST create .*marker false .*camera false" 15'
 n=$(new $L); $CLI $P -- --es cmd clear > /dev/null; sleep 2; n=$(new $L); $CLI $P > /dev/null
 chk "an app clears its own data" 'swait $L $n "ST create .*marker false" 15'
-$CLI shell grant $P android.permission.CAMERA; $CLI --remove $P > $O/remove.txt
+$CLI shell grant $P android.permission.CAMERA; n=$(new $BL); $CLI --remove $P > $O/remove.txt
 chk "--remove: data kept" 'grep -qx Success $O/remove.txt && ! $CLI --list | grep -q "^$P" && [ -e $APPS/$P/ce/files/marker ] && [ ! -e $E ]'
+chk "... the removed app's zygote ends with it" 'swait $BL $n "system zygote: AOSP.s zygote of uid ${U1##* } ended: its package was removed" 10'
+# (a stop right after the change: AOSP writes permission and app op state 1 to 2 s later, AccessPersistence, and at the shutdown
+# what is still pending, frameworks-base-0019)
 $CLI stop > /dev/null   # the kept data is known to the next broker, too
 chk "kept data is not another signer's" '[ $(rc $CLI --install $B/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
 n=$(new $L); chk "a reinstall finds it: uid, data, permissions" '[ $(rc $CLI $B/st2.apk) = 0 ] && swait $L $n "ST create .*marker true uid ${U1##* } camera true" 20'
@@ -127,7 +134,26 @@ $CLI stop > /dev/null; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... still after the broker started again" 'swait $L $n "ST unknown true" 20'
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES deny >> $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... switched off: false" 'swait $L $n "ST unknown false" 10'
-# (debug recordings, an installer's session, a web link and pinned shortcuts: the part starterplus)
+# an installer's session (the APK in its own files directory, as an app store downloads it): AOSP's PackageInstaller asks, its
+# dialog a window of the desktop; the user's answer is a tap on its button (android:id/button1 install, button2 cancel), found in
+# WindowManager's view dump
+answer() { local b=button1 i v=; [ $1 = yes ] || b=button2
+  for i in $(seq 60); do $CLI shell cmd window dump-visible-window-views > $O/views.zip 2> /dev/null
+    v=$(python3 -I $B/viewdump.py $O/views.zip com.android.packageinstaller 2> /dev/null | python3 -I $B/viewdump.py --pick id/$b) && break; sleep 0.3; done
+  [ -n "$v" ] && $CLI shell input tap $v > /dev/null 2>&1; }
+$CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES allow >> $O/appops.txt 2>&1
+D=$APPS/$P/ce/files; mkdir -p $D && cp $B/mod.apk $D/
+BN=$(new $BL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
+chk "another app installs: AOSP's PackageInstaller asks, its dialog a window of the desktop" 'swait $L $n "ST session -1 " 20 && swait $BL $BN "desktop tasks: told app [0-9]+ com.android.packageinstaller " 20 && K=$(since $BL $BN | sed -n "s/.*desktop tasks: told app \([0-9]*\) com.android.packageinstaller .*/\1/p" | head -1) && swait $BL $BN "desktop tasks: shown $K\$" 20'
+chk "... yes: installed" 'answer yes && swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 30 && $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
+n=$(new $L); $CLI $P -- --es cmd install > /dev/null
+chk "... no" 'swait $L $n "ST session -1 " 20 && answer no && swait $L $n "ST session 3 " 20'
+# an update of an app it installed, asked without user action (USER_ACTION_NOT_REQUIRED, UPDATE_PACKAGES_WITHOUT_USER_ACTION)
+n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
+chk "its own installed app updated without asking the user" 'swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 20 && ! since $L $n | grep -q "ST session -1 "'
+n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
+chk "... again within 30 s: the user is asked (here: no)" 'swait $L $n "ST session -1 " 20 && answer no && swait $L $n "ST session 3 " 20'
+# (debug recordings, the bypass of the low target SDK block, a web link and pinned shortcuts: the part starterplus)
 ES=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.shortcut.pinned.desktop
 chk "--remove of what is not installed: 2" '[ $(rc $CLI --remove org.example.none) = 2 ]'
 chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($CLI --list)" ] && [ ! -e $APPS/$P/ce ] && [ ! -e $E ] && [ ! -e $ES ]'
@@ -137,6 +163,12 @@ chk "an APK opened with the starter (double click): content://, not installed" '
 # --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -a MAIN -c HOME` opens it
 SN=$(new $SL)
 chk "cmd activity start -a MAIN -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -a android.intent.action.MAIN -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && $CLI shell cmd role get-role-holders android.app.role.HOME > $O/role.txt 2>&1 && grep -qx "$S" $O/role.txt'
+# the system's packages share a sandbox: the broker socket of a uid serves only the processes forked for it. A program the
+# starter's stand-in runs (keystore_cli_v2: a client of the service manager) at its own uid's socket, then at the installer's
+SYS=$AHL_HOME/log/system.log; IU=$($CLI shell cmd package list packages -U com.android.packageinstaller | sed -n 's/.* uid:\([0-9]*\)$/\1/p')
+starter --es cmd socket; chk "a program of a system package has its service manager at the socket of its package's uid" 'swait $SL $SN "ST socket uid own exit" 30 && ! grep -q "rpc: pid [0-9]* refused" $SYS'
+starter --es cmd socket --es uid "$IU"; chk "... and none at the socket of another system package's uid (the installer's): refused" '[ -n "$IU" ] && swait $SL $SN "ST socket uid $IU exit none" 30 && grep -q "rpc: pid [0-9]* refused at the socket of uid $IU: forked for uid " $SYS'
+since $SL 0 | grep -a "ST socket" | cut -c1-300 >> $O/socket.txt
 kill $PP
 cat $O/summary.txt
 [ $ok = 0 ]

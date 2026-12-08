@@ -18,6 +18,11 @@ final class Rpc {
      * processes of one sandbox carry the caller's pid of that namespace, others pid 0.
      */
     static native boolean serve(String socketPath, android.os.IBinder root, int uid, int sandbox);
+    /** The sockets of sandbox serve only a process forked for their uid (forked) and its descendants: a sandbox that
+     *  holds processes of several uids (ahl.SystemZygote: the system's packages). Before its first socket. */
+    static native void checked(int sandbox);
+    /** The system zygote forked pid (as this process sees it) for uid; uid -1: the process ended. */
+    static native void forked(int pid, int uid);
     /** sm as defaultServiceManager() of this process' native code (the broker's own service manager). */
     static native void setServiceManager(android.os.IBinder sm);
     /** The service manager has added service n: the callbacks of this process' native code waiting for it. */

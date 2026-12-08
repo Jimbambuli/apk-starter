@@ -14,7 +14,7 @@ HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
   meson --version; ninja --version; python3 -c 'import mako; print("mako", mako.__version__)'   # Mesa's Venus driver (mesa_venus)
-  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml data/seccomp broker/jni/lock_device.c broker/jni/prio_device.c broker/jni/alarm_device.c broker/jni/zygote_child_device.c broker/jni/owner_device.c broker/jni/ahlpath.c broker/jni/appzygote_device.c broker/jni/seal.h broker/jni/resolv_device.c data/ahl_resolv.rc \
+  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml data/seccomp broker/jni/lock_device.c broker/jni/prio_device.c broker/jni/alarm_device.c broker/jni/owner_device.c broker/jni/ahlpath.c broker/jni/appzygote_device.c broker/jni/seal.h broker/jni/resolv_device.c data/ahl_resolv.rc \
     aosp/vendor/ahl/appconfig
 }
 build() {
@@ -91,7 +91,9 @@ build() {
   $clc append --source $lc --output $lc --key provideLibs --value "$(for l in $(cat $OUT/.extra_stubs); do printf ' %s.so' $l; done)"
   rm -f $lc.step1 $OUT/.extra_stubs
   # the task profiles of libprocessgroup (/etc/task_profiles.json on a device; /etc of the Flatpak is the runtime's) as the vendor
-  # file it reads beside it, each profile without actions: no cgroup of the sandbox is writable (named deviation, probe P6c)
+  # file it reads beside it, each profile without actions: no cgroup of the sandbox is writable. NAMED DEVIATION: the profiles'
+  # names stay, so that applying one succeeds without effect (without the file no profile is found, and Process.setThreadGroup
+  # and setProcessGroup throw: android_util_Process.cpp). Not what system-core-0006 covers: that is createProcessGroup.
   python3 -I -c 'import json,sys
 j = json.load(open(sys.argv[1]))
 for p in j.get("Profiles", []): p["Actions"] = []
@@ -137,7 +139,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
   done
   # the broker's natives for bionic: libahl_d_rt (installed above), the others with the tree's clang against the NDK sysroot
   local S=$X/out/soong/ndk/sysroot CL=$(ls -d $X/prebuilts/clang/host/linux-x86/clang-r* | sort | tail -1)/bin/clang
-  local n; for n in prio:prio_device.c,alarm_device.c,ahlpath.c,zygote_child_device.c lock:lock_device.c owner:owner_device.c appzygote:appzygote_device.c; do
+  local n; for n in prio:prio_device.c,alarm_device.c,ahlpath.c lock:lock_device.c owner:owner_device.c appzygote:appzygote_device.c; do
     $CL --target=x86_64-linux-android35 --sysroot=$S -O2 -Wall -fPIC -shared -nostdlib -fuse-ld=lld -I$X/libnativehelper/include_jni -Wl,-soname,libahl_d_${n%%:*}.so -Wl,--no-undefined \
       -o $OUT/system/lib64/libahl_d_${n%%:*}.so $(printf "$R/broker/jni/%s " $(echo ${n#*:} | tr , ' ')) $(ls $S/usr/lib/x86_64-linux-android/35/crtbegin_so.o $X/out/soong/.intermediates/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o 2>/dev/null | head -1) \
       -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1) || return 1

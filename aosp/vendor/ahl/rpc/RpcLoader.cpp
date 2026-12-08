@@ -6,6 +6,8 @@
 //       (threadPool false: none for calls into this process)
 //   boolean serve(String socketPath, IBinder root, int uid, int sandbox)
 //       RpcServer::setupUnixDomainServer, root = Java Binder; listens when it returns. Every session of this socket gets the
+//       (a sandbox that holds processes of several uids, checked(): each of its sockets serves only a process the
+//       system zygote forked for the socket's uid, forked(), or a descendant of one; any other peer gets no root object)
 //       caller identity (SO_PEERCRED pid as this process sees it, uid): the socket is bound into one app sandbox only,
 //       whose user namespace uid the kernel reports as our own uid. The pid is never the app's pid in its own pid
 //       namespace: every sandbox counts from 1 there, so that pid may be this process' own (ActivityManagerService
@@ -39,9 +41,12 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -119,6 +124,49 @@ std::mutex gServersMutex;
 std::map<std::string, sp<RpcServer>> gServers;   // by socket path
 std::map<pid_t, int32_t> gSandboxOfPid;          // with gServersMutex: a session's peer (pid as seen here) -> its sandbox
 
+// A sandbox with processes of several uids (the system's packages, ahl.SystemZygote): which uid a process of it has is
+// known from its fork alone, the kernel reports the sandbox's one uid for all of them (SO_PEERCRED).
+std::set<int32_t> gCheckedSandboxes;             // with gServersMutex
+std::map<pid_t, uid_t> gForkedUid;               // with gServersMutex: pid (as seen here) -> the uid it was forked for
+std::condition_variable gForked;
+
+pid_t parentOf(pid_t pid) {
+    char name[64], line[256];
+    snprintf(name, sizeof name, "/proc/%d/status", pid);
+    FILE* f = fopen(name, "re");
+    if (f == nullptr) return -1;
+    int32_t parent = -1;
+    while (fgets(line, sizeof line, f) != nullptr) if (sscanf(line, "PPid: %d", &parent) == 1) break;
+    fclose(f);
+    return parent;
+}
+
+// The uid pid or its nearest forked ancestor (a process an app started itself) was forked for. A process just forked
+// may connect before ahl.SystemZygote has its pid: waits for the entry.
+bool forkedUid(pid_t pid, uid_t* uid) {
+    std::unique_lock<std::mutex> l(gServersMutex);
+    return gForked.wait_for(l, std::chrono::seconds(5), [pid, uid] {
+        for (pid_t p = pid; p > 1; p = parentOf(p)) {
+            auto it = gForkedUid.find(p);
+            if (it != gForkedUid.end()) { *uid = it->second; return true; }
+        }
+        return false;
+    });
+}
+
+void rpcChecked(JNIEnv*, jclass, jint sandbox) {
+    std::lock_guard<std::mutex> l(gServersMutex);
+    gCheckedSandboxes.insert(sandbox);
+}
+
+void rpcForked(JNIEnv*, jclass, jint pid, jint uid) {
+    {
+        std::lock_guard<std::mutex> l(gServersMutex);
+        if (uid < 0) gForkedUid.erase(pid); else gForkedUid[pid] = static_cast<uid_t>(uid);
+    }
+    gForked.notify_all();
+}
+
 // The process shares this process' pid namespace (a service of the main sandbox, e.g. SurfaceFlinger).
 bool inOwnPidNamespace(pid_t pid) {
     char name[64];
@@ -180,6 +228,17 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint uid, jin
         pid_t pid = 0;
         uid_t peerUid = 0;
         if (session == nullptr || !session->getCallerIdentity(&pid, &peerUid)) return sp<IBinder>(); // no peer: refuse
+        bool checked;
+        {
+            std::lock_guard<std::mutex> l(gServersMutex);
+            checked = gCheckedSandboxes.count(sandbox) != 0;
+        }
+        uid_t forked = 0;
+        if (checked && (!forkedUid(pid, &forked) || forked != static_cast<uid_t>(uid))) {
+            LOG(ERROR) << "rpc: pid " << pid << " refused at the socket of uid " << uid << ": "
+                       << (forked != 0 ? "forked for uid " + std::to_string(forked) : std::string("not forked by the system zygote"));
+            return sp<IBinder>();
+        }
         session->setCallerIdentity(pid, uid);
         {
             std::lock_guard<std::mutex> l(gServersMutex);
@@ -449,6 +508,8 @@ const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;IZ)Landroid/os/IBinder;", (void*)rpcConnect},
         {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
+        {"checked", "(I)V", (void*)rpcChecked},
+        {"forked", "(II)V", (void*)rpcForked},
         {"endSessions", "(Ljava/lang/String;I)V", (void*)rpcEndSessions},
         {"setServiceManager", "(Landroid/os/IBinder;)V", (void*)rpcSetServiceManager},
         {"serviceAdded", "(Ljava/lang/String;Landroid/os/IBinder;)V", (void*)rpcServiceAdded},
