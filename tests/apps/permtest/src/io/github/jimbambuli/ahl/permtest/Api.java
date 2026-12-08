@@ -121,6 +121,16 @@ final class Api {
         android.content.pm.PackageInstaller.SessionParams ip = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_INHERIT_EXISTING);
         ip.setAppPackageName(c.getPackageName());
         int child = pi.createSession(ip);
+        // (PackageInstallerService removes an abandoned session on its handler and tells its callbacks after that: onFinished)
+        java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
+        android.content.pm.PackageInstaller.SessionCallback cb = new android.content.pm.PackageInstaller.SessionCallback() {
+            @Override public void onCreated(int i) { }
+            @Override public void onBadgingChanged(int i) { }
+            @Override public void onActiveChanged(int i, boolean a) { }
+            @Override public void onProgressChanged(int i, float f) { }
+            @Override public void onFinished(int i, boolean ok) { if (i == parent) finished.countDown(); }
+        };
+        pi.registerSessionCallback(cb, new android.os.Handler(android.os.Looper.getMainLooper()));
         try (android.content.pm.PackageInstaller.Session p = pi.openSession(parent); android.content.pm.PackageInstaller.Session ch = pi.openSession(child)) {
             p.addChildSessionId(child);
             check("session child", Arrays.toString(p.getChildSessionIds()) + " parent " + (ch.getParentSessionId() == parent), "[" + child + "] parent true");
@@ -128,7 +138,9 @@ final class Api {
             check("session child not committed alone", thrown(() -> ch.commit(null)), "IllegalStateException");
             p.abandon();
         }
-        check("session children abandoned with the parent", pi.getSessionInfo(child), null);
+        boolean told = finished.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        pi.unregisterSessionCallback(cb);
+        check("session children abandoned with the parent", told ? pi.getSessionInfo(child) : "onFinished did not come", null);
     }
 
     private void packages() throws Exception {
