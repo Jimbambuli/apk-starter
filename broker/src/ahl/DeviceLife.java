@@ -41,6 +41,7 @@ final class DeviceLife {
     // the last survey (check, on TIMER): why the broker stays for the user ("" none), for scheduled work, the autostart entry
     private static String user, scheduled;
     private static boolean boot;
+    private static String lastSeen;   // MODULES2-DEBUG
 
     /** After the boot: asks every POLL_MS. */
     static void start() {
@@ -67,29 +68,37 @@ final class DeviceLife {
         if (now - quietSince >= IDLE_MS) end(false);
     }
 
-    /** Why the broker stays: user, scheduled; boot: the autostart entry stands. The home app (the starter app) runs as long
-     *  as the system does, as a device's launcher: its process is work only while one of its activities is in a task of its
-     *  own (a window), not the home task. */
+    /** Why the broker stays: user, scheduled; boot: the autostart entry stands. An app process is work while AMS ranks it
+     *  above cached (ActivityManager importance: visible, a service, a receiver ...) or while the app has a task (a window,
+     *  also one in the background). A cached process without a task is no work: AMS keeps it in case, and on a device lmkd ends
+     *  it when memory is needed. The home app (the starter app) runs as long as the system does, as a device's launcher:
+     *  its process is work only while it has a task of its own, not the home task. */
     private static void survey() throws Exception {
         user = ""; scheduled = ""; boot = AppConfig.background();
         if (boot) scheduled = "background";
         com.android.server.am.ActivityManagerService ams = SystemServices.ams;
         android.content.pm.ResolveInfo h = SystemServices.ctx.getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
         String home = h == null || h.activityInfo == null ? null : h.activityInfo.packageName;
-        boolean homeWindow = false;
+        java.util.Set<String> tasks = new java.util.HashSet<>();
         for (ActivityManager.RunningTaskInfo t : ams.getTasks(Integer.MAX_VALUE))
-            if (t.baseActivity != null && t.baseActivity.getPackageName().equals(home) && t.configuration.windowConfiguration.getActivityType() != android.app.WindowConfiguration.ACTIVITY_TYPE_HOME) homeWindow = true;
+            if (t.baseActivity != null && t.configuration.windowConfiguration.getActivityType() != android.app.WindowConfiguration.ACTIVITY_TYPE_HOME) tasks.add(t.baseActivity.getPackageName());
         for (ActivityManager.RunningAppProcessInfo p : ams.getRunningAppProcesses()) {
-            if ((p.flags & android.app.RunningAppProcessInfo.FLAG_PERSISTENT) != 0) continue;
-            if (!homeWindow && p.pkgList != null && java.util.Arrays.asList(p.pkgList).contains(home)) continue;
-            user = "app process " + p.processName + " pid " + p.pid;
+            if ((p.flags & android.app.RunningAppProcessInfo.FLAG_PERSISTENT) != 0 || p.pkgList == null) continue;
+            java.util.List<String> pkgs = java.util.Arrays.asList(p.pkgList);
+            boolean task = false;
+            for (String n : pkgs) task |= tasks.contains(n);
+            if (!task && (pkgs.contains(home) || p.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED)) continue;
+            user = "app process " + p.processName + " pid " + p.pid + (task ? " (a task)" : " (importance " + p.importance + ")");
             break;
         }
         if (user.isEmpty()) for (ActivityManager.RunningServiceInfo s : ams.getServices(Integer.MAX_VALUE, 0))
             if (s.foreground && (s.flags & ActivityManager.RunningServiceInfo.FLAG_PERSISTENT_PROCESS) == 0) { user = "foreground service " + s.service.flattenToShortString(); break; }
         Map<String, Boolean> system = new HashMap<>();
-        alarms(dumpBytes("alarm", "--proto"), system);
-        jobs(dumpBytes("jobscheduler", "--proto"), system);
+        byte[] a = dumpBytes("alarm", "--proto"), j = dumpBytes("jobscheduler", "--proto");
+        String seen = "alarm dump " + a.length + " bytes, job dump " + j.length + " bytes";   // MODULES2-DEBUG
+        alarms(a, system);
+        jobs(j, system);
+        seen += ", scheduled: " + scheduled; if (!seen.equals(lastSeen)) D.log("broker: " + seen); lastSeen = seen;   // MODULES2-DEBUG
     }
 
     /** scheduled work of PKG (null: not known whose); boot: it comes back after the world's end */

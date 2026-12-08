@@ -284,7 +284,7 @@ case $1 in
     exec 8> $W/start.lock; flock 8   # not while one starts
     rm -f $W/run/update   # no new version takes over
     if running; then cmd shutdown > /dev/null & c=$!   # its apps end with it (box.sh)
-      for i in $(seq 150); do running || break; [ $i != 100 ] || kill_broker; sleep 0.1; done   # AOSP's ShutdownThread first
+      for i in $(seq 250); do running || break; [ $i != 200 ] || kill_broker; sleep 0.1; done   # AOSP's ShutdownThread first (its broadcast: up to 10 s)
       kill $c 2> /dev/null || true; fi
     running && { echo "apk-starter: the broker still runs" >&2; exit 1; } || echo "stopped";;
   debug)

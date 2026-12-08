@@ -42,7 +42,7 @@ cli_end() {
 
 life() {
   cli_init life
-  cli install $B/mod.apk > $O/install.txt 2>&1; cli install $B/mod2.apk >> $O/install.txt 2>&1
+  cli install $B/mod.apk > $O/install.txt 2>&1; cli install --allow-old-target $B/mod2.apk >> $O/install.txt 2>&1   # targetSdk 23
   cli $P -- --es url job,finish > $O/start1.txt 2>&1; has 'MOD job set 1' 20 $A
   for i in $(seq 150); do [ -f $E ] && break; sleep 0.1; done; cp $E $O/entry.txt 2>/dev/null; sleep 3
   cp $AHL_LOG/broker.log $O/broker1.log
@@ -100,10 +100,11 @@ ready() {
 api() {
   local X=$XDG_RUNTIME_DIR; O=$O/api; mkdir -p $O; : > $O/summary.txt; WMODE=plain   # the session's KWin above
   world_start --bind $X $X
-  install_apks $B/mod.apk $B/mod2.apk
+  install_apks $B/mod.apk; sh package install --bypass-low-target-sdk-block -S $(stat -c %s $B/mod2.apk) < $B/mod2.apk >> $O/install.txt 2>&1   # targetSdk 23
+  sh settings put global hidden_api_policy 1 >> $O/install.txt 2>&1   # as for AOSP's tests: the app reaches the hidden calls, the services check them
   start plain $P/.Main; waitfor 'MOD shared memory' 30
   start cmds $P/.Main -S --es url shell,launcher,account,usage,pass; waitfor 'MOD pass after (linked|linkToDeath)' 60; waitfor 'MOD usage limit' 20; sleep 2
-  world_stop; local A="applog $P" A2="applog ${P}2"
+  KP= world_stop; local A="applog $P" A2="applog ${P}2"   # the session's KWin stays
   chk "an app without sound or codecs has none of their libraries" "$A | grep -qF 'MOD media libraries []'"
   chk "SharedMemory" "$A | grep -q 'MOD shared memory 4096 7 read only true'"
   chk "an app asking for the shell's permissions: SecurityException" "$A | grep -q 'MOD shell startDelegateShellPermissionIdentity SecurityException'"
