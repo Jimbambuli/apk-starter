@@ -11,6 +11,9 @@ native surfaceflinger   DisplayManagerService's constructor waits for it (Surfac
 #                       Wayland: ro.vendor.hwcomposer.mode=noop) and the allocator (minigbm) start as HALs when it asks for them
 native keystore2       LockSettingsService's synthetic password at "ready" (KeyStore2: AndroidKeyStore); its KeyMint HAL (the
 #                       non-secure reference KeyMint, class early_hal) starts when it asks for it
+native mediametrics    audioserver asks for media.metrics at its start and waits 5 s for it (AudioFlinger's and AudioService's metrics)
+native audioserver     AudioService (step audio) talks to AudioFlinger and AudioPolicyService; AHL's audio HAL (ahl_audio_hal, glibc,
+#                       on PipeWire) starts when audioserver asks for it
 # Transitional (named): GPU: SwiftShader instead of Venus until Venus is a part of the build (draft 7.2 §11, G2a); SurfaceFlinger's
 #                       RenderEngine runs ANGLE on the CPU (ro.hardware.vulkan=pastel, broker/device-world.sh)
 step ctx                run() :968-1031 (system context, SystemServiceManager, Perfetto :846, start count :851, fonts :990)
@@ -59,6 +62,7 @@ step deviceidle         :2032 DeviceIdleController
 step netmanagement      :2155-2158 NetworkManagementService
 step netpolicy          :2192-2196, :2269 NetworkPolicyManagerService
 step notification       :2342 NotificationManagerService
+step audio              :2440-2442 AudioService (the app buses of AHL's audio HAL with it: ahl.AppAudio)
 step jobscheduler       :2548 JobSchedulerService
 step mediasession       startOtherServices MediaSessionService
 step colordisplay       startOtherServices ColorDisplayService
@@ -80,4 +84,3 @@ standin connectivity android.net.IConnectivityManager                Connectivit
 standin netd android.net.INetd                                     netd as a minimal answer from NetworkManager (draft 7.1 §4), not built yet
 standin netstats android.net.INetworkStatsService                  NetworkStatsService lives in service-connectivity (C1); StandIns.Netstats
 standin android.service.gatekeeper.IGateKeeperService android.service.gatekeeper.IGateKeeperService   no credential of user 0 (gate Keystore)
-standin audio android.media.IAudioService                          AudioService with the app buses: package 4 step 2 (M2)

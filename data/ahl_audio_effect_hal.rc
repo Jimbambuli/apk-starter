@@ -1,0 +1,14 @@
+# AOSP's reference audio effects HAL from the vendor APEX com.android.hardware.audio, as that APEX's rc file starts it
+# (hardware/interfaces/audio/aidl/default/android.hardware.audio.service-aidl.example.rc, vendor.audio-effect-hal-aidl);
+# without the APEX's core HAL, whose place AHL's audio HAL has (data/ahl_audio_hal.rc). The broker starts it on the first
+# lookup of IFactory/default (ahl.Hals: the HALs of vendor/etc/init; audioserver's libaudiohal asks for it at its start).
+# Groups, capabilities, rlimit, ioprio and task profiles have no counterpart on a desktop.
+service vendor.audio-effect-hal-aidl /apex/com.android.hardware.audio/bin/hw/android.hardware.audio.effect.service-aidl.example
+    class hal
+    user audioserver
+    group audio media
+    capabilities BLOCK_SUSPEND
+    rlimit rtprio 10 10
+    ioprio rt 4
+    task_profiles ProcessCapacityHigh HighPerformance
+    onrestart restart audioserver
