@@ -24,7 +24,6 @@ using namespace android;
 
 namespace {
 constexpr uint32_t kAttach = 1;   // the broker's binder: token, the bridge's binder
-constexpr size_t kIncomingThreads = 4;
 
 typedef void (*EmitFn)(uint32_t code, const uint8_t* b, uint32_t n, const int32_t* fds, uint32_t nfds);
 void (*bridgeInit)(EmitFn);
@@ -90,7 +89,8 @@ int main(int argc, char** argv) {
     if (bridgeInit == nullptr || bridgeOp == nullptr) { LOG(ERROR) << "not a bridge library: " << argv[2]; return 1; }
 
     sp<RpcSession> session = RpcSession::make();
-    session->setMaxIncomingThreads(kIncomingThreads);
+    session->setMaxIncomingThreads(RpcSession::kConnections);
+    session->setMaxOutgoingConnections(RpcSession::kConnections);
     session->setFileDescriptorTransportMode(RpcSession::FileDescriptorTransportMode::UNIX);
     if (status_t st = session->setupUnixDomainClient(argv[1]); st != OK) {
         LOG(ERROR) << "no broker at " << argv[1] << ": " << statusToString(st);

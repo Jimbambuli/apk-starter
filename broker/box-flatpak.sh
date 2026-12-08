@@ -12,7 +12,10 @@
 # descriptors that bwrap leaves open in a sub-sandbox (--expose-pids: /run/.userns): not for the app
 [ -z "$IN" ] || echo >&200   # it began (spawn --retry)
 [ -n "$IN" ] && [ $role != dexopt ] && for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 5 ] && [ $n != 6 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done
-ln -sfn $W/root/system /system; ln -sfn $W/root/apex /apex   # /system with Digitalis' fixed paths, AOSP CA store (manifest)
+# /system with Digitalis' fixed paths, AOSP CA store (manifest); not in the main sandbox of the device world, whose /system
+# and /apex are the world's (device-world.sh): replaced there, the broker's own loads failed meanwhile (hwui's EGL from
+# /system/lib64 after the shell's first command, the broker aborted; FLAT2)
+[ "$(readlink /system)" = "$(readlink -f $AHL_TREE/device)/system" ] || { ln -sfn $W/root/system /system; ln -sfn $W/root/apex /apex; }
 # The portal (flatpak-portal.c) numbers the descriptors it adds (exposed paths) from the highest one forwarded upwards, over
 # others it has meanwhile opened there (its --env-fd: "Not an open file descriptor", depending on what else it has open);
 # with a high one forwarded too, they cannot meet. It is the one on which the sandbox says that it began (jni/spawn.c --retry)

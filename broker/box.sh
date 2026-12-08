@@ -134,6 +134,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
   fi
   echo >&200   # it began (spawn --retry); the device's paths as symlinks in the sub-sandbox's own root and /dev
+  ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)   # init.rc's, as device-world.sh (the portal's limits, not the broker's)
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
   [ -n "$DW" ] && ln -sfn $DV/apex /apex && ln -sfn $DW/linkerconfig /linkerconfig
   for a in "${hd[@]}"; do mkdir -p ${a%/*} && ln -sfn $AHL_SYS${a#/data} $a; done
@@ -150,9 +151,12 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   [ -e /proc/self/fd/7 ] && ln -sfn /proc/self/fd/7 /dev/udmabuf   # its descriptor (above)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
   [ -n "$AHL_HAL_DISPLAY" ] && [ -n "$DW" ] && ln -sfn $DW/socket/desktop /dev/socket/desktop   # the composer's (above)
-  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- & h=$!
-  read -r -u 200 & r=$!
-  wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
+  # Every process of the sub-sandbox ends with this shell (kill -1 in its own pid namespace), also when the portal's
+  # --watch-bus signals the shell alone (FLAT2)
+  trap 'kill -KILL -1 2> /dev/null' EXIT INT TERM HUP
+  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- &
+  read -r -u 200 &
+  wait -n; exit
 fi
 # box.sh appzygote PACKAGE UID SOCK   on the device-ART path (ahl.SystemZygote): the app's sandbox with AOSP's zygote in
 # the device ART (app_process64 -Xzygote, AHL draft 7.2 §3, §4), unchanged; every process of the app is forked from it on
@@ -179,16 +183,18 @@ if [ "$role" = appzygote ]; then
   while read -r k n v; do [ "$k" = export ] && ENV+=("$n=$v"); done < $DW/classpath.env
   if [ -n "$IN" ]; then   # the portal sub-sandbox (below): its paths, then the zygote as natively
     echo >&200   # it began (spawn --retry)
+    ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)   # init.rc's, as device-world.sh (the portal's limits, not the broker's)
     ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $DV/system/product /product; ln -sfn $DV/apex /apex
     ln -sfn $DW/linkerconfig /linkerconfig; ln -sfn $DW/props /dev/__properties__; ln -sfn /dev/null /dev/hwbinder
     ln -sfn $S /dev/socket; ln -sfn $d/root /data; cd /
     for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 200 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done   # nothing inherited reaches the zygote
     $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ENV[@]}" LD_PRELOAD=/system/lib64/libahl_d_appzygote.so AHL_ZYGOTE_SOCKETS=1 \
-      AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- & h=$!
-    read -r -u 200 & r=$!   # it ends with the broker (box.sh hal)
+      AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- &
+    read -r -u 200 &   # it ends with the broker (box.sh hal)
     # then the app's processes as well: forked by the zygote, they would keep the sub-sandbox (its bwrap) alive; this
-    # sandbox's pid namespace is the app's alone
-    wait -n; e=$?; kill -KILL $h $r 2> /dev/null; kill -KILL -1 2> /dev/null; exit $e
+    # sandbox's pid namespace is the app's alone. Also when the portal's --watch-bus signals this shell alone (FLAT2)
+    trap 'kill -KILL -1 2> /dev/null' EXIT INT TERM HUP
+    wait -n; exit
   fi
   mkdir -p $d/root/app $d/root/user/0 $d/root/user_de/0 $d/root/dalvik-cache $d/root/misc $d/ce $d/de
   . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
@@ -335,6 +341,8 @@ fi
 # am instrument: UiAutomation's screenshots, the cursors of the shell's `content query` (ahl.Instrument)
 [[ $role = am && " ${ARGS[*]} " = *" instrument "* ]] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture,android.database.CursorWindow
 [ "$role" = zygote ] && ulimit -Sn 32768 2>/dev/null   # as init gives apps: surfaces and buffers are descriptors
+# and system_server: the broker has the sessions of all its processes (RPC binder: 2 x RpcSession::kConnections descriptors each)
+[ "$role" = broker ] && ulimit -Sn 32768 2>/dev/null
 # the WebView provider's APK, not copied into the registry (apk-starter seed)
 [ -n "$AHL_WV" ] && wv=(--ro-bind $AHL_WV /system/webview --setenv AHL_WV /system/webview) || wv=()
 # the VM command line of every role (CP, args, NBO: per role)

@@ -8,6 +8,12 @@
 # ends with the broker: a Flatpak sandbox lives while any of its processes does (FW1).
 set -e
 T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
+# init.rc's "setrlimit nofile 32768 32768" (within the hard limit), which every process of the world inherits: a desktop
+# session's soft limit is 1024, which system_server passes at boot (~800 descriptors in the Flatpak); at the limit the
+# bionic linker answers EMFILE with "library ... not found" (hwui's RenderThread: "couldn't load system EGL wrapper
+# libraries", the broker aborts; FLAT2 f3); the broker also has the sessions of all of them (RPC binder:
+# 2 x RpcSession::kConnections descriptors per process)
+ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)
 . $B/layout.sh; ahl_layout ${AHL_HOME:?}
 V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket/desktop $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V
 log() { echo "device-world: $*" >&2; }
@@ -94,4 +100,9 @@ env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=$PATH
   /system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
 log "the broker ended, ending the sandbox"
+# A portal sub-sandbox with its pid namespace inside this one (flatpak-spawn --expose-pids: an app's, box.sh appzygote)
+# ends by itself now (its spawn is gone: fd 200), and its bwrap reports that to the bwrap outside that waits for it. Killed
+# from here, its bwrap cannot: the one outside waited for ever, an orphan of the user's session (FLAT2 f1, f2). At most 5 s
+ns=$(readlink /proc/self/ns/pid)
+for i in $(seq 50); do o=; for p in /proc/[0-9]*/ns/pid; do q=$(readlink $p 2> /dev/null) && [ "$q" != "$ns" ] && o=1 && break; done; [ -z "$o" ] && break; sleep 0.1; done
 kill -KILL -1 2> /dev/null || true   # every process of this sandbox's pid namespace, not this shell

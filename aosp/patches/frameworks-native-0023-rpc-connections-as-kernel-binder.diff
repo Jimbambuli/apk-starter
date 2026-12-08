@@ -1,0 +1,169 @@
+diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendUnifiedServiceManager.cpp
+--- a/libs/binder/BackendUnifiedServiceManager.cpp
++++ b/libs/binder/BackendUnifiedServiceManager.cpp
+@@ -529,9 +529,8 @@
+ #endif
+ }
+ 
+-// Without kernel binder, the services a process adds to the UDS service manager are called back over this session:
+-// it takes as many calls at once as kernel binder's default thread pool.
+-static constexpr size_t kUdsServiceManagerIncomingThreads = 15;
++// Without kernel binder, the services a process adds to the UDS service manager are called back over this session,
++// and all its own calls go out on it: in both directions the connections of RpcSession::kConnections.
+ // The service manager's uid (AID_SYSTEM): the identity of its own calls on that session.
+ static constexpr uid_t kUdsServiceManagerUid = 1000;
+ static std::atomic<bool> gHasUdsServiceManagerSession = false;
+@@ -546,7 +545,8 @@
+ static sp<AidlServiceManager> getUdsServiceManager() {
+     auto session = RpcSession::make();
+     session->setFileDescriptorTransportMode(RpcSession::FileDescriptorTransportMode::UNIX);
+-    session->setMaxIncomingThreads(kUdsServiceManagerIncomingThreads);
++    session->setMaxIncomingThreads(RpcSession::kConnections);
++    session->setMaxOutgoingConnections(RpcSession::kConnections);
+     auto status = session->setupUnixDomainClient(kUdsServiceManagerName);
+     if (status == OK) {
+         // Calls on this session come from the service manager, which forwards other processes' calls (apps) with
+diff --git a/libs/binder/RpcSession.cpp b/libs/binder/RpcSession.cpp
+--- a/libs/binder/RpcSession.cpp
++++ b/libs/binder/RpcSession.cpp
+@@ -933,7 +933,7 @@
+     connection->exclusiveTid = std::nullopt;
+     if (mConnections.mWaitingThreads > 0) {
+         _l.unlock();
+-        mAvailableConnectionCv.notify_one();
++        mAvailableConnectionCv.notify_all();
+     }
+ }
+ 
+@@ -941,6 +941,25 @@
+     return mCtx->getCertificate(format);
+ }
+ 
++// The far side reads each connection on one thread, command after command: a call sent behind a
++// oneway call waits there until that call's handler returns. The kernel's binder gives a call with a
++// reply a thread of its own, whatever oneway calls the process is handling. So the outgoing
++// connections are divided: every kOnewayConnectionStride-th carries the oneway calls, the others the
++// calls with a reply (and the reference counts), which then never wait for a oneway handler: of
++// kConnections, kOnewayConnections and kReplyConnections. By the index, so that a connection keeps
++// its part while the far side still adds its connections one by one. A session with a single
++// outgoing connection has it for both.
++static constexpr size_t kOnewayConnectionStride =
++        RpcSession::kConnections / RpcSession::kOnewayConnections;
++
++static bool carriesOneway(size_t index, size_t count) {
++    return count == 1 || index % kOnewayConnectionStride == 0;
++}
++
++static bool carriesReplies(size_t index, size_t count) {
++    return count == 1 || index % kOnewayConnectionStride != 0;
++}
++
+ status_t RpcSession::ExclusiveConnection::find(const sp<RpcSession>& session, ConnectionUse use,
+                                                ExclusiveConnection* connection) {
+     connection->mSession = session;
+@@ -969,8 +988,10 @@
+         // CHECK FOR DEDICATED CLIENT SOCKET
+         //
+         // A server/looper should always use a dedicated connection if available
++        size_t availableIndex = 0;
+         findConnection(tid, &exclusive, &available, session->mConnections.mOutgoing,
+-                       session->mConnections.mOutgoingOffset);
++                       session->mConnections.mOutgoingOffset, use == ConnectionUse::CLIENT_ASYNC,
++                       &availableIndex);
+ 
+         // WARNING: this assumes a server cannot request its client to send
+         // a transaction, as mIncoming is excluded below.
+@@ -982,9 +1003,13 @@
+         // thread on the far side might be busy processing the asynchronous
+         // command. So, we move to considering the second available thread
+         // for subsequent calls.
+-        if (use == ConnectionUse::CLIENT_ASYNC && (exclusive != nullptr || available != nullptr)) {
+-            session->mConnections.mOutgoingOffset = (session->mConnections.mOutgoingOffset + 1) %
+-                    session->mConnections.mOutgoing.size();
++        //
++        // AHL: that alone lets a synchronous command meet the asynchronous one again after as
++        // many asynchronous commands as there are connections (see carriesOneway); the offset now
++        // spreads the asynchronous commands over their connections.
++        if (use == ConnectionUse::CLIENT_ASYNC && exclusive == nullptr && available != nullptr) {
++            session->mConnections.mOutgoingOffset =
++                    (availableIndex + 1) % session->mConnections.mOutgoing.size();
+         }
+ 
+         // USE SERVING SOCKET (e.g. nested transaction)
+@@ -1049,18 +1074,27 @@
+ void RpcSession::ExclusiveConnection::findConnection(uint64_t tid, sp<RpcConnection>* exclusive,
+                                                      sp<RpcConnection>* available,
+                                                      std::vector<sp<RpcConnection>>& sockets,
+-                                                     size_t socketsIndexHint) {
++                                                     size_t socketsIndexHint,
++                                                     std::optional<bool> forOneway,
++                                                     size_t* availableIndex) {
+     LOG_ALWAYS_FATAL_IF(sockets.size() > 0 && socketsIndexHint >= sockets.size(),
+                         "Bad index %zu >= %zu", socketsIndexHint, sockets.size());
+ 
+     if (*exclusive != nullptr) return; // consistent with break below
+ 
+     for (size_t i = 0; i < sockets.size(); i++) {
+-        sp<RpcConnection>& socket = sockets[(i + socketsIndexHint) % sockets.size()];
++        const size_t index = (i + socketsIndexHint) % sockets.size();
++        sp<RpcConnection>& socket = sockets[index];
++
++        if (forOneway.has_value() && !(*forOneway ? carriesOneway(index, sockets.size())
++                                                  : carriesReplies(index, sockets.size()))) {
++            continue;
++        }
+ 
+         // take first available connection (intuition = caching)
+         if (available && *available == nullptr && socket->exclusiveTid == std::nullopt) {
+             *available = socket;
++            if (availableIndex != nullptr) *availableIndex = index;
+             continue;
+         }
+ 
+diff --git a/libs/binder/include/binder/RpcSession.h b/libs/binder/include/binder/RpcSession.h
+--- a/libs/binder/include/binder/RpcSession.h
++++ b/libs/binder/include/binder/RpcSession.h
+@@ -84,6 +84,18 @@
+     LIBBINDER_EXPORTED size_t getMaxIncomingThreads();
+ 
+     /**
++     * AHL: a session in the place of the kernel's binder between two processes has, in each
++     * direction, as many connections for calls with a reply as a process of the kernel's binder
++     * has threads for them (ProcessState's DEFAULT_MAX_BINDER_THREADS and the main thread that
++     * joins the pool), and beside them connections for oneway calls only (see
++     * ExclusiveConnection::find). Every process of such a session sets these: kConnections as
++     * its incoming threads, its outgoing connections and its server's threads.
++     */
++    static constexpr size_t kReplyConnections = 16;
++    static constexpr size_t kOnewayConnections = 4;
++    static constexpr size_t kConnections = kReplyConnections + kOnewayConnections;
++
++    /**
+      * Set the maximum number of outgoing connections allowed to be made.
+      * By default, this is |kDefaultMaxOutgoingConnections|. This must be called before setting up
+      * this connection as a client.
+@@ -376,10 +388,14 @@
+         const sp<RpcConnection>& get() { return mConnection; }
+ 
+     private:
++        // forOneway: what the connection is for (see carriesOneway); nullopt: any connection.
++        // availableIndex: where *available is in sockets.
+         static void findConnection(uint64_t tid, sp<RpcConnection>* exclusive,
+                                    sp<RpcConnection>* available,
+                                    std::vector<sp<RpcConnection>>& sockets,
+-                                   size_t socketsIndexHint);
++                                   size_t socketsIndexHint,
++                                   std::optional<bool> forOneway = std::nullopt,
++                                   size_t* availableIndex = nullptr);
+ 
+         sp<RpcSession> mSession; // avoid deallocation
+         sp<RpcConnection> mConnection;
+@@ -441,7 +457,7 @@
+ 
+     struct ThreadState {
+         size_t mWaitingThreads = 0;
+-        // hint index into clients, ++ when sending an async transaction
++        // hint index into clients, behind the connection an async transaction was sent on
+         size_t mOutgoingOffset = 0;
+         std::vector<sp<RpcConnection>> mOutgoing;
+         // max size of mIncoming. Once any thread starts down, no more can be started.

@@ -11,7 +11,9 @@ package ahl;
  *     -> libaudiohal -> IHalAdapterVendorExtension of the HAL, ro.audio.ihaladaptervendorextension_enabled), before the
  *     app's stream on the bus starts: the HAL names the bus' node after the uid and its package (android.app.UID);</li>
  * <li>the routing is a dynamic audio policy (AudioManager.registerAudioPolicy) with one mix: RULE_MATCH_UID of the uid,
- *     rendered to that bus; unregistered when the uid is gone, and the bus is free again.</li>
+ *     rendered to that bus; unregistered when the uid is gone, and the bus is free again;</li>
+ * <li>after audioserver and the HAL have restarted, AudioService registers its policies again; the vendor parameters are
+ *     this class' to send again (AudioManager.AudioServerStateCallback, as a vendor's service restores its own).</li>
  * </ul>
  * With no free bus (more than 32 apps at once) the app plays on the shared output, as everything without a mix does (sounds
  * of the system: ringtones, notifications).
@@ -41,6 +43,19 @@ final class AppAudio {
             @Override public void onUidProcAdjChanged(int uid, int adj) {}
         }, android.app.ActivityManager.UID_OBSERVER_PROCSTATE | android.app.ActivityManager.UID_OBSERVER_GONE,
                 android.app.ActivityManager.PROCESS_STATE_UNKNOWN, "android");
+        // an AudioManager of its own: each has one such callback
+        new android.media.AudioManager(c).setAudioServerStateCallback(WORK, new android.media.AudioManager.AudioServerStateCallback() {
+            @Override public void onAudioServerUp() { restore(); }
+        });
+    }
+
+    /** the new HAL process learns the apps of the buses in use */
+    private static void restore() {
+        android.media.AudioManager am = ctx.getSystemService(android.media.AudioManager.class);
+        for (int i = 0; i < BUSES; i++) if (UID[i] != 0) {
+            am.setParameters("ahl_app_bus" + i + "=" + UID[i]);
+            D.log("app audio: uid " + UID[i] + " on bus" + i + " again");
+        }
     }
 
     private static void assign(int uid) {
