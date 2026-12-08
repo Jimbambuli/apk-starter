@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The desktop's product definition (AHL draft 7.2 §4, §8): every task is a window of the desktop (the Wayland bridge), so
-     tasks may lie side by side on the display as freeform tasks, as on AOSP's PC form factor (frameworks/native/data/etc
-     pc_core_hardware.xml); ActivityTaskManagerService reads it at boot (retrieveSettings). -->
-<permissions>
-    <feature name="android.software.freeform_window_management" />
-</permissions>

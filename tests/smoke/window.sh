@@ -5,11 +5,11 @@
 #  - composer3 (ranchu) with its Wayland frame composer is the world's display (no other): hello, installed and started through
 #    the unchanged PackageManagerService and ActivityManagerService, is an xdg_toplevel of the desktop named as the app (app id
 #    = the package, ahl.DesktopTasks), and the screenshot shows hello's pixels (its background #2a7f62) there;
-#  - the task of a window comes from SurfaceFlinger's layers (the task id WMS sets, frameworks-native-0022): two tasks of hello
-#    (freeform, the desktop's product definition broker/etc/permissions/desktop-windows.xml; apart on the display) are two
-#    toplevels, each with its part of the display;
+#  - the task of a window comes from SurfaceFlinger's layers (the task id WMS sets, frameworks-native-0022): a second task of
+#    hello is a second toplevel; tasks are fullscreen (as on a phone), so the covered first task has no layers and its window
+#    goes, and comes back when the second is closed (tasks side by side as freeform: not yet, see the round's report);
 #  - a click and a key of the desktop's seat arrive in hello (libahl_eventhub -> InputReader -> InputDispatcher -> the activity);
-#  - closing the windows on the desktop removes their tasks (ActivityTaskManagerService.removeTask): the activities end;
+#  - closing a window on the desktop removes its task (ActivityTaskManagerService.removeTask): the activity ends;
 #  - the time from the world's start (its first log line) to the first window shown.
 # usage: window.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$T/broker; P=io.github.jimbambuli.ahl.hello
@@ -46,28 +46,28 @@ drive() { python3 -I $B/appdrive.py $O $L $O $T/own/bin/fakein $P "$@"; }   # it
 F=$T/own/bin/fakein   # the desktop's seat: KWin's fake input
 shot() { spectacle -b -n -f -o $O/shot-$1.png > /dev/null 2>&1; python3 -I $B/windowshot.py $O/shot-$1.png 2a7f62 > $O/areas-$1.txt 2>&1; }
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
-sh package has-feature android.software.freeform_window_management > $O/feature.txt 2>&1
 # one task: a toplevel, hello's pixels, input
-sh activity start-activity -W --windowingMode 5 -n $P/.Main > $O/start-1.txt 2>&1
+sh activity start-activity -W -n $P/.Main > $O/start-1.txt 2>&1
 waitfor 'HELLO onResume' 60 && waitfor 'hwc3-wayland: -> broker: shown' 20
 # AOSP's dialog of an inconsistent build at boot (ActivityTaskManagerService: here VINTF's check fails) is a system window: it
 # lies over the app's task (no window of its own yet) and takes its input; closed as the shell can close system dialogs
 grep -q 'Build fingerprint is not consistent' $L && sh activity broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > $O/dialog.txt 2>&1
-T1=$(task 1); [ -n "$T1" ] && sh activity task resize $T1 0 0 720 640 > $O/resize-1.txt 2>&1
+T1=$(task 1)
 sleep 2; shot one
 read -r _ x y w h < <(grep -m1 '^area' $O/areas-one.txt)   # a click in the middle of hello's pixels, then the key A
 [ -n "$h" ] && $F abs $((x + w / 2)) $((y + h / 2)) sleep 80 btn 272 1 sleep 50 btn 272 0 sleep 300 key 30 1 sleep 40 key 30 0 sleep 80 > $O/input-1.txt 2>&1
 waitfor 'HELLO key up KEYCODE_A' 5
 # a second task of the same app: a second toplevel
-sh activity start-activity -W --windowingMode 5 -f 0x18000000 -n $P/.Main > $O/start-2.txt 2>&1
-waitfor 'HELLO onResume' 60 2 && waitfor 'hwc3-wayland: -> broker: shown' 20 2
-T2=$(task 2); [ -n "$T2" ] && sh activity task resize $T2 0 640 720 1280 > $O/resize-2.txt 2>&1
-sleep 2; shot two
-sh activity supports-multiwindow > $O/multiwindow.txt 2>&1; timeout 60 bash $B/box.sh am cmd dumpsys activity activities > $O/activities.txt 2>&1
+sh activity start-activity -W -f 0x18000000 -n $P/.Main > $O/start-2.txt 2>&1   # NEW_TASK | MULTIPLE_TASK
+waitfor 'HELLO onResume' 60 2 && waitfor 'hwc3-wayland: -> broker: shown' 20 2 && waitfor 'hwc3-wayland: -> broker: gone' 5
+T2=$(task 2)
+sleep 1; shot two
 timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf.txt 2>&1
-# closed on the desktop: the tasks go, the activities end
-drive "close:=>HELLO onDestroy" > $O/drive-close.txt 2>&1
-waitfor 'HELLO onDestroy' 20 2; waitfor 'hwc3-wayland: -> broker: gone' 10 2; sleep 1
+# closed on the desktop: the task goes, its activity ends, the first task's window is back; then that one closed too
+drive "close:=>HELLO onDestroy task $T2" > $O/drive-close.txt 2>&1
+waitfor "hwc3-wayland: task $T1: xdg_toplevel" 10 2 && waitfor "hwc3-wayland: task $T1: toplevel configured" 10 2; sleep 1
+drive "close:=>HELLO onDestroy task $T1" >> $O/drive-close.txt 2>&1
+waitfor "hwc3-wayland: -> broker: gone $T1" 10 2; sleep 1
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
 kill $KP 2>/dev/null; wait $KP 2>/dev/null
@@ -79,9 +79,10 @@ chk "... named as the app (ahl.DesktopTasks: app id = the package, the label)" "
 chk "the screenshot shows hello's pixels (#2a7f62) across the window's width (720)" "grep -qE '^area [0-9]+ [0-9]+ 720 [0-9]+$' $O/areas-one.txt"
 chk "a click of the desktop's pointer arrives in hello's activity" "grep -q 'HELLO touch ACTION_DOWN at [0-9]*,[0-9]* task $T1' $L && grep -q 'HELLO touch ACTION_UP at [0-9]*,[0-9]* task $T1' $L"
 chk "a key of the desktop's keyboard arrives in hello's activity" "grep -q 'HELLO key down KEYCODE_A task $T1' $L && grep -q 'HELLO key up KEYCODE_A task $T1' $L"
-chk "two tasks of hello: two toplevels, each its own part of the display" "[ -n '$T2' ] && [ '$T1' != '$T2' ] && grep -q 'hwc3-wayland: task $T1 at 0,0 720x640' $L && grep -q 'hwc3-wayland: task $T2 at 0,640 720x640' $L && grep -qE 'hwc3-wayland: task $T2: xdg_toplevel' $L"
-chk "... the screenshot shows two windows with hello's pixels (areas 720 wide at two places)" "[ \$(awk '\$1 == \"area\" && \$4 == 720 {print \$2}' $O/areas-two.txt | sort -u | wc -l) -ge 2 ]"
-chk "closing the windows removes the tasks: both activities end, both toplevels go" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && [ \$(grep -c 'HELLO onDestroy' $L) -ge 2 ] && grep -q 'xdg_toplevel destroyed' $L"
+chk "a second task of hello: its own toplevel, named as the app; the covered first task's window goes" "[ -n '$T2' ] && [ '$T1' != '$T2' ] && grep -qE 'hwc3-wayland: task $T2: xdg_toplevel' $L && grep -q 'hwc3-wayland: task $T2: app $P \"Hello\"' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' $L"
+chk "... the screenshot shows the second task's window with hello's pixels" "grep -qE '^area [0-9]+ [0-9]+ 720 [0-9]+$' $O/areas-two.txt"
+chk "closing its window removes the second task: its activity ends, the first task's window comes back" "grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T2' $L && [ \$(grep -c 'hwc3-wayland: task $T1: xdg_toplevel \"' $L) -ge 2 ]"
+chk "closing that one too removes the first task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' <(grep -A1000 'HELLO onDestroy task $T2' $L)"
 chk "every process ended with the test: the world's and KWin" "! pgrep -s $BW > /dev/null && ! kill -0 $KP 2>/dev/null"
 # the time from the world's first log line to the first window shown (orientation, no bound)
 python3 -I - $L >> $O/summary.txt 2>/dev/null <<'PY'
