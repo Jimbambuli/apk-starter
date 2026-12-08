@@ -9,4 +9,10 @@
          ones; OomAdjuster ends the others, "too many cached", "too many empty"). AOSP's default 1024 counts on lmkd,
          which ends nothing here. Two empty ones stay for what is asked again at once (a provider, a bound service). -->
     <integer name="config_customizedMaxCachedProcesses">4</integer>
+    <!-- The desktop's monitor sets the display's rate (the composer takes it from the output, 60 Hz, 144 Hz, ...); apps
+         render at it as on the desktop. AOSP's default 60 caps the render rate of every display at 60 Hz
+         (DisplayModeDirector: the vote PRIORITY_DEFAULT_RENDER_FRAME_RATE), so a 144 Hz monitor would get 48 frames a
+         second. One of this and config_defaultPeakRefreshRate must be set (DisplayModeDirector); 1000 Hz is above
+         every monitor's rate, so nothing is capped. -->
+    <integer name="config_defaultRefreshRate">1000</integer>
 </resources>

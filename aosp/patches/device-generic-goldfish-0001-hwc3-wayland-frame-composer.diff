@@ -122,3 +122,108 @@ index 22ac4e9..d6dc310 100644
  };
  
  }  // namespace aidl::android::hardware::graphics::composer3::impl
+diff --git a/hals/hwc3/Display.cpp b/hals/hwc3/Display.cpp
+index 08b7a46..c82c2e7 100644
+--- a/hals/hwc3/Display.cpp
++++ b/hals/hwc3/Display.cpp
+@@ -714,6 +714,13 @@ HWC3::Error Display::setReadbackBuffer(const buffer_handle_t buffer,
+     return HWC3::Error::Unsupported;
+ }
+ 
++HWC3::Error Display::setVsyncTimeline(int64_t vsyncNanos, int64_t periodNanos) {
++    DEBUG_LOG("%s: display:%" PRId64 " vsync:%" PRId64 " period:%" PRId64, __FUNCTION__, mId, vsyncNanos,
++              periodNanos);
++
++    return mVsyncThread.setVsyncTimeline(asTimePoint(vsyncNanos), Nanoseconds(periodNanos));
++}
++
+ HWC3::Error Display::setVsyncEnabled(bool enabled) {
+     DEBUG_LOG("%s: display:%" PRId64 " setting vsync %s", __FUNCTION__, mId,
+               (enabled ? "on" : "off"));
+diff --git a/hals/hwc3/Display.h b/hals/hwc3/Display.h
+index 9f89b22..81c6ddb 100644
+--- a/hals/hwc3/Display.h
++++ b/hals/hwc3/Display.h
+@@ -118,6 +118,10 @@ class Display {
+     HWC3::Error setReadbackBuffer(const buffer_handle_t buffer,
+                                   const ndk::ScopedFileDescriptor& releaseFence);
+     HWC3::Error setVsyncEnabled(bool enabled);
++
++    // The vsync timeline of the screen the display is shown on, as its frame composer measured it: a vsync time
++    // (CLOCK_MONOTONIC) and the period, both in ns. The display's vsyncs follow it.
++    HWC3::Error setVsyncTimeline(int64_t vsyncNanos, int64_t periodNanos);
+     HWC3::Error setIdleTimerEnabled(int32_t timeoutMs);
+     HWC3::Error setColorTransform(const std::vector<float>& transform);
+     HWC3::Error setBrightness(float brightness);
+diff --git a/hals/hwc3/VsyncThread.cpp b/hals/hwc3/VsyncThread.cpp
+index 0ec1b23..29cbd02 100644
+--- a/hals/hwc3/VsyncThread.cpp
++++ b/hals/hwc3/VsyncThread.cpp
+@@ -122,6 +122,15 @@ HWC3::Error VsyncThread::scheduleVsyncUpdate(int32_t newVsyncPeriod,
+     return HWC3::Error::None;
+ }
+ 
++HWC3::Error VsyncThread::setVsyncTimeline(TimePoint vsync, Nanoseconds period) {
++    if (period <= Nanoseconds(0)) {
++        return HWC3::Error::BadParameter;
++    }
++    std::unique_lock<std::mutex> lock(mStateMutex);
++    mTimeline = Timeline{vsync, period};
++    return HWC3::Error::None;
++}
++
+ Nanoseconds VsyncThread::updateVsyncPeriodLocked(TimePoint now) {
+     if (mPendingUpdate && now > mPendingUpdate->updateAfter) {
+         mVsyncPeriod = mPendingUpdate->period;
+@@ -141,7 +150,21 @@ void VsyncThread::threadLoop() {
+ 
+     while (!mShuttingDown.load()) {
+         TimePoint now = std::chrono::steady_clock::now();
+-        TimePoint nextVsync = GetNextVsyncInPhase(vsyncPeriod, mPreviousVsync, now);
++        TimePoint nextVsync;
++        {
++            std::unique_lock<std::mutex> lock(mStateMutex);
++            if (mTimeline) {
++                // the grid of the display's timeline; never a vsync closer than half a period to the previous one
++                vsyncPeriod = mVsyncPeriod = mTimeline->period;
++                nextVsync = GetNextVsyncInPhase(vsyncPeriod, mTimeline->vsync, now);
++                if (nextVsync - mPreviousVsync < vsyncPeriod / 2) {
++                    nextVsync += vsyncPeriod;
++                }
++                mTimeline.reset();
++            } else {
++                nextVsync = GetNextVsyncInPhase(vsyncPeriod, mPreviousVsync, now);
++            }
++        }
+ 
+         std::this_thread::sleep_until(nextVsync);
+         {
+diff --git a/hals/hwc3/VsyncThread.h b/hals/hwc3/VsyncThread.h
+index 0c47763..f8036fd 100644
+--- a/hals/hwc3/VsyncThread.h
++++ b/hals/hwc3/VsyncThread.h
+@@ -52,6 +52,11 @@ class VsyncThread {
+         int32_t newVsyncPeriod, const VsyncPeriodChangeConstraints& newVsyncPeriodChangeConstraints,
+         VsyncPeriodChangeTimeline* timeline);
+ 
++    // The display's own vsync timeline, when its frame composer knows it (a vsync time and the period of the screen it is
++    // shown on): the next vsyncs are on that grid instead of the one this thread started with.
++    HWC3::Error setVsyncTimeline(std::chrono::time_point<std::chrono::steady_clock> vsync,
++                                 std::chrono::nanoseconds period);
++
+    private:
+     HWC3::Error stop();
+ 
+@@ -79,6 +84,12 @@ class VsyncThread {
+         std::chrono::time_point<std::chrono::steady_clock> updateAfter;
+     };
+     std::optional<PendingUpdate> mPendingUpdate;
++
++    struct Timeline {
++        std::chrono::time_point<std::chrono::steady_clock> vsync;
++        std::chrono::nanoseconds period;
++    };
++    std::optional<Timeline> mTimeline;
+ };
+ 
+ }  // namespace aidl::android::hardware::graphics::composer3::impl

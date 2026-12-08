@@ -22,6 +22,7 @@
 #include <wayland-client.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -37,6 +38,7 @@
 #include "Layer.h"
 #include "Time.h"
 #include "linux-dmabuf-unstable-v1-client-protocol.h"
+#include "presentation-time-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
@@ -63,8 +65,9 @@ constexpr int32_t kTouch = 1, kKeyboard = 2;   // devices of the EventHub source
 constexpr int32_t kNoOpWidth = 720, kNoOpHeight = 1280, kNoOpDpi = 320;   // as findNoOpDisplays (DisplayFinder.cpp)
 constexpr uint32_t kNoOpHz = 30;
 
-// the logical size of the desktop's output (init), for the display finder
+// the logical size and the refresh period (ns, 0: unknown) of the desktop's output (init), for the display finder
 std::atomic<int32_t> gOutputWidth{0}, gOutputHeight{0};
+std::atomic<int64_t> gOutputPeriod{0};
 
 struct WireEvent {   // as EventHubSource.cpp reads it
     int64_t when;
@@ -130,8 +133,13 @@ struct WaylandFrameComposer::State {
     wl_seat* seat = nullptr;
     wl_pointer* pointer = nullptr;
     wl_keyboard* keyboard = nullptr;
-    wl_output* output = nullptr;
-    int32_t outputWidth = 0, outputHeight = 0, outputScale = 1;   // its current mode and scale
+    wp_presentation* presentation = nullptr;
+    struct Output {
+        State* st = nullptr;
+        wl_output* wl = nullptr;
+        int32_t width = 0, height = 0, scale = 1, mhz = 0;   // its current mode (refresh in mHz, 0: unknown) and scale
+    };
+    std::vector<std::unique_ptr<Output>> outputs;   // as the compositor announced them; the first gives the display's size
     int32_t displayWidth = kNoOpWidth, displayHeight = kNoOpHeight;   // the display (findWaylandDisplays)
     int32_t touchWidth = kNoOpWidth, touchHeight = kNoOpHeight;   // the touch screen's axes (EventHubSource)
 
@@ -163,6 +171,21 @@ struct WaylandFrameComposer::State {
     int64_t activateDeadline = 0;
 
     uint64_t frames = 0, acquireFences = 0, acquireSignaled = 0, presentFences = 0, releasedInTime = 0;
+
+    // the display's vsyncs from the desktop (wp_presentation): the feedback of a frame of the window that has the
+    // keyboard (else of the first shown one) gives the time it was shown and the refresh of the output it is on; the
+    // display's vsync thread follows that grid (Display::setVsyncTimeline). One feedback is asked for at a time.
+    Display* display = nullptr;   // mu
+    int32_t displayPeriod = 0;    // its active config's vsync period (mu; read when it is made or its config changes,
+                                  // as the display holds its own lock then)
+    uint32_t presentationClock = CLOCK_MONOTONIC;   // wp_presentation.clock_id
+    struct wp_presentation_feedback* feedback = nullptr;   // the one asked for (presentDisplay, mu); the event thread ends it
+    Output* feedbackOutput = nullptr;               // its sync_output
+    int64_t phase = 0, lastPresented = 0;           // the grid's vsync (CLOCK_MONOTONIC); the previous presentation
+    uint64_t lastSeq = 0;
+    int64_t offRate = 0;   // the output period that differs from the display's (logged once per value)
+    uint64_t presented = 0, discarded = 0, anchored = 0;
+    int64_t measured = 0;   // the period between the last two presentations, from their times and MSC
 
     // the task's part of the client target b on its window (mu held)
     void show(Task* t, Buffer* b) {
@@ -374,16 +397,93 @@ void seatCapabilities(void* data, wl_seat* seat, uint32_t caps) {
 void seatName(void*, wl_seat*, const char*) {}
 const wl_seat_listener kSeat = {seatCapabilities, seatName};
 
-// ---- output: its current mode and scale give the display's size
+// ---- outputs: the first one's current mode and scale give the display's size and its first refresh rate; every one's
+// rate is the vsync period of a window on it when the compositor's feedback has none
 
 void outputGeometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {}
-void outputMode(void* data, wl_output*, uint32_t flags, int32_t width, int32_t height, int32_t) {
-    auto* st = static_cast<State*>(data);
-    if (flags & WL_OUTPUT_MODE_CURRENT) st->outputWidth = width, st->outputHeight = height;
+void outputMode(void* data, wl_output*, uint32_t flags, int32_t width, int32_t height, int32_t mhz) {
+    auto* o = static_cast<State::Output*>(data);
+    if (flags & WL_OUTPUT_MODE_CURRENT) o->width = width, o->height = height, o->mhz = std::max(mhz, 0);
 }
 void outputDone(void*, wl_output*) {}
-void outputScale(void* data, wl_output*, int32_t factor) { static_cast<State*>(data)->outputScale = std::max(factor, 1); }
+void outputScale(void* data, wl_output*, int32_t factor) { static_cast<State::Output*>(data)->scale = std::max(factor, 1); }
 const wl_output_listener kOutput = {outputGeometry, outputMode, outputDone, outputScale};
+
+// ---- presentation: the display's vsyncs on the grid of the output the window is shown on
+
+int64_t periodOfMhz(int32_t mhz) { return mhz > 0 ? 1000000000000LL / mhz : 0; }
+
+void presentationClockId(void* data, wp_presentation*, uint32_t clock) {
+    static_cast<State*>(data)->presentationClock = clock;
+}
+const wp_presentation_listener kPresentation = {presentationClockId};
+
+void feedbackSyncOutput(void* data, struct wp_presentation_feedback*, wl_output* output) {
+    auto* st = static_cast<State*>(data);
+    st->feedbackOutput = output ? static_cast<State::Output*>(wl_output_get_user_data(output)) : nullptr;
+}
+void feedbackPresented(void* data, struct wp_presentation_feedback* f, uint32_t secHi, uint32_t secLo, uint32_t nsec,
+                       uint32_t refresh, uint32_t seqHi, uint32_t seqLo, uint32_t flags) {
+    auto* st = static_cast<State*>(data);
+    wp_presentation_feedback_destroy(f);
+    int64_t shownAt = static_cast<int64_t>((static_cast<uint64_t>(secHi) << 32) | secLo) * 1000000000 + nsec;
+    if (st->presentationClock != CLOCK_MONOTONIC) {   // the compositor's clock, mapped to Android's (CLOCK_MONOTONIC)
+        timespec c;
+        if (clock_gettime(static_cast<clockid_t>(st->presentationClock), &c) != 0) {
+            std::scoped_lock l(st->mu);
+            st->feedback = nullptr;
+            return;
+        }
+        shownAt += nowNs() - (static_cast<int64_t>(c.tv_sec) * 1000000000 + c.tv_nsec);
+    }
+    const uint64_t seq = (static_cast<uint64_t>(seqHi) << 32) | seqLo;
+    // the period: the compositor's refresh of the output; without one (0: unknown or variable), that output's mode
+    const int64_t period = refresh > 0 ? refresh : st->feedbackOutput ? periodOfMhz(st->feedbackOutput->mhz) : 0;
+    std::scoped_lock l(st->mu);
+    st->feedback = nullptr;
+    st->presented++;
+    if (st->lastPresented != 0 && seq > st->lastSeq && shownAt > st->lastPresented)
+        st->measured = (shownAt - st->lastPresented) / static_cast<int64_t>(seq - st->lastSeq);
+    st->lastPresented = shownAt, st->lastSeq = seq;
+    const int32_t displayPeriod = st->displayPeriod;
+    if (period <= 0 || st->display == nullptr || displayPeriod <= 0) return;
+    if (std::llabs(period - displayPeriod) > displayPeriod / 200) {
+        // another rate than the display's mode (a window on another output, the output's mode changed): the display's
+        // vsyncs stay as they are; changing the display's mode is not built
+        if (st->offRate != period)
+            ALOGW("hwc3-wayland: vsync: the window's output refreshes every %" PRId64 " ns, the display's mode every %d ns:"
+                  " the display's vsyncs keep its mode", period, displayPeriod);
+        st->offRate = period;
+        return;
+    }
+    st->offRate = 0;
+    // the grid: snapped to a presentation that is off by more than a quarter period, else moved an eighth of the way
+    // (the times of one output are on its grid; a single late one does not move it)
+    const int64_t off = st->phase == 0 ? period : (shownAt - st->phase) % period;
+    const int64_t error = off > period / 2 ? off - period : off < -period / 2 ? off + period : off;
+    if (st->phase == 0 || std::llabs(error) > period / 4) {
+        st->phase = shownAt;
+    } else {
+        st->phase = shownAt - error + error / 8;
+    }
+    if (st->display->setVsyncTimeline(st->phase, period) == HWC3::Error::None) st->anchored++;
+    if (st->anchored == 1)
+        ALOGI("hwc3-wayland: vsync from the desktop: presentation clock %u, refresh %u ns (output mode %d mHz), flags 0x%x:"
+              " the display's vsyncs every %" PRId64 " ns on the output's grid",
+              st->presentationClock, refresh, st->feedbackOutput ? st->feedbackOutput->mhz : 0, flags, period);
+    if (st->presented % 300 == 1)
+        ALOGI("hwc3-wayland: vsync: presented %" PRIu64 " (discarded %" PRIu64 "), anchored %" PRIu64 ", period %" PRId64
+              " ns, measured %" PRId64 " ns, phase error %" PRId64 " ns",
+              st->presented, st->discarded, st->anchored, period, st->measured, error);
+}
+void feedbackDiscarded(void* data, struct wp_presentation_feedback* f) {
+    auto* st = static_cast<State*>(data);
+    wp_presentation_feedback_destroy(f);
+    std::scoped_lock l(st->mu);
+    st->feedback = nullptr;
+    st->discarded++;
+}
+const wp_presentation_feedback_listener kFeedback = {feedbackSyncOutput, feedbackPresented, feedbackDiscarded};
 
 // ---- registry
 
@@ -403,9 +503,15 @@ void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32
         st->decorations = static_cast<zxdg_decoration_manager_v1*>(bind(&zxdg_decoration_manager_v1_interface, 1));
     } else if (!strcmp(iface, xdg_activation_v1_interface.name)) {
         st->activation = static_cast<xdg_activation_v1*>(bind(&xdg_activation_v1_interface, 1));
-    } else if (!strcmp(iface, wl_output_interface.name) && st->output == nullptr) {
-        st->output = static_cast<wl_output*>(bind(&wl_output_interface, 2));
-        wl_output_add_listener(st->output, &kOutput, st);
+    } else if (!strcmp(iface, wp_presentation_interface.name)) {
+        st->presentation = static_cast<wp_presentation*>(bind(&wp_presentation_interface, 1));
+        wp_presentation_add_listener(st->presentation, &kPresentation, st);
+    } else if (!strcmp(iface, wl_output_interface.name)) {
+        auto o = std::make_unique<State::Output>();
+        o->st = st;
+        o->wl = static_cast<wl_output*>(bind(&wl_output_interface, 2));
+        wl_output_add_listener(o->wl, &kOutput, o.get());
+        st->outputs.push_back(std::move(o));
     } else if (!strcmp(iface, wl_seat_interface.name) && st->seat == nullptr) {
         st->seat = static_cast<wl_seat*>(bind(&wl_seat_interface, 5));
         wl_seat_add_listener(st->seat, &kSeat, st);
@@ -735,14 +841,18 @@ HWC3::Error WaylandFrameComposer::init() {
         s.dpy = nullptr;
         return HWC3::Error::None;
     }
-    if (s.outputWidth > 0 && s.outputHeight > 0)
-        s.displayWidth = s.outputWidth / s.outputScale, s.displayHeight = s.outputHeight / s.outputScale;
+    const State::Output* first = s.outputs.empty() ? nullptr : s.outputs.front().get();
+    if (first != nullptr && first->width > 0 && first->height > 0)
+        s.displayWidth = first->width / first->scale, s.displayHeight = first->height / first->scale;
     gOutputWidth = s.displayWidth, gOutputHeight = s.displayHeight;
+    gOutputPeriod = first != nullptr ? periodOfMhz(first->mhz) : 0;
     s.touchWidth = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_width", kNoOpWidth);
     s.touchHeight = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_height", kNoOpHeight);
-    ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s; output %dx%d scale %d: display %dx%d",
-          s.decorations ? "yes" : "no", s.activation ? "yes" : "no", s.seat ? "yes" : "no", s.outputWidth, s.outputHeight,
-          s.outputScale, s.displayWidth, s.displayHeight);
+    ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s, presentation %s (clock %u); outputs %zu, the"
+          " first %dx%d scale %d %d mHz: display %dx%d",
+          s.decorations ? "yes" : "no", s.activation ? "yes" : "no", s.seat ? "yes" : "no", s.presentation ? "yes" : "no",
+          s.presentationClock, s.outputs.size(), first ? first->width : 0, first ? first->height : 0,
+          first ? first->scale : 1, first ? first->mhz : 0, s.displayWidth, s.displayHeight);
     s.tasksPath = ::android::base::GetProperty("ro.vendor.hwcomposer.wayland.tasks", "/dev/socket/desktop/tasks");
     s.inputPath = ::android::base::GetProperty("ro.input.event_hub_socket", "/dev/socket/desktop/input");
     if (pipe2(s.wake, O_CLOEXEC | O_NONBLOCK) != 0) return HWC3::Error::NoResources;
@@ -752,12 +862,15 @@ HWC3::Error WaylandFrameComposer::init() {
 
 HWC3::Error findWaylandDisplays(std::vector<DisplayMultiConfigs>* outDisplays) {
     const int32_t w = gOutputWidth > 0 ? gOutputWidth.load() : kNoOpWidth, h = gOutputHeight > 0 ? gOutputHeight.load() : kNoOpHeight;
+    // the vsync period of the output's mode; without a desktop (or a rate of its output) the no-op display's
+    const int64_t period = gOutputPeriod > 0 ? gOutputPeriod.load() : HertzToPeriodNanos(kNoOpHz);
     outDisplays->push_back(DisplayMultiConfigs{
         .displayId = 0,
         .activeConfigId = 0,
-        .configs = {DisplayConfig(0, w, h, kNoOpDpi, kNoOpDpi, HertzToPeriodNanos(kNoOpHz))},
+        .configs = {DisplayConfig(0, w, h, kNoOpDpi, kNoOpDpi, static_cast<int32_t>(period))},
     });
-    ALOGI("hwc3-wayland: display %dx%d", w, h);
+    ALOGI("hwc3-wayland: display %dx%d, vsync period %" PRId64 " ns (%s)", w, h, period,
+          gOutputPeriod > 0 ? "the output's mode" : "no rate of an output: the no-op display's");
     return HWC3::Error::None;
 }
 
@@ -765,11 +878,26 @@ HWC3::Error WaylandFrameComposer::registerOnHotplugCallback(const HotplugCallbac
 HWC3::Error WaylandFrameComposer::unregisterOnHotplugCallback() { return HWC3::Error::None; }
 HWC3::Error WaylandFrameComposer::onDisplayCreate(Display* display) {
     ALOGI("hwc3-wayland: display %" PRId64, display->getId());
+    int32_t period = 0;
+    (void)display->getDisplayVsyncPeriod(&period);
+    std::scoped_lock l(mState->mu);
+    mState->display = display;
+    mState->displayPeriod = period;
     return HWC3::Error::None;
 }
-HWC3::Error WaylandFrameComposer::onDisplayDestroy(Display*) { return HWC3::Error::None; }
+HWC3::Error WaylandFrameComposer::onDisplayDestroy(Display* display) {
+    std::scoped_lock l(mState->mu);
+    if (mState->display == display) mState->display = nullptr;
+    return HWC3::Error::None;
+}
 HWC3::Error WaylandFrameComposer::onDisplayClientTargetSet(Display*) { return HWC3::Error::None; }
-HWC3::Error WaylandFrameComposer::onActiveConfigChange(Display*) { return HWC3::Error::None; }
+HWC3::Error WaylandFrameComposer::onActiveConfigChange(Display* display) {
+    int32_t period = 0;
+    (void)display->getDisplayVsyncPeriod(&period);
+    std::scoped_lock l(mState->mu);
+    if (mState->display == display) mState->displayPeriod = period;
+    return HWC3::Error::None;
+}
 
 // everything is composed by SurfaceFlinger into the client target (§8: start point after P5)
 HWC3::Error WaylandFrameComposer::validateDisplay(Display* display, DisplayChanges* outChanges) {
@@ -817,6 +945,14 @@ HWC3::Error WaylandFrameComposer::presentDisplay(
     State::Buffer* prev = s.last;
     s.last = b.get();
     uint32_t shown = 0;
+    // the window whose frame tells the display's vsyncs: the one with the keyboard, else the first one shown
+    State::Task* paced = nullptr;
+    for (auto& [id, t] : s.tasks)
+        if (t->configured && (paced == nullptr || id == s.keyboardTask)) paced = t.get();
+    if (paced != nullptr && s.presentation != nullptr && s.feedback == nullptr) {
+        s.feedback = wp_presentation_feedback(s.presentation, paced->surface);
+        wp_presentation_feedback_add_listener(s.feedback, &kFeedback, &s);
+    }
     for (auto& [id, t] : s.tasks) {
         if (!t->configured) continue;
         s.show(t.get(), b.get());
