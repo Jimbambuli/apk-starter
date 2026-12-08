@@ -37,8 +37,9 @@ static int32_t seal_rule(int32_t rs, const char* path, uint64_t access) {
     return r;
 }
 
-// single-threaded only. ro: paths readable (and executable) with everything below them; devs: a directory of devices to use, or NULL
-static int32_t seal_landlock(const char* const* ro, size_t n, const char* devs) {
+// single-threaded only. ro: paths readable (and executable) with everything below them; devs: a directory of devices to use, or NULL;
+// unix: the only pathname UNIX sockets to connect to (where the kernel can confine that: ABI 9), NULL for no confinement of them
+static int32_t seal_landlock(const char* const* ro, size_t n, const char* devs, const char* const* unix, size_t nu) {
     long abi = seal_landlock_abi();
     if (abi < 1) return -1;
     struct { uint64_t fs, net, scoped; } a = {0x1fff, 0, 0};   // ABI 1: the 13 rights of files and directories
@@ -47,6 +48,8 @@ static int32_t seal_landlock(const char* const* ro, size_t n, const char* devs) 
     if (abi >= 4) a.net = 3;          // TCP bind, connect
     if (abi >= 5) a.fs |= 1u << 15;   // ioctl on devices
     if (abi >= 6) a.scoped = 3;       // abstract sockets, signals
+    if (abi >= 9 && unix != NULL) a.fs |= 1ull << 16;   // LANDLOCK_ACCESS_FS_RESOLVE_UNIX
+    if (abi >= 10 && unix != NULL) a.net |= 0xc;          // UDP bind, connect and send
     int32_t rs = (int32_t)syscall(SYS_landlock_create_ruleset, &a, abi >= 6 ? 24 : abi >= 4 ? 16 : 8, 0);
     if (rs < 0) return -1;
     const uint64_t R = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR | LANDLOCK_ACCESS_FS_EXECUTE;
@@ -55,6 +58,7 @@ static int32_t seal_landlock(const char* const* ro, size_t n, const char* devs) 
     for (size_t i = 0; i < n; i++) e |= seal_rule(rs, ro[i], R);
     for (size_t i = 0; i < sizeof dev / sizeof dev[0]; i++) e |= seal_rule(rs, dev[i], LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE);
     e |= seal_rule(rs, devs, R | LANDLOCK_ACCESS_FS_WRITE_FILE | (abi >= 5 ? 1u << 15 : 0));
+    for (size_t i = 0; abi >= 9 && unix != NULL && i < nu; i++) e |= seal_rule(rs, unix[i], 1ull << 16);
     e |= prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
     e |= (int32_t)syscall(SYS_landlock_restrict_self, rs, 0);
     close(rs);

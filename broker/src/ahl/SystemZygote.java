@@ -10,7 +10,15 @@ import java.util.List;
  * start of an app is handed on to the app's own zygote: AOSP's, unchanged, in the device ART, in the app's sandbox (AppZygote,
  * box.sh appzygote, AHL draft 7.2 §3), with the package as the unchanged PackageManagerService installed it; the answer is
  * the pid as this process sees it. A start of a process without its own APK
- * (the system's persistent processes) is refused (pid -1, AMS: "Failure starting process").</li>
+ * (the system's persistent processes) is refused (pid -1, AMS: "Failure starting process"); of the system's apps only the
+ * WebView provider starts (its own process: the provider's services every WebView asks).</li>
+ * <li>the WebView zygote (WebViewZygote: ZygoteProcess.startChildZygote, a child zygote with its own socket in the abstract
+ * namespace, uids of the isolated range): AOSP forks the WebView's renderers from it (isolated services of the provider
+ * that run for the calling app: BIND_EXTERNAL_SERVICE, --package-name). A renderer belongs into the calling app's sandbox
+ * (AHL draft 7.2 §3, §6), and one child zygote serves every app; so the child zygote is served here, without a process of
+ * its own (its pid is that of a placeholder the system may end: WebViewZygote kills it when the provider changes, which
+ * closes its socket), and each renderer start is handed on to the calling app's zygote (AOSP's, as above): an isolated
+ * process of that app, with a broker socket of its isolated uid and under Landlock (libahl_d_appzygote).</li>
  * <li>/dev/socket/lmkd (ProcessList's LmkdConnection): a protocol counterpart that kills nothing (draft 7.1 §4 lmkd); without
  * it ProcessList.writeLmkd waits 3 s under the ActivityManager lock, every second again.</li>
  * </ul>
@@ -25,7 +33,7 @@ final class SystemZygote {
         daemon("zygote", () -> {
             for (;;) try {
                 android.net.LocalSocket c = srv.accept();
-                daemon("zygote-connection", () -> zygoteConnection(c));
+                daemon("zygote-connection", () -> zygoteConnection(c, null));
             } catch (java.io.IOException e) { D.log("system zygote: accept: " + e); return; }
         });
     }
@@ -49,8 +57,9 @@ final class SystemZygote {
         t.start();
     }
 
-    /** one connection of ZygoteProcess: commands "argc\nargs..." (ZygoteConnection/ZygoteArguments) */
-    private static void zygoteConnection(android.net.LocalSocket c) {
+    /** one connection of ZygoteProcess: commands "argc\nargs..." (ZygoteConnection/ZygoteArguments); child: of a child
+     *  zygote (null: of /dev/socket/zygote) */
+    private static void zygoteConnection(android.net.LocalSocket c, Child child) {
         try (android.net.LocalSocket s = c;
                 java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream()));
                 java.io.DataOutputStream o = new java.io.DataOutputStream(c.getOutputStream())) {
@@ -61,8 +70,17 @@ final class SystemZygote {
                     byte[] b = android.os.Build.SUPPORTED_64_BIT_ABIS[0].getBytes(java.nio.charset.StandardCharsets.US_ASCII);
                     o.writeInt(b.length);
                     o.write(b);
+                } else if (child != null && args.contains("--preload-app")) {
+                    // the app the child zygote forks for (WebViewZygote: the provider), its ApplicationInfo as a parcel in base64
+                    byte[] b = java.util.Base64.getDecoder().decode(args.get(args.indexOf("--preload-app") + 1));
+                    android.os.Parcel pa = android.os.Parcel.obtain();
+                    pa.unmarshall(b, 0, b.length); pa.setDataPosition(0);
+                    child.app = android.content.pm.ApplicationInfo.CREATOR.createFromParcel(pa);
+                    pa.recycle();
+                    D.log("system zygote: child zygote " + child.name + " for " + child.app.packageName);
+                    o.writeInt(0);   // preloaded
                 } else if (args.stream().anyMatch(x -> x.startsWith("--setuid="))) {
-                    o.writeInt(start(args));
+                    o.writeInt(child != null ? start(args, child) : args.contains("--start-child-zygote") ? startChild(args) : start(args, null));
                     o.writeBoolean(false);   // usingWrapper
                 } else {
                     o.writeInt(0);   // the settings commands (boot completed, API deny list, ...): accepted
@@ -77,7 +95,8 @@ final class SystemZygote {
         Thread t = new Thread(r, "system-zygote-launcher"); t.setDaemon(true); return t;
     });
 
-    private static int start(List<String> args) {
+    /** a process of an app (child null), or a renderer of the child zygote child: an isolated process of the calling app */
+    private static int start(List<String> args, Child child) {
         try {
             int uid = -1; long seq = -1; String nice = null, pkg = null; boolean inet = false;
             for (String a : args) {
@@ -92,16 +111,25 @@ final class SystemZygote {
                 D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: AOSP's zygote in a Flatpak's portal sub-sandbox is not built yet");
                 return -1;
             }
+            if (child != null) {
+                if (child.app == null) throw new IllegalStateException("child zygote " + child.name + " not preloaded");
+                if (!android.os.Process.isIsolated(uid)) throw new IllegalArgumentException("uid " + uid + " is not isolated");
+            }
             android.content.pm.ApplicationInfo ai = SystemServices.ctx.getPackageManager().getApplicationInfo(pkg, 0);
-            if (ai.sourceDir == null || !ai.sourceDir.startsWith("/data/app/")) {
+            boolean installed = ai.sourceDir != null && ai.sourceDir.startsWith("/data/app/");
+            if (!installed && !pkg.equals(webViewProvider())) {
+                if (nice != null && nice.startsWith("WebViewLoader-")) relroRefused(nice);
                 D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: no app of its own (" + ai.sourceDir + ")");
                 return -1;
             }
-            String code = new java.io.File(ai.sourceDir).getParent().substring("/data/app/".length());   // ~~X/PKG-Y
-            final String p = pkg; final int u = uid; final boolean n = inet;
+            // the code as PackageManagerService installed it (/data/app/~~X/PKG-Y), or none of the app's own: the provider's
+            // is on its partition, which every app's sandbox shows (box.sh appzygote)
+            String code = installed ? new java.io.File(ai.sourceDir).getParent().substring("/data/app/".length()) : null;
+            final String p = pkg; final int u = ai.uid; final boolean n = inet || child != null && appInet(pkg);
             // the app's zygote dies with the thread that started it (its sandbox's parent-death signal): one that lives as
             // long as the broker, not this connection's
             AppZygote z = LAUNCHER.submit(() -> AppZygote.of(p, u, code, n)).get();
+            if (child != null) Broker.serveAt(z.isolated + "/" + uid, uid, u);   // the isolated process' way to the broker
             // the request as ActivityManagerService made it, without what the app's sandbox does instead: the shared storage
             // (MountEmulatedStorage bind-mounts /mnt/user/N; box.sh gives the app its storage view)
             List<String> fwd = new ArrayList<>();
@@ -110,12 +138,89 @@ final class SystemZygote {
             if (inner <= 0) { D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + ": the app's zygote answered " + inner); return -1; }
             // the zygote reports the pid in the app's own pid namespace; AMS needs the one Binder.getCallingPid gives here
             int pid = outerPid(z.pid, inner);
-            D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + " forked by AOSP's zygote as pid " + inner + ", here " + pid);
+            D.log("system zygote: " + nice + (child != null ? " isolated uid " + uid + " of " + pkg + " (code " + child.app.packageName + ")" : " uid " + uid)
+                    + " seq " + seq + " forked by AOSP's zygote as pid " + inner + ", here " + pid);
             return pid;
         } catch (Throwable e) {
             D.log("system zygote: start " + args + ": " + android.util.Log.getStackTraceString(e));
             return -1;
         }
+    }
+
+    private static boolean appInet(String pkg) {
+        return SystemServices.ctx.getPackageManager().checkPermission(android.Manifest.permission.INTERNET, pkg) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * The WebView provider's relro file creator (WebViewLibraryLoader.createRelroFile: an isolated process of the system,
+     * uid 1037) is not started. A relro file shares the provider's relocated pages between processes that load the library
+     * at the address one zygote reserved for it (WebViewFactory.prepareWebViewInZygote); here every app has a zygote of its
+     * own, each reserving at another address, so no app's pages would match the file. As the creator's crash handler does
+     * ("Proceeding without"), the update service is told it finished; else every app's WebViewFactory waits 1 s for it
+     * (WebViewUpdateServiceImpl2.waitForAndGetProvider). Apps then load the library without it, as AOSP does when the file
+     * is missing (WebViewLibraryLoader.loadNativeLibrary).
+     */
+    private static void relroRefused(String nice) {
+        daemon("relro-refused", () -> {
+            try {
+                android.webkit.IWebViewUpdateService.Stub.asInterface(android.os.ServiceManager.getService("webviewupdate")).notifyRelroCreationCompleted();
+                D.log("system zygote: " + nice + " not started, the WebView provider loads without a relro file");
+            } catch (android.os.RemoteException e) { D.log("system zygote: " + nice + ": " + e); }
+        });
+    }
+
+    /** the package of the WebView provider WebViewUpdateService names, or null */
+    private static String webViewProvider() {
+        try {
+            android.content.pm.PackageInfo pi = android.webkit.IWebViewUpdateService.Stub.asInterface(
+                    android.os.ServiceManager.getService("webviewupdate")).getCurrentWebViewPackage();
+            return pi == null ? null : pi.packageName;
+        } catch (Throwable e) {
+            D.log("system zygote: WebView provider: " + e);
+            return null;
+        }
+    }
+
+    /** a child zygote (ZygoteProcess.startChildZygote): its socket and the app it was preloaded with */
+    private static final class Child {
+        String name;
+        volatile android.content.pm.ApplicationInfo app;
+    }
+
+    /** --start-child-zygote: the child zygote's socket (--zygote-socket=, abstract namespace) served here; the pid of its
+     *  placeholder process, or -1 */
+    private static int startChild(List<String> args) {
+        try {
+            Child child = new Child();
+            for (String a : args) if (a.startsWith("--zygote-socket=")) child.name = a.substring(16);
+            android.net.LocalServerSocket srv = new android.net.LocalServerSocket(child.name);
+            Process holder = new ProcessBuilder("/system/bin/sleep", "2147483647").redirectErrorStream(true)
+                    .redirectOutput(new java.io.File("/dev/null")).start();
+            daemon("zygote-child", () -> {
+                for (;;) try {
+                    android.net.LocalSocket c = srv.accept();
+                    daemon("zygote-child-connection", () -> zygoteConnection(c, child));
+                } catch (java.io.IOException e) { return; }   // closed: the placeholder ended
+            });
+            daemon("zygote-child-holder", () -> {
+                for (;;) try { holder.waitFor(); break; } catch (InterruptedException e) { }
+                D.log("system zygote: child zygote " + child.name + " ended");
+                try { srv.close(); } catch (java.io.IOException e) { }
+            });
+            int pid = pid(holder);
+            D.log("system zygote: child zygote " + child.name + " served here, placeholder pid " + pid);
+            return pid;
+        } catch (Throwable e) {
+            D.log("system zygote: child zygote " + args + ": " + android.util.Log.getStackTraceString(e));
+            return -1;
+        }
+    }
+
+    /** the pid of a process this process started (Android's UNIXProcess has no Process.pid()) */
+    private static int pid(Process p) throws ReflectiveOperationException {
+        java.lang.reflect.Field f = p.getClass().getDeclaredField("pid");
+        f.setAccessible(true);
+        return f.getInt(p);
     }
 
     /** The zygote of one app: AOSP's, in the device ART, in the app's sandbox (box.sh appzygote), one per app uid, started
@@ -125,6 +230,7 @@ final class SystemZygote {
         Process process;
         long pid;          // the sandbox (bwrap) as this process sees it
         String socket;     // its /dev/socket/zygote, seen from here
+        String isolated;   // the broker sockets of its isolated processes, one per uid (box.sh appzygote: /dev/socket/isolated)
 
         /** inet: the app's processes are in init's group inet (ActivityManagerService's --setgroups has AID_INET for an app
          *  with INTERNET): the network in its sandbox (box.sh appzygote) */
@@ -133,16 +239,16 @@ final class SystemZygote {
             if (z != null && z.process.isAlive()) return z;
             z = new AppZygote();
             Broker.serveUid(uid);   // the app's way to the broker: its service manager
+            z.isolated = Broker.sockDir + "/" + uid + ".iso";
+            new java.io.File(z.isolated).mkdirs();
             ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("AHL_B") + "/box.sh", "appzygote", pkg, String.valueOf(uid),
                     Broker.sockDir + "/" + uid + ".sock");
-            pb.environment().put("AHL_APP_CODE", code);
+            if (code != null) pb.environment().put("AHL_APP_CODE", code); else pb.environment().remove("AHL_APP_CODE");
             if (inet) pb.environment().put("AHL_APP_NET", "1"); else pb.environment().remove("AHL_APP_NET");
             pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(pkg)));
             long t0 = System.nanoTime();
             z.process = pb.start();
-            java.lang.reflect.Field f = z.process.getClass().getDeclaredField("pid");   // Android's UNIXProcess has no Process.pid()
-            f.setAccessible(true);
-            z.pid = f.getInt(z.process);
+            z.pid = pid(z.process);
             for (int i = 0; i < 300 && z.socket == null && z.process.isAlive(); i++) {
                 long zp = descendant(z.pid, "zygote64");
                 String s = "/proc/" + zp + "/root/dev/socket/zygote";

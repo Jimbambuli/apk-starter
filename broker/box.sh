@@ -133,8 +133,10 @@ fi
 # ActivityManagerService's requests, which ahl.SystemZygote hands on to /dev/socket/zygote of this sandbox. The device's
 # layout as for a native service (/system, /vendor, /apex, the linker configuration, the property area read only, logd),
 # the app's broker socket SOCK as its service manager, its data at /data (code as the PackageManagerService installed it:
-# AHL_APP_CODE), its own render server at /dev/socket/venus (graphics: Venus, §11), only the app's uid mapped, no
-# capabilities. libahl_d_appzygote: what the sandbox refuses of the zygote's specialization, and init's sockets.
+# AHL_APP_CODE), the system's app partition /product (the WebView provider), its own render server at /dev/socket/venus
+# (graphics: Venus, §11), only the app's uid mapped, no capabilities. The broker sockets of the app's isolated processes,
+# one per isolated uid, at /dev/socket/isolated/UID (ahl.SystemZygote: SOCK without .sock, .iso). libahl_d_appzygote: what
+# the sandbox refuses of the zygote's specialization, init's sockets, and an isolated process' confinement.
 # The network only for an app of init's group inet (INTERNET, AHL_APP_NET=1 from ahl.SystemZygote), as on a device: the
 # machine's network and the resolver of bionic's processes, DnsResolver's /dev/socket/dnsproxyd (ahl_resolv; netd.rc
 # makes it for group inet only).
@@ -146,14 +148,15 @@ if [ "$role" = appzygote ]; then
   net=() dns=(); [ "$AHL_APP_NET" = 1 ] && net=(--share-net) dns=(--bind-try $DW/socket/dnsproxyd /dev/socket/dnsproxyd)
   mkdir -p $d/root/app $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/root/dalvik-cache $d/root/misc $d/ce $d/de
   code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
+  iso=(); [ -d ${sock%.sock}.iso ] && iso=(--bind ${sock%.sock}.iso /dev/socket/isolated)
   . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
   ENV=(); while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DV/init.environ.rc
   while read -r k n v; do [ "$k" = export ] && ENV+=(--setenv $n "$v"); done < $DW/classpath.env
   exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid "${net[@]}" \
-    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
+    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/system/product /product --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
     --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind $DW/props /dev/__properties__ \
     --bind $d/root /data "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
-    --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" \
+    --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" "${iso[@]}" \
     --chdir / --clearenv --setenv PATH /system/bin:/vendor/bin "${ENV[@]}" --setenv LD_PRELOAD /system/lib64/libahl_d_appzygote.so \
     --setenv AHL_ZYGOTE_SOCKETS 1 /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1
 fi

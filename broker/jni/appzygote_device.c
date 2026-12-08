@@ -15,6 +15,14 @@
 // 1000): that is the broker (ahl.SystemZygote) on the zygote's socket, the only one outside that reaches it; with only the
 // app's uid mapped it would show as the app's (ZygoteConnection lets only the system uid in). The app's own processes keep
 // theirs and are refused, as on a device.
+// An isolated process (a uid of the isolated ranges, Process.isIsolated: the WebView's renderers, forked for the WebView
+// zygote, ahl.SystemZygote) runs under its app's uid as well. What a device gives it by uid and SELinux (isolated_app),
+// it gets here at the same point, its setresuid: getuid() and geteuid() report the isolated uid (Process.myUid()); its
+// service manager is its own broker socket /dev/socket/isolated/UID (box.sh appzygote; connect() to
+// /dev/socket/rpc_servicemanager goes there: the broker knows the caller by the socket); and Landlock (jni/seal.h) leaves it
+// the device's read-only partitions and no other UNIX socket than that one and logd's, no TCP/UDP, no abstract socket or
+// signal outside. Without the kernel's confinement of UNIX sockets (Landlock ABI 9) it could reach its app's broker
+// socket, so it does not run there (it ends before any of its code).
 // The zygote's init sockets (init.zygote64.rc: socket zygote, socket usap_pool_primary): made here, at their fixed paths
 // (the zygote's descriptor check before each fork knows /dev/socket/ only), when AHL_ZYGOTE_SOCKETS is set; init passes
 // them as ANDROID_SOCKET_<name> as well. Every first use of a deviation is logged once per process (tag ahl-appzygote).
@@ -35,6 +43,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "seal.h"
+
 static uint32_t told;   // one bit per deviation already reported
 
 static void* real(const char* name) { return dlsym(RTLD_NEXT, name); }
@@ -46,12 +56,46 @@ static void tell(uint32_t bit, const char* what) {
 
 static int32_t refused(int32_t rc) { return rc != 0 && (errno == EPERM || errno == EINVAL); }
 
+static int32_t isolated = -1;   // the isolated uid of this process, or -1
+
+static int32_t is_isolated(uid_t u) { return u % 100000 >= 90000 && u % 100000 <= 99999; }   // AID_ISOLATED_START..END (app zygotes' and others)
+
+// an isolated process: the uid it reports, its broker socket, Landlock (above); single-threaded (the zygote's child)
+static void isolate(uid_t u) {
+    char sock[64];
+    snprintf(sock, sizeof(sock), "/dev/socket/isolated/%u", (uint32_t)u);
+    const char* ro[] = {"/system", "/vendor", "/product", "/apex", "/linkerconfig", "/dev/__properties__", "/proc",
+                        "/sys/devices/system/cpu", "/data/resource-cache"};
+    const char* unix_sockets[] = {sock, "/dev/socket/logdw"};
+    if (seal_landlock_abi() < 9 || seal_landlock(ro, sizeof(ro) / sizeof(ro[0]), NULL, unix_sockets, 2) != 0) {
+        fprintf(stderr, "ahl-appzygote: isolated uid %u: no Landlock confinement of UNIX sockets (ABI %ld < 9) or it failed: ends\n",
+                (uint32_t)u, seal_landlock_abi());
+        _exit(127);
+    }
+    isolated = (int32_t)u;
+    char m[96];
+    snprintf(m, sizeof(m), "isolated uid %u: its own broker socket, under Landlock ABI %ld", (uint32_t)u, seal_landlock_abi());
+    tell(10, m);
+}
+
 int setresuid(uid_t r, uid_t e, uid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresuid, r, e, s);   // bionic: a plain system call as well
     if (!refused(rc)) return rc;
-    tell(0, "setresuid refused by the sandbox, the app's uid kept");
+    if (is_isolated(r)) isolate(r);
+    else tell(0, "setresuid refused by the sandbox, the app's uid kept");
     errno = 0;
     return 0;
+}
+uid_t getuid(void) { return isolated >= 0 ? (uid_t)isolated : (uid_t)syscall(SYS_getuid); }
+uid_t geteuid(void) { return isolated >= 0 ? (uid_t)isolated : (uid_t)syscall(SYS_geteuid); }
+
+int connect(int fd, const struct sockaddr* a, socklen_t len) {
+    int (*f)(int, const struct sockaddr*, socklen_t) = (int (*)(int, const struct sockaddr*, socklen_t))real("connect");
+    const struct sockaddr_un* u = (const struct sockaddr_un*)a;
+    if (isolated < 0 || a == NULL || a->sa_family != AF_UNIX || strcmp(u->sun_path, "/dev/socket/rpc_servicemanager") != 0) return f(fd, a, len);
+    struct sockaddr_un own = {.sun_family = AF_UNIX};
+    snprintf(own.sun_path, sizeof(own.sun_path), "/dev/socket/isolated/%u", (uint32_t)isolated);
+    return f(fd, (const struct sockaddr*)&own, sizeof(own));
 }
 int setresgid(gid_t r, gid_t e, gid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresgid, r, e, s);
