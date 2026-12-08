@@ -52,6 +52,14 @@ public class Main extends Activity {
         vk.setOnClickListener(v -> startActivity(new android.content.Intent(this, Vk.class)));
         l.addView(label); l.addView(edit); l.addView(button); l.addView(note); l.addView(gl); l.addView(vk);
         setContentView(l);
+        // a start without the user's input (window.sh): asked by the shell's broadcast, a task of its own (not the active one)
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, android.content.Intent in) {
+                log("start of Hidden in a task of its own");
+                startActivity(new android.content.Intent(c, Hidden.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
+            }
+        }, new android.content.IntentFilter("io.github.jimbambuli.ahl.hello.START_HIDDEN"), RECEIVER_EXPORTED);
         // the window's bounds on the display whenever its size changes (a desktop's resize: no relaunch below the app's size buckets)
         getWindow().getDecorView().addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)
@@ -160,6 +168,13 @@ public class Main extends Activity {
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
         log("key " + (e.getAction() == android.view.KeyEvent.ACTION_DOWN ? "down " : "up ") + android.view.KeyEvent.keyCodeToString(e.getKeyCode()) + " task " + getTaskId());
+        // the user's key L starts another app (window.sh: a start by the app of the active window, from the user's input)
+        if (e.getAction() == android.view.KeyEvent.ACTION_UP && e.getKeyCode() == android.view.KeyEvent.KEYCODE_L) {
+            log("start of io.github.jimbambuli.ahl.st");
+            startActivity(new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .setClassName("io.github.jimbambuli.ahl.st", "io.github.jimbambuli.ahl.st.Main")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
         return super.dispatchKeyEvent(e);
     }
 

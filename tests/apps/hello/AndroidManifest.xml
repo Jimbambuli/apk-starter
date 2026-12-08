@@ -9,8 +9,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- not microG: requests signature spoofing like microG (Google's certificate), must not get it by default -->
     <uses-permission android:name="android.permission.FAKE_PACKAGE_SIGNATURE" />
-    <!-- the broker smoke test's second app (its provider, receiver and service): visible to hello as on a device (AppsFilter) -->
-    <queries><package android:name="io.github.jimbambuli.ahl.prov" /></queries>
+    <!-- the broker smoke test's second app (its provider, receiver and service) and the start test app (window.sh starts it from
+         hello): visible to hello as on a device (AppsFilter) -->
+    <queries><package android:name="io.github.jimbambuli.ahl.prov" /><package android:name="io.github.jimbambuli.ahl.st" /></queries>
     <application android:label="Hello" android:hasCode="true">
         <activity android:name=".Main" android:exported="true">
             <intent-filter>
