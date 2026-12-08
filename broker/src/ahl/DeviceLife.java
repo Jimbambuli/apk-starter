@@ -98,7 +98,7 @@ final class DeviceLife {
         String seen = "alarm dump " + a.length + " bytes, job dump " + j.length + " bytes";   // MODULES2-DEBUG
         alarms(a, system);
         jobs(j, system);
-        seen += ", scheduled: " + scheduled; if (!seen.equals(lastSeen)) D.log("broker: " + seen); lastSeen = seen;   // MODULES2-DEBUG
+        seen += ", scheduled: " + scheduled + ", calling uid " + android.os.Binder.getCallingUid() + ", packages " + system; if (!seen.equals(lastSeen)) D.log("broker: " + seen); lastSeen = seen;   // MODULES2-DEBUG
     }
 
     /** scheduled work of PKG (null: not known whose); boot: it comes back after the world's end */
@@ -121,7 +121,7 @@ final class DeviceLife {
                 ApplicationInfo a = SystemServices.ctx.getPackageManager().getApplicationInfo(p, PackageManager.MATCH_ANY_USER);
                 int both = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_PERSISTENT;
                 return (a.flags & both) == both;
-            } catch (PackageManager.NameNotFoundException e) { return true; }   // gone: its alarms and jobs with it
+            } catch (PackageManager.NameNotFoundException e) { D.log("broker: MODULES2-DEBUG " + p + ": " + e); return true; }   // gone: its alarms and jobs with it
         });
     }
 
