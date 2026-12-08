@@ -71,7 +71,8 @@ mkdir -p $V/metadata/aconfig/flags $V/metadata/aconfig/maps $V/metadata/aconfig/
 "${E0[@]}" /system/bin/aconfigd-system platform-init 2>> $AHL_LOG/device.log || log "aconfigd-system platform-init: rc $?"
 "${E0[@]}" /apex/com.android.configinfrastructure/bin/aconfigd-mainline init 2>> $AHL_LOG/device.log || log "aconfigd-mainline init: rc $?"
 CP=(); while read -r k n v; do [ "$k" = export ] && CP+=("$n=$v"); done < $V/classpath.env
-SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
+# init's environment, which its services inherit (box.sh hal)
+printf '%s\n' "${ENV[@]}" "${CP[@]}" > $V/environ
 # every process finds its own service manager socket at the same path: fd 5 (AHL draft 7.1 §5, §18); libbinder 0007 goes on
 # without kernel binder where it exists. The broker is the service manager itself: its fd 5 only marks the path.
 : > $V/marker; ln -s /proc/self/fd/5 /dev/socket/rpc_servicemanager
@@ -88,7 +89,7 @@ SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
 . $B/render-server.sh; render_server $V/venus || exit 1; ln -s $V/venus/vtest /dev/socket/venus
 env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product):/apex=$(readlink -f /apex) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
   AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
-  /system/bin/app_process64 -Djava.class.path=$SSCP:$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
+  /system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
 log "the broker ended, ending the sandbox"
 kill -KILL -1 2> /dev/null || true   # every process of this sandbox's pid namespace, not this shell

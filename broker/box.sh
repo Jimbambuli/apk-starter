@@ -79,6 +79,9 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # a service init lets reach all of /data (capabilities DAC_OVERRIDE: artd, AHL_HAL_ALL_DATA from ahl.Hals): the world's /data
   # and the registry its /data/app points to
   ad=(); [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_ALL_DATA" ] && ad=($(readlink -f $AHL_SYS) $(readlink -f $AHL_REG))
+  # init's environment of its services (device-world.sh: init.environ.rc's exports and derive_classpath's, init.rc load_exports):
+  # artd and the dex2oat it runs read BOOTCLASSPATH and DEX2OATBOOTCLASSPATH from it
+  ie=(); [ $role = hal ] && [ -n "$DW" ] && mapfile -t ie < $DW/environ
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
@@ -90,11 +93,12 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     [ -n "$VS" ] && hb+=(--bind $VS/vtest /dev/socket/venus)
+    for e in "${ie[@]}"; do hb+=(--setenv "${e%%=*}" "${e#*=}"); done
     exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --no-network --forward-fd=200)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
-    [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
+    [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig --sandbox-expose-path-ro=$DW/environ)
     [ -n "$VS" ] && fs+=(--sandbox-expose-path=$VS)
     for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
     for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
@@ -115,7 +119,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
   [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
-  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
+  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
   wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
 fi
