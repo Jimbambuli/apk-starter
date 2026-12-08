@@ -289,10 +289,10 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   take_slots $SGROUPS; SGROUPS=${#HELD[@]}; [ $SGROUPS -le 3 ] || SGROUPS=3   # fewer slots (see slots_waited): fewer groups
   T0=$(date +%s); O=$LOGD/smoke-device   # the device-ART path: device world (§18), init's role, the broker in the device ART
   if guard $O env bash $TREE/broker/device.sh $TREE $O > $O.txt 2>&1; then echo "device   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "device   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; tail -15 $O/broker.log; failed device; fi
-  T0=$(date +%s); O=$LOGD/smoke-dexopt   # boot image, compiled apps, dex2oat's sandbox; the image it leaves is the one of all tests below
-  export AHL_DEXOPT=$LOGD/dexopt
+  T0=$(date +%s); O=$LOGD/smoke-dexopt   # the device-ART path: apps compiled at install (ART Service, artd, dex2oat), the system server's code
+  export AHL_DEXOPT=$LOGD/dexopt   # the host ART's image of the parts below (ahl.Dexopt), made by the first broker that needs it
   export AHL_SYSTEM_BUS=unix:path=$LOGD/nobus   # never the machine's own system bus (its modem, readers, Bluetooth): the tests bring theirs
-  open_part dexopt || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O > $O.txt 2>&1; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dexopt; fi
+  open_part dexopt || if guard $O env bash $TREE/broker/dexopt.sh $TREE $O > $O.txt 2>&1; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dexopt; fi
   smoke_parts() {   # every part of one group (AHL_SMOKE_GROUP; mine: see PG)
   set +e   # a failed print of the diagnostics must not skip `failed` and the parts after it
   if mine smoke; then
