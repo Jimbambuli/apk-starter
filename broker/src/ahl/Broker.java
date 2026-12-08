@@ -126,13 +126,14 @@ final class Broker {
          *  find), not untrusted_app. Of these the broker serves overlay (an app's OverlayManager then works on its own
          *  self-targeting overlays, OverlayManager.commit with no service). */
         static final Set<String> SYSTEM_API = Set.of("overlay");
-        static final String CODEC2_STORE = "android.hardware.media.c2.IComponentStore/";
+        static final List<String> APP_HALS = List.of("android.hardware.media.c2.IComponentStore/", "android.hardware.graphics.allocator.IAllocator/");
         /** servicemanager's Access::canFind for the calling uid */
         static boolean canFind(String n) {
             int uid = Binder.getCallingUid();
-            // the Codec2 stores: for apps too, not for isolated processes (system/sepolicy technical_debt.cil: hal_codec2_client
-            // is appdomain without isolated_app; an app's MediaCodec runs CCodec in its own process)
-            if (n.startsWith(CODEC2_STORE)) return !Process.isIsolated(uid);
+            // the Codec2 stores and the graphics allocator: for apps too, not for isolated processes (system/sepolicy
+            // technical_debt.cil: hal_codec2_client and hal_graphics_allocator_client are appdomain without isolated_app; an
+            // app's MediaCodec runs CCodec in its own process, which allocates its buffers)
+            for (String h : APP_HALS) if (n.startsWith(h)) return !Process.isIsolated(uid);
             // HAL instances: for the system, not for apps (on a device the SELinux check of servicemanager)
             if (Hals.declared(n)) return UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID;
             if (!SYSTEM_API.contains(n)) return true;

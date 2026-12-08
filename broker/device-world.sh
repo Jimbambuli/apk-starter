@@ -30,11 +30,12 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
 # no HIDL, ashmem over memfd, logd without kernel log and audit readers (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106);
 # graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf), GLES over ANGLE, Vulkan from SwiftShader (the CPU
 # until Venus is a part of the build), composer3 (ranchu) with its no-op display (720x1280; the Wayland bridge is
-# ro.vendor.hwcomposer.mode=wayland, F1)
+# ro.vendor.hwcomposer.mode=wayland, F1); Codec2's linear blocks from gralloc as BLOB buffers (debug.stagefright.c2-poolmask:
+# ION, BUFFERQUEUE and BLOB, C2PlatformSupport.h), not from a DMA-BUF heap, which the sandboxes do not have
 { cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true sys.use_memfd=true ro.ahl.memfd_without_ashmem=true \
     hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false \
-    media.c2.hal.selection=aidl ro.audio.ihaladaptervendorextension_enabled=true pm.dexopt.install=skip ro.input.event_hub_library=libahl_eventhub.so \
+    media.c2.hal.selection=aidl debug.stagefright.c2-poolmask=851968 ro.audio.ihaladaptervendorextension_enabled=true pm.dexopt.install=skip ro.input.event_hub_library=libahl_eventhub.so \
     ro.hardware.gralloc=minigbm ro.hardware.egl=angle ro.hardware.vulkan=pastel debug.renderengine.backend=skiaglthreaded \
     ro.vendor.hwcomposer.mode=noop ro.vendor.hwcomposer.display_finder_mode=noop \
     ro.product.cpu.abilist=x86_64 ro.product.cpu.abilist32= ro.system.product.cpu.abilist=x86_64 ro.system.product.cpu.abilist32= \
