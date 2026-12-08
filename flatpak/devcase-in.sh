@@ -25,10 +25,12 @@ case $C in
     sh activity start-activity -W -n io.github.jimbambuli.ahl.systest/.Main --es io.github.jimbambuli.ahl.steps net > $O/start.txt 2>&1
     for i in $(seq 600); do grep -qs 'SYS net https' $O/logcat.txt && break; sleep 0.1; done
     grep -h 'SYS ' $O/logcat.txt > $O/app.txt;;
-  audio)
-    app $A/hello.apk io.github.jimbambuli.ahl.hello
-    for i in $(seq 300); do grep -qs 'HELLO onResume' $O/logcat.txt && break; sleep 0.1; done; sleep 2
-    : > $O/audio-now; sleep 3;;   # the PipeWire graph now (devcase.sh)
+  audio)   # systest's step audio: an AudioTrack plays 1.5 s; the PipeWire graph while it plays (devcase.sh)
+    sh package install -S $(stat -c %s $A/systest.apk) < $A/systest.apk > $O/install.txt 2>&1
+    sh activity start-activity -W -n io.github.jimbambuli.ahl.systest/.Main --es io.github.jimbambuli.ahl.steps audio > $O/start.txt 2>&1
+    for i in $(seq 300); do grep -qs 'SYS audio track state' $O/logcat.txt && break; sleep 0.1; done; sleep 0.5; : > $O/audio-now
+    for i in $(seq 300); do grep -qs 'SYS audio track wrote' $O/logcat.txt && break; sleep 0.1; done
+    grep -h 'SYS audio' $O/logcat.txt > $O/app.txt;;   # the PipeWire graph now (devcase.sh)
   web)
     sh package list packages -f com.android.webview > $O/provider.txt 2>&1
     app $A/web.apk io.github.jimbambuli.ahl.web
