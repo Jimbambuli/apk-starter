@@ -12,7 +12,9 @@
 #    AudioTrack in the process (device/test/bin/ahl_apptone): AudioTrack -> audioserver (AudioFlinger) -> AHL's audio HAL ->
 #    PipeWire, all frames out without underrun;
 #  - PipeWire has the app's own node android.app.UID (application.name: the app's package) linked to the sink while it plays;
-#    the recording of the sink's monitor has the tone (440 Hz, its level) in the seconds it plays;
+#    the recording of the sink's monitor has the tone (440 Hz) in the seconds it plays, at the level of AOSP's volume curve
+#    for the default media index (AudioService: index 5 of 15, default_volume_tables.xml: about -32 dB below the 0.2 of full
+#    scale the program writes, an RMS near 110);
 #  - every process ends with the broker.
 # usage: devaudio.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker; DV=$(readlink -f $T/device)
@@ -45,7 +47,6 @@ export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
 sh activity start-activity -W -n $PKG/.Main > $O/start.txt 2>&1
-sh audio set-volume 3 15 > $O/volume.txt 2>&1   # music at its maximum index (AudioService's shell command, AudioManager.setStreamVolume)
 U=$(sed -n "s/.*system zygote: $PKG uid \([0-9]*\) seq .*/\1/p" $O/broker.log | head -1)
 for i in $(seq 300); do grep -q "app audio: uid $U on bus" $O/broker.log && break; sleep 0.1; done
 # a process of the app: its uid, its sandbox's broker socket, the world's /system, /vendor, /apex, linker configuration,
@@ -57,7 +58,7 @@ parecord -d out.monitor --file-format=wav $O/out.wav & REC=$!
   --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $V/linkerconfig /linkerconfig \
   --proc /proc --dev /dev --ro-bind $V/props /dev/__properties__ --bind $H/run/sock/$U.sock /dev/socket/rpc_servicemanager \
   --bind-try $V/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder --tmpfs /data --ro-bind $DV/test/bin/ahl_apptone /data/local/tmp/ahl_apptone \
-  --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_apptone 6 440 > $O/apptone.txt 2>&1
+  --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_apptone 8 440 > $O/apptone.txt 2>&1
 echo "rc $?" >> $O/apptone.txt
 wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
 python3 -I - $O/out.wav > $O/freq.txt <<'PY'
@@ -69,7 +70,7 @@ print('wav', r, 'Hz', ch, 'ch', len(s), 'frames')
 for k, c in enumerate(sec):   # RMS and the strongest of 200..2000 Hz (DFT in 20 Hz steps over the second)
     rms = math.sqrt(sum(x * x for x in c) / len(c))
     best = max(range(200, 2001, 20), key=lambda f: abs(sum(c[j] * cmath.exp(-2j * math.pi * f * j / r) for j in range(0, r, 8))))
-    print('second', k, 'rms', int(rms), 'peak frequency', best if rms > 100 else '-')
+    print('second', k, 'rms', int(rms), 'peak frequency', best if rms > 20 else '-')
 PY
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
@@ -82,7 +83,8 @@ chk "the app's uid gets an app bus (dynamic audio policy)" "[ -n '$U' ] && grep 
 chk "a process of the app plays through AudioTrack and audioserver, no underrun" "grep -q 'apptone: open' $O/apptone.txt && grep -q 'frames written, 0 underruns' $O/apptone.txt && grep -qx 'rc 0' $O/apptone.txt"
 chk "the app's own PipeWire node android.app.UID named after its package" "grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$PKG\"' $O/nodes.txt"
 chk "the app's node is linked to the sink while it plays" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
-chk "the recording has the tone: 440 Hz in at least 4 seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 4 ]"
+chk "the recording has the tone: 440 Hz in at least 5 seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 5 ]"
+chk "its level is that of the default media volume (RMS 80 to 150)" "[ \$(awk '\$6 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq.txt | wc -l) -ge 5 ]"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; sleep 1
 chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
