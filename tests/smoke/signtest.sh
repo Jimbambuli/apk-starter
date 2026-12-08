@@ -35,7 +35,7 @@ import sys
 f=sys.argv[1]; b=bytearray(open(f,'rb').read()); i=b.find(b'classes.dex')+60; b[i]^=1; open(f,'wb').write(b)
 PY
 touch -r $O/st.keep -d '+1 second' $A
-again 4; chk "changed contents: refused and deleted, the others are there" '! listed && deleted && [ ! -e $A ] && grep -q "^com.android.webview\|^io.github.jimbambuli.apkstarter" <($CLI shell pm list packages 2>/dev/null | sed "s/^package://")'
+again 4; chk "changed contents: refused and deleted, the others are there" '! listed && deleted && [ ! -e $A ] && $CLI shell cmd package list packages > $O/packages.txt 2>&1 && grep -qx "package:com.android.webview" $O/packages.txt && grep -qx "package:io.github.jimbambuli.apkstarter" $O/packages.txt'
 chk "... nothing of it starts" '[ $(rc $CLI $P) != 0 ]'
 n=$(new $L); chk "... who may install it again: its data stays" '[ $(rc $CLI $SA/st.apk) = 0 ] && swait $L $n "ST create" 20'
 A=$(apk); cp $SA/st_key.apk $A; again 5; chk "another signer's APK: refused and deleted" '! listed && deleted'
@@ -49,8 +49,9 @@ chk "an app writes neither the installed APK nor the package records" '[ $(grep 
 # update, uninstall
 $CLI --install $SA/st2.apk > $O/update.txt 2>&1; chk "an update: installed, its version recorded" 'grep -qx Success $O/update.txt && dump && grep -q "versionCode=2 " $O/dump.txt'
 again 6; chk "... and not verified again" 'listed && ! collected'
-chk "an update by another signer: refused" '[ $(rc $CLI --install $SA/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
-$CLI --remove $P > /dev/null 2>&1; chk "--remove: the data still for its signer" '! $CLI --list | grep -q "^$P" && [ $(rc $CLI --install $SA/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
+# (of the same version: PackageManager refuses an older version first, INSTALL_FAILED_VERSION_DOWNGRADE)
+chk "an update by another signer: refused" '[ $(rc $CLI --install $SA/st2_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
+$CLI --remove $P > /dev/null 2>&1; chk "--remove: the data still for its signer" '! $CLI --list | grep -q "^$P" && [ $(rc $CLI --install $SA/st2_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
 $CLI --remove $P --purge > /dev/null 2>&1; chk "--purge, then another signer's: installed" '[ $(rc $CLI --install $SA/st_key.apk) = 0 ]'
 cat $O/summary.txt
 [ $ok = 0 ]
