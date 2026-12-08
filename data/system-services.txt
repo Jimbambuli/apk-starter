@@ -20,7 +20,8 @@ native media           mediaserver: media.player (MediaCodecList.getInstance wai
 native media.swcodec   AOSP's software codecs as the Codec2 store IComponentStore/software (APEX com.android.media.swcodec)
 native dnsresolver     ConnectivityService's constructor takes IDnsResolver (ConnectivityService.java getDnsResolver, requireNonNull):
 #                       the DnsResolver module unchanged in ahl_resolv (netd's part, data/ahl_resolv.rc), which also serves
-#                       bionic's resolver at /dev/socket/dnsproxyd
+#                       bionic's resolver at /dev/socket/dnsproxyd; its uid check (the tethering APEX's dns_helper) without
+#                       BPF maps with packages-modules-Connectivity-0002
 step ctx                run() :968-1031 (system context, SystemServiceManager, Perfetto :846, start count :851, fonts :990)
 step zygote             ZygoteProcess' socket /dev/socket/zygote: the app's process through AHL's app zygote (ahl.SystemZygote)
 step lmkd               ProcessList's lmkd socket: AHL's counterpart, kills nothing (draft 7.1 §4 lmkd)

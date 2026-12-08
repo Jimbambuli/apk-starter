@@ -1,0 +1,36 @@
+diff --git a/bpf/dns_helper/DnsBpfHelper.cpp b/bpf/dns_helper/DnsBpfHelper.cpp
+--- a/bpf/dns_helper/DnsBpfHelper.cpp
++++ b/bpf/dns_helper/DnsBpfHelper.cpp
+@@ -32,6 +32,10 @@
+     }                                                                                              \
+   } while (0)
+ 
++static bool bpfFilesystem() {
++  return !access("/sys/fs/bpf/netd_shared", F_OK);
++}
++
+ // copied from BpfHandler.cpp
+ static bool mainlineNetBpfLoadDone() {
+   return !access("/sys/fs/bpf/netd_shared/mainline_done", F_OK);
+@@ -76,6 +80,13 @@
+     return {};
+   }
+ 
++  // Without the network BPF filesystem the bpfloader sets up there are no maps to read: no uid's DNS is blocked here
++  // (isUidNetworkingBlocked), as with the maps but without rules.
++  if (!bpfFilesystem()) {
++    LOG(WARNING) << __func__ << ": no network BPF filesystem, DNS is not blocked per uid";
++    return {};
++  }
++
+   RETURN_IF_RESULT_NOT_OK(mConfigurationMap.init(CONFIGURATION_MAP_PATH));
+   RETURN_IF_RESULT_NOT_OK(mUidOwnerMap.init(UID_OWNER_MAP_PATH));
+   RETURN_IF_RESULT_NOT_OK(mDataSaverEnabledMap.init(DATA_SAVER_ENABLED_MAP_PATH));
+@@ -84,6 +95,7 @@
+ 
+ base::Result<bool> DnsBpfHelper::isUidNetworkingBlocked(uid_t uid, bool metered) {
+   if (is_system_uid(uid)) return false;
++  if (!mConfigurationMap.isValid() && !bpfFilesystem()) return false;
+   if (!mConfigurationMap.isValid() || !mUidOwnerMap.isValid()) {
+     LOG(ERROR) << __func__
+                << ": BPF maps are not ready. Forgot to call ADnsHelper_init?";
