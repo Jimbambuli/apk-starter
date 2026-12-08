@@ -2,8 +2,8 @@
 # part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
 group=3
 order=30
-files="smoke.sh"
+files="smoke.sh viewdump.py world.sh"
 part() {
-  T0=$(date +%s); O=$LOGD/smoke-broker
-  open_part broker || if guard $O env bash $TREE/broker/smoke.sh $TREE $O; then echo "broker   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "broker   FAILED ($O/summary.txt)"; failed broker; fi
+  T0=$(date +%s); O=$LOGD/smoke-broker # two apps through the unchanged services: permissions, a provider, broadcasts, a bound service, signatures
+  open_part broker || if guard $O env bash $TREE/broker/smoke.sh $TREE $O > $O.txt 2>&1; then echo "broker   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "broker   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed broker; fi
 }

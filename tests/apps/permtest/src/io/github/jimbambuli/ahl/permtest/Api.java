@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Package, device policy, shortcut and app op calls an app makes, each compared with what AOSP answers on a device
- * without the device_admin feature, without a launcher that pins shortcuts and without an owner: one "PT api NAME ok|FAIL
+ * with or without the device_admin feature, without a launcher that pins shortcuts and without an owner: one "PT api NAME ok|FAIL
  * ..." line each, then "PT api done failures N". Runs off the main thread (callbacks come on the main executor).
  */
 final class Api {
@@ -51,7 +51,9 @@ final class Api {
         check("dpm camera disabled", dpm.getCameraDisabled(null), false);
         check("dpm keyguard disabled features", dpm.getKeyguardDisabledFeatures(null), 0);
         List<ComponentName> admins = dpm.getActiveAdmins();
-        check("dpm active admins", admins == null ? "null" : admins.toString(), "[]");
+        // DevicePolicyManagerService: an empty list without the device admin feature, null with it and no admin
+        boolean feature = c.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_DEVICE_ADMIN);
+        check("dpm active admins", admins == null ? "null" : admins.toString(), feature ? "null" : "[]");
         check("dpm admin active", dpm.isAdminActive(me), false);
         check("dpm maximum time to lock", dpm.getMaximumTimeToLock(null), 0L);
         check("dpm lock task permitted", dpm.isLockTaskPermitted(c.getPackageName()), false);

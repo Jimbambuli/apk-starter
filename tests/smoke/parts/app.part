@@ -2,12 +2,8 @@
 # part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
 group=1
 order=40
-files="appdrive.py gui.sh notifyd.py"
+files="app.sh viewdump.py world.sh"
 part() {
-  T0=$(date +%s); O=$LOGD/smoke-app      # broker-started app with its window (window layer in the app, GPU path)
-  open_part app || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
-      "click:Type here" "type:abc=>text .abc." "click:Press me=>HELLO click 1" shot:after \
-      "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified > $O.txt 2>&1 \
-      && grep -q 'HELLO native x86_64 via snprintf add 42 dir /data/app-lib/io.github.jimbambuli.ahl.hello/x86_64' $O/app.log   # its JNI library (bionic x86_64, nbshim)
-  then echo "app      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "app      FAILED ($O.txt)"; cat $O.txt; failed app; fi
+  T0=$(date +%s); O=$LOGD/smoke-app    # hello on the device world in a test session: its window, a tap, typed text, its JNI library, its notification
+  open_part app || if guard $O env bash $TREE/broker/app.sh $TREE $O > $O.txt 2>&1; then echo "app      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "app      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed app; fi
 }
