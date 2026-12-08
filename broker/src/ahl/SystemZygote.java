@@ -144,7 +144,7 @@ final class SystemZygote {
                 z.process.destroyForcibly();
                 throw new java.io.IOException("AOSP's zygote of " + pkg + " did not start (" + (z.process.isAlive() ? "no socket in 15 s" : "it ended") + ")");
             }
-            D.log("system zygote: AOSP's zygote of " + pkg + " uid " + uid + " ready " + D.ms(t0) + " ms after its start");
+            D.log("system zygote: AOSP's zygote of " + pkg + " uid " + uid + ": its socket " + D.ms(t0) + " ms after its start");
             BY_UID.put(uid, z);
             return z;
         }
