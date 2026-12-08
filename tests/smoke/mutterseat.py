@@ -38,6 +38,8 @@ if stream is not None:
 # Mutter makes the session's virtual keyboard with its first key: Shift, which no window takes as input, gives the seat
 # its keyboard now (the focused window gets wl_keyboard.enter)
 for down in (True, False): call(path, S, "NotifyKeyboardKeycode", GLib.Variant("(ub)", (42, down)))
+# the same for its virtual pointer (window.sh t5: the first click after the start went to no window): the top left corner
+if node is not None: call(path, S, "NotifyPointerMotionAbsolute", GLib.Variant("(sdd)", (stream, 0.0, 0.0)))
 print("ready", flush=True)
 for line in sys.stdin:
     w = line.split()
