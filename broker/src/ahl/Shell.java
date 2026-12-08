@@ -118,6 +118,7 @@ final class Shell {
                     System.arraycopy(a, 2, rest, 1, a.length - 2);
                     a = rest;
                 }
+                p.setInstallerPackageName("com.android.shell");   // as pm install: the shell's package is the installer
                 int id = pi.createSession(p);
                 int parts = 1;
                 while (parts < a.length && !a[parts].equals("--")) parts++;
