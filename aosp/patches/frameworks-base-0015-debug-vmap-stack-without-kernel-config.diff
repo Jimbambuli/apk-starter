@@ -1,0 +1,19 @@
+diff --git a/core/jni/android_os_Debug.cpp b/core/jni/android_os_Debug.cpp
+--- a/core/jni/android_os_Debug.cpp
++++ b/core/jni/android_os_Debug.cpp
+@@ -796,7 +796,14 @@
+     if (cfg_state == CONFIG_UNKNOWN) {
+         std::map<std::string, std::string> configs;
+         const status_t result = android::kernelconfigs::LoadKernelConfigs(&configs);
+-        CHECK(result == OK) << "Kernel configs could not be fetched. b/151092221";
++        // AHL: a desktop kernel often has no /proc/config.gz (CONFIG_IKCONFIG_PROC unset); the answer only decides whether
++        // kernel stacks count separately in the memory accounting (MemInfoReader), so without the configs it is "no",
++        // not an abort of the process (the ActivityManager's cached apps snapshot asks it)
++        if (result != OK) {
++            LOG(WARNING) << "Kernel configs could not be fetched, CONFIG_VMAP_STACK taken as unset. b/151092221";
++            cfg_state = CONFIG_UNSET;
++            return false;
++        }
+         std::map<std::string, std::string>::const_iterator it = configs.find("CONFIG_VMAP_STACK");
+         cfg_state = (it != configs.end() && it->second == "y") ? CONFIG_SET : CONFIG_UNSET;
+     }
