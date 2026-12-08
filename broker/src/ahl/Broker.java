@@ -200,6 +200,7 @@ final class Broker {
                 + " ready " + D.ms(t0) + " ms");
         AppLogs.start();
         PackageEvents.start(SystemServices.ctx);
+        try { AppEnds.start(SystemServices.ctx); } catch (android.os.RemoteException e) { D.log("broker: app ends: " + e); }
         DeviceLife.start();
         // SystemServer's main looper. A named deviation: an exception there is logged and the looper goes on (system_server
         // would end). AlarmManagerService's fallback without the kernel's alarm timers (timerfd *_ALARM needs CAP_WAKE_ALARM,

@@ -136,6 +136,7 @@ final class SystemZygote {
             if (inner <= 0) { D.log("system zygote: " + nice + " uid " + uid + " seq " + seq + ": the app's zygote answered " + inner); return -1; }
             // the zygote reports the pid in the app's own pid namespace; AMS needs the one Binder.getCallingPid gives here
             int pid = outerPid(z.pid, inner);
+            if (child == null) z.forked.put(inner, pid);   // for its exit status (reportExits)
             AppLogs.forked(pid, pkg);
             D.log("system zygote: " + nice + (child != null ? " isolated uid " + uid + " of " + pkg + " (code " + child.app.packageName + ")" : " uid " + uid)
                     + " seq " + seq + " forked by AOSP's zygote as pid " + inner + ", here " + pid);
@@ -240,6 +241,8 @@ final class SystemZygote {
         android.os.ParcelFileDescriptor dev;   // in a Flatpak: its /dev/socket, open (socket is below it)
         String isolated;   // the broker sockets of its isolated processes, one per uid (box.sh appzygote: /dev/socket/isolated)
         String sdk;        // the Android version its app sees (AppConfig "sdk"), null: the system's
+        final java.util.Map<Integer, Integer> forked = new java.util.concurrent.ConcurrentHashMap<>();   // pid there -> pid here
+        java.io.FileDescriptor exits;   // the zygote's reports of its children's ends (reportExits)
 
         /** inet: the app's processes are in init's group inet (ActivityManagerService's --setgroups has AID_INET for an app
          *  with INTERNET): the network in its sandbox (box.sh appzygote) */
@@ -248,7 +251,9 @@ final class SystemZygote {
             // the Android version is the zygote's (Build.VERSION, preloaded there): another one needs another zygote
             if (z != null && z.process.isAlive() && java.util.Objects.equals(z.sdk, AppConfig.get(pkg, "sdk"))) return z;
             if (z != null && z.process.isAlive()) { z.process.destroyForcibly(); z.process.waitFor(); new java.io.File(z.socket).delete(); }
+            if (z != null && z.exits != null) try { android.system.Os.close(z.exits); } catch (android.system.ErrnoException e) { }
             z = new AppZygote();
+            reportExits(pkg, z);
             z.sdk = AppConfig.sdk(pkg);
             Broker.serveUid(uid);   // the app's way to the broker: its service manager
             z.isolated = Broker.sockDir + "/" + uid + ".iso";
@@ -285,6 +290,42 @@ final class SystemZygote {
             D.log("system zygote: AOSP's zygote of " + pkg + " uid " + uid + ": its socket " + D.ms(t0) + " ms after its start");
             BY_UID.put(uid, z);
             return z;
+        }
+
+        /** AOSP's zygote reports each child's end (pid, uid, wait status) to system_server's socket
+         *  /data/system/unsolzygotesocket (com_android_internal_os_Zygote.cpp sendSigChildStatus), from which
+         *  ActivityManagerService records ApplicationExitInfo. In the app's sandbox that path is a socket of the broker
+         *  (the app's /data: AHL_APPS/PKG/root); the report goes on to system_server's socket with the pid AMS knows. The
+         *  sandbox has its own pid namespace: a pid not forked for AMS by this zygote is dropped. */
+        private static void reportExits(String pkg, AppZygote z) {
+            java.io.File dir = new java.io.File(System.getenv("AHL_APPS"), pkg + "/root/system");
+            java.io.FileDescriptor s;
+            try (android.os.ParcelFileDescriptor d = (dir.mkdirs() || dir.isDirectory()) ? android.os.ParcelFileDescriptor.open(dir, android.os.ParcelFileDescriptor.MODE_READ_ONLY) : null) {
+                if (d == null) throw new java.io.IOException(dir + ": no directory");
+                String path = "/proc/self/fd/" + d.getFd() + "/unsolzygotesocket";   // a short path for the socket (108 bytes)
+                new java.io.File(path).delete();
+                s = android.system.Os.socket(android.system.OsConstants.AF_UNIX, android.system.OsConstants.SOCK_DGRAM, 0);
+                android.system.Os.bind(s, android.system.UnixSocketAddress.createFileSystem(path));
+            } catch (java.io.IOException | android.system.ErrnoException e) { D.log("system zygote: ends of " + pkg + "'s processes not reported: " + e); return; }
+            z.exits = s;
+            Thread t = new Thread(() -> {
+                byte[] b = new byte[16];   // UnsolicitedZygoteMessageSigChld: type, pid, uid, status (native ints)
+                try {
+                    java.io.FileDescriptor out = android.system.Os.socket(android.system.OsConstants.AF_UNIX, android.system.OsConstants.SOCK_DGRAM, 0);
+                    android.system.UnixSocketAddress ams = android.system.UnixSocketAddress.createFileSystem("/data/system/unsolzygotesocket");
+                    for (;;) {
+                        if (android.system.Os.read(s, b, 0, b.length) != b.length) continue;
+                        java.nio.ByteBuffer m = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.nativeOrder());
+                        Integer here = z.forked.remove(m.getInt(4));
+                        if (here == null) continue;
+                        m.putInt(4, here);
+                        try { android.system.Os.sendto(out, b, 0, b.length, 0, ams); }
+                        catch (android.system.ErrnoException | java.net.SocketException e) { D.log("system zygote: end of pid " + here + " not reported: " + e); }
+                    }
+                } catch (android.system.ErrnoException | java.io.InterruptedIOException e) { /* its zygote was replaced */ }
+            }, "zygote ends " + pkg);
+            t.setDaemon(true);
+            t.start();
         }
 
         /** ZygoteProcess' request on a connection of its own: the pid in the app's pid namespace, or -1 */
