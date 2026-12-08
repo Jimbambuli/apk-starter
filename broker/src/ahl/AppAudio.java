@@ -56,7 +56,13 @@ final class AppAudio {
         try {
             android.media.audiopolicy.AudioMixingRule rule = new android.media.audiopolicy.AudioMixingRule.Builder()
                     .addMixRule(android.media.audiopolicy.AudioMixingRule.RULE_MATCH_UID, uid).build();
-            android.media.audiopolicy.AudioMix mix = new android.media.audiopolicy.AudioMix.Builder(rule)
+            // linear PCM as the bus' mix port (the primary output's profiles): APM matches a mix of a mixed output only for a
+            // PCM format (AudioPolicyMixCollection::mixMatch); AudioMix' own default has no encoding
+            int rate = android.media.AudioSystem.getPrimaryOutputSamplingRate();
+            android.media.AudioFormat format = new android.media.AudioFormat.Builder()
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate > 0 ? rate : 44100)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build();
+            android.media.audiopolicy.AudioMix mix = new android.media.audiopolicy.AudioMix.Builder(rule).setFormat(format)
                     .setRouteFlags(android.media.audiopolicy.AudioMix.ROUTE_FLAG_RENDER)
                     .setDevice(android.media.AudioSystem.DEVICE_OUT_BUS, bus).build();
             android.media.audiopolicy.AudioPolicy p = new android.media.audiopolicy.AudioPolicy.Builder(ctx).addMix(mix).build();
