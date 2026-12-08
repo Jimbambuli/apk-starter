@@ -187,7 +187,7 @@ protected:
             mPixelFormatInfo = mIntf->getPixelFormat_l();
         }
         mP010 = isHalPixelFormatSupported((AHardwareBuffer_Format)HAL_PIXEL_FORMAT_YCBCR_P010);
-        mSession = std::make_unique<VaapiSession>(mKind.kind);
+        mSession = std::make_unique<VaapiSession>(mKind.kind, false);
         return mSession->ok() ? C2_OK : C2_CORRUPTED;
     }
     c2_status_t onStop() override { return onFlush_sm(); }
