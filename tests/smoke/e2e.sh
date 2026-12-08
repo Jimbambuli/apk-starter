@@ -8,8 +8,7 @@
 #  - a click and a key of the desktop's seat arrive in the app's activity;
 #  - the app fetches https://example.org/ with 200 (ConnectivityService, NetworkManager's network as its agent, DnsResolver);
 #  - the app plays 440 Hz through AudioTrack: its own PipeWire node android.app.UID (named after the package) linked to the
-#    sink, the recording of the sink's monitor has the tone. When audioserver's TimeCheck fired (the audio HAL's hang that the
-#    round AUD works on), a failed sound check is reported as known, not as failed;
+#    sink, the recording of the sink's monitor has the tone;
 #  - closed on the desktop: the task goes; then the world ends and every process of the run with it (world, KWin, PipeWire,
 #    fake NetworkManager), nothing of it is left (its temporary directory, mounts).
 # usage: e2e.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
@@ -88,18 +87,14 @@ kill $KP $PW3 $PW2 $PW1 $NM 2>/dev/null; wait $KP $PW3 $PW2 $PW1 $NM 2>/dev/null
 mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 { sed -n 's/.* System\.\(out\|err\): \(SYS .*\)$/\2/p' $L; cat $O/log/$P.log 2>/dev/null; } > $O/app.log
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
-known() {   # a sound check: failed while audioserver's TimeCheck fired is the audio HAL's known hang (round AUD)
-  if eval "$2"; then echo "ok   $1" >> $O/summary.txt
-  elif grep -q 'TimeCheck timeout' $L; then echo "known $1 (audioserver's TimeCheck fired: the audio HAL's hang, round AUD)" >> $O/summary.txt
-  else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 chk "the app is installed through PackageManagerService and started through ActivityManagerService" "grep -q '^Success' $O/install.txt && [ -n '$U' ] && grep -q 'system zygote: $P uid $U seq [0-9]* forked' $O/broker.log"
 chk "the app is a window of the desktop: an xdg_toplevel of the Wayland bridge, named as the app, shown" "[ -n '$TK' ] && grep -q 'hwc3-wayland: task $TK: app $P \"Systest\"' $L && grep -q 'hwc3-wayland: -> broker: shown $TK' $L"
 chk "a click of the desktop's pointer on the window arrives in the app's activity" "grep -q 'PASS tapxy' $O/drive.txt && grep -q 'SYS touch ACTION_DOWN task $TK' $O/app.log && grep -q 'SYS touch ACTION_UP task $TK' $O/app.log"
 chk "a key of the desktop's keyboard arrives in the app's activity" "grep -q 'SYS key down KEYCODE_A task $TK' $O/app.log && grep -q 'SYS key up KEYCODE_A task $TK' $O/app.log"
 chk "the app fetches https://example.org/ with 200 (NetworkManager's network, DnsResolver)" "grep -q 'SYS net https https://example.org/ -> 200 ' $O/app.log"
-known "the app's AudioTrack plays: its own PipeWire node android.app.$U, named after the package" "grep -q 'SYS audio track wrote 72000 ' $O/app.log && grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$P\"' $O/nodes.txt"
-known "... linked to the private sink" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
-known "the recording of the sink has the tone: 440 Hz in at least two half seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 2 ]"
+chk "the app's AudioTrack plays: its own PipeWire node android.app.$U, named after the package" "grep -q 'SYS audio track wrote 72000 ' $O/app.log && grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$P\"' $O/nodes.txt"
+chk "... linked to the private sink" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
+chk "the recording of the sink has the tone: 440 Hz in at least two half seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 2 ]"
 chk "closing the window on the desktop removes the task" "grep -q 'desktop tasks: task $TK removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $TK' $L"
 chk "a clean end: every process of the run ended (world, KWin, PipeWire, fake NetworkManager), nothing of it left" "! pgrep -s $BW > /dev/null && ! kill -0 $KP $PW1 $PW2 $PW3 $NM 2>/dev/null && [ ! -e $H ]"
 python3 -I - $L >> $O/summary.txt 2>/dev/null <<'PY'
