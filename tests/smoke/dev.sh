@@ -46,7 +46,9 @@ broker() { ${AHL_BOX:-bash $B/box.sh} broker 2>> \$BL & BP=\$!; for i in \$(seq 
 am() { AHL_AM_URL=\$2 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.dev\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
 # a wait that times out: the broker's threads (ART's SIGQUIT dump) to the broker's log, for the cause
-dump() { local vm; vm=\$(grep -ao 'broker pid [0-9]*' \$BL | tail -1 | cut -d' ' -f3); [ -n "\$vm" ] && kill -QUIT \$vm 2>/dev/null; sleep 1; }
+# ART's thread dump of the broker into its log; waits for its end (mn f2 under load: the second given was not enough, the dump was cut)
+dump() { local vm n; vm=\$(grep -ao 'broker pid [0-9]*' \$BL | tail -1 | cut -d' ' -f3); [ -n "\$vm" ] || return; n=\$(grep -ac -- '----- end ' \$BL)
+  kill -QUIT \$vm 2>/dev/null; for i in \$(seq 300); do [ \$(grep -ac -- '----- end ' \$BL) -gt \$n ] && break; sleep 0.1; done; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; dump; return 1; }
 # more SECONDS PATTERN FILE: one more line than at "mark FILE"
 mark() { M=\$(wc -l < \$1); }
@@ -166,7 +168,7 @@ am "" teltoken; has 8 'tel token = ' $L; c sms +41790000009 "Code $(grep -o 'tel
 am 2 telsend,telcall,telaction,telwatch,telrecv; has 8 'done telrecv' $L2
 am "" telussd,telpin; has 8 'ussd ok' $L
 am "" telcall,teldial,telaction,telincall; has 8 'done telincall' $L; has 8 'tel:.41791111111' $D/portal.log; has 8 'Call Start' $F; c far hangup
-mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 5 'received' $L; mark $L; c sms Absender "Ελλάδα 😀 $(printf 'ж%.0s' $(seq 80))"; more 5 'received' $L
+mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 20 'received' $L; mark $L; c sms Absender "Ελλάδα 😀 $(printf 'ж%.0s' $(seq 80))"; more 20 'received' $L   # two parts each: under load later than 5 s (stab2 L1-2)
 am "" kill; am 2 kill; sleep 2; mark $L; c sms +41790000009 nachher; more 10 'received io.github.jimbambuli.ahl.dev pid .*nachher' $L; sleep 1; echo "stays $(grep -c 'phone: no users' $BL)"
 c modem State 2; c modem UnlockRequired 2; sleep 0.5; mark $L; am "" telstate; more 8 'tel sim =' $L; [ -d $D/autostart ] && has 12 Exec $D/autostart/io.github.Jimbambuli.ApkStarter.desktop
 IN
@@ -322,7 +324,7 @@ IN
 
 none() {
   run none "" "" "" <<'IN'
-am "" biocaps,nfcstate,bioprompt,biocredential; has 20 'done biocredential' $L; sleep 1
+am "" biocaps,nfcstate,bioprompt,biocredential; has 20 'done biocredential' $L; has 15 'bio error 12 ' $L   # the prompt's error comes after it was shown (L5-2: not within 1 s)
 IN
   local L=$O/none/log/io.github.jimbambuli.ahl.dev.log
   chk $L 'bio feature false manager true fingerprint false' "no fprintd: no feature"

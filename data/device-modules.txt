@@ -24,6 +24,12 @@ org.apache.http.legacy.impl org.apache.http.legacy.xml com.android.location.prov
 com.android.future.usb.accessory.xml javax.obex.impl javax.obex.xml com.android.nfc_extras.impl com.android.nfc_extras.xml
 com.android.media.remotedisplay.impl com.android.media.remotedisplay.xml com.android.mediadrm.signer.impl com.android.mediadrm.signer.xml
 android.test.base.impl android.test.mock.impl android.test.runner.impl
+# the compatibility changes of the system's jars and apps (PlatformCompat's CompatConfig reads /system/etc/compatconfig and each
+# APEX's etc/compatconfig; a change it does not know counts as enabled, for every app: an old app would get the new behaviour,
+# e.g. no android.test.base for an app for Android 8, AndroidTestBaseUpdater)
+# (framework-minus-apex-install-dependencies, frameworks/base/Android.bp, as far as their jars and apps are in the world)
+framework-platform-compat-config services-platform-compat-config framework-location-compat-config icu4j-platform-compat-config
+settings-platform-compat-config
 # init's role (device-world.sh): property area, linker configuration at run time is the built one, the log daemon
 ahl_property_area logd logcat sh toybox
 # the property files init loads; system/... and vendor/... are files of the make part of the build (no module installs them)

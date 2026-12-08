@@ -1,0 +1,9 @@
+# smoke part modules: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=3
+order=330
+files="appdrive.py gui.sh modcheck.py modules.sh nmfake.py notifyd.py"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-modules  # what the broker loads for a simple app, module events, life cycle
+  open_part modules || if guard $O env bash $TREE/broker/modules.sh $TREE $O > $O.txt 2>&1; then echo "modules  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "modules  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed modules; fi
+}

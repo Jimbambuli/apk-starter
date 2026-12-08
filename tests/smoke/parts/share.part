@@ -1,0 +1,9 @@
+# smoke part share: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=3
+order=340
+files="appdrive.py docguard.sh gui.sh notifyd.py portalfake.py portalimpl.py portalimpl.sh share.sh"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-share    # "open with" and share choosers (AOSP), desktop targets through a fake portal
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/share.sh $TREE $O > $O.txt 2>&1; then echo "share    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "share    FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed share; fi
+}

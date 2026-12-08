@@ -5,7 +5,6 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -83,8 +82,9 @@ final class DesktopBridge {
             byte[] t = new byte[16];
             new java.security.SecureRandom().nextBytes(t);
             token = new java.math.BigInteger(1, t).toString(16);
-            // the device world's host programs beside its system (components/device.sh); a glibc process: no loader variables
-            String bin = new File("/system").getCanonicalFile().getParent() + "/host/bin/ahl_desktop_bridge";
+            // the device world's host programs beside its system (components/device.sh), in the tree the world was made of
+            // (device-world.sh: /system is a mount point for the broker, AHL_PATHS); a glibc process: no loader variables
+            String bin = System.getenv("AHL_TREE") + "/device/host/bin/ahl_desktop_bridge";
             ProcessBuilder pb = new ProcessBuilder(bin, sock, System.getenv("AHL_B") + "/libahl_dbusbridge.so").redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log("desktop")));
             pb.environment().remove("LD_PRELOAD");

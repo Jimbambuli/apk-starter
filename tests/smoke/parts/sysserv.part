@@ -1,0 +1,9 @@
+# smoke part sysserv: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=2
+order=260
+files="sysserv.sh"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-sysserv   # the device-ART broker's system services in SystemServer's order, an app installed and started through them
+  if guard $O env bash $TREE/broker/sysserv.sh $TREE $O > $O.txt 2>&1; then echo "sysserv  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "sysserv  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed sysserv; fi
+}
