@@ -1,0 +1,11 @@
+# smoke part gl: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=2
+order=50
+files="appdrive.py gui.sh notifyd.py"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-gl       # GLSurfaceView (SurfaceView as wl_subsurface, framework EGL10/GLES20 on Mesa)
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "" \
+      "click:GL=>HELLO gl frame 30 pixel 0,121,255" "waitlog:HELLO gl moved window (\d+x\d+) then \1" shot:moved > $O.txt 2>&1 && grep -q 'SURFACE .* cropped to' $O/app.log
+  then echo "gl       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gl       FAILED ($O.txt)"; cat $O.txt; failed gl; fi
+}
