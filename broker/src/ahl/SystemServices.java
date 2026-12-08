@@ -150,10 +150,9 @@ final class SystemServices {
         steps.put("content", () -> ssm.startService("com.android.server.content.ContentService$Lifecycle"));
         steps.put("providers", () -> ams.getContentProviderHelper().installSystemProviders());
         steps.put("dropbox", () -> ssm.startService(com.android.server.DropBoxManagerService.class));
-        steps.put("ecm", () -> {
-            // the flag's class is not among the classes this is compiled against
-            if ((Boolean) call("android.permission.flags.Flags", "enhancedConfirmationModeApisEnabled", new Class<?>[0])) ssm.startService("com.android.ecm.EnhancedConfirmationService");
-        });
+        // SystemServer starts it under the flag enhancedConfirmationModeApisEnabled, whose class is not on the system server's
+        // class path here; the flag is on in this release (PermissionController, under the same flag, asks for the service)
+        steps.put("ecm", () -> ssm.startService("com.android.ecm.EnhancedConfirmationService"));
         steps.put("role", () -> {
             com.android.server.LocalManagerRegistry.addManager(com.android.server.role.RoleServicePlatformHelper.class,
                     new com.android.server.policy.role.RoleServicePlatformHelperImpl(ctx));
