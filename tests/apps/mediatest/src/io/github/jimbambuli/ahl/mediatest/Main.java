@@ -467,7 +467,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                 if (i >= 0) {
                     if (aIn == aTotal) { ae.queueInputBuffer(i, 0, 0, aIn * 1000000L / 48000, MediaCodec.BUFFER_FLAG_END_OF_STREAM); aIn++; }
                     else {
-                        ByteBuffer ib = ae.getInputBuffer(i).order(java.nio.ByteOrder.LITTLE_ENDIAN); int n = Math.min(4096, aTotal - aIn);
+                        ByteBuffer ib = ae.getInputBuffer(i).order(java.nio.ByteOrder.LITTLE_ENDIAN); int n = Math.min(ib.remaining() / 2, aTotal - aIn);   // the encoder's input buffers are as large as it wants
                         for (int k = 0; k < n; k++) ib.putShort((short) (8000 * Math.sin(2 * Math.PI * 440 * (aIn + k) / 48000)));
                         ae.queueInputBuffer(i, 0, n * 2, aIn * 1000000L / 48000, 0); aIn += n;
                     }
