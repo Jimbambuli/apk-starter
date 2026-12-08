@@ -196,14 +196,18 @@ final class DesktopTasks {
             send("activate " + id + " " + token);
             return;
         }
-        if (by == 0 || by == id) return;
+        if (by == 0 || by == id) return;   // no window of the desktop active, or a start within the task
         ActivityManager.RunningTaskInfo b = info(atm, by);
         ComponentName c = b != null ? b.topActivity : null;
         int uid = -1;
         try { if (c != null) uid = ctx.getPackageManager().getApplicationInfo(c.getPackageName(), 0).uid; }
         catch (android.content.pm.PackageManager.NameNotFoundException e) { }
         D.log("desktop tasks: task " + id + " (" + pkg + ") started by uid " + caller + ", the active task " + by + " is uid " + uid);
-        if (uid == caller) send("launched " + id + " " + by);
+        if (uid == caller) { send("launched " + id + " " + by); return; }
+        // nothing shows that the user wants it: Android's focus, which the start moved to the new task, stays with the
+        // desktop's active window until the desktop activates the new one ("focus"); keys go where the user types
+        D.log("desktop tasks: task " + id + " started without the user: the focus stays with task " + by);
+        atm.setFocusedTask(by);
     }
 
     private static synchronized void send(String line) {

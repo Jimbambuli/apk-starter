@@ -99,7 +99,7 @@ read -r _ x y w h < <(grep -m1 '^area' $O/areas-one.txt 2>/dev/null)
 [ -n "$h" ] && $F abs $((x + w / 2)) $((y + h / 2)) sleep 40 btn 272 1 sleep 40 btn 272 0 > $O/input-0.txt 2>&1
 waitfor "hwc3-wayland: task [0-9]+: app $E " 30
 T2=$(task $E); waitfor "hwc3-wayland: -> broker: shown $T2( |\$)" 30; wait $SP
-for i in $(seq 100); do grep -q "desktop tasks: refused $T2 $T1" $O/broker.log && break; sleep 0.1; done; sleep 0.5
+for i in $(seq 100); do grep -q "desktop tasks: task $T2 started without the user" $O/broker.log && break; sleep 0.1; done; sleep 0.5
 key 46 > $O/input-0k.txt 2>&1
 waitfor 'HELLO key up KEYCODE_C' 5
 if [ $C = kwin ]; then
@@ -146,7 +146,7 @@ chk "hello's task is an xdg_toplevel of the desktop, configured (decorated by KW
 chk "hello, started from the launcher with its activation token (as apk-starter with XDG_ACTIVATION_TOKEN), takes the focus from the launcher" "[ -n '$TOK' ] && grep -q 'desktop tasks: task $T1 started from the launcher' $O/broker.log && grep -q 'hwc3-wayland: task $T1: activation with the launcher.s token $TOK' $L && grep -q 'hwc3-wayland: keyboard focus on task $T1\$' $L && grep -q 'keyboard focus lost' $O/launch.log"
 F2=$(ln1 "keyboard focus on task $T2\$"); KC=$(ln1 'hwc3-wayland: key 46 up'); PD=$(ln1 "hwc3-wayland: pointer down on task $T1 "); TL2=$(ln1 "hwc3-wayland: task $T2: xdg_toplevel")
 if [ $C = kwin ]; then KEPT="[ -n '$KC' ] && { [ -z '$F2' ] || [ '$F2' -gt '$KC' ]; }"; else KEPT="[ -z '$F2' ]"; fi   # KWin: until the click on it
-chk "gamepad, started by the shell (no token) while hello is active, does not take the focus: hello keeps the desktop's and Android's (refused)" "[ -n '$TL2' ] && grep -q 'desktop tasks: refused $T2 $T1' $O/broker.log && $KEPT"
+chk "gamepad, started by the shell (no token) while hello is active, does not take the focus: hello keeps the desktop's and Android's (DesktopTasks at the start)" "[ -n '$TL2' ] && grep -q 'desktop tasks: task $T2 started without the user: the focus stays with task $T1' $O/broker.log && $KEPT"
 kchk "... its window appears after the user's click into hello (the staggered start)" "[ -n '$PD' ] && [ -n '$TL2' ] && [ '$PD' -lt '$TL2' ]"
 chk "... a key then goes to hello (C), not to gamepad" "grep -q 'HELLO key up KEYCODE_C task $T1' $L"
 chk "... named as the app (ahl.DesktopTasks: app id = the package, the label) when it is made, after the broker's answer" "grep -q 'hwc3-wayland: task $T1: app $P \"Hello\"' $L && grep -q 'hwc3-wayland: task $T1: xdg_toplevel \"Hello\" app id $P ' $L && ! grep -q 'no answer from the broker' $L"

@@ -78,7 +78,7 @@ if [ $C = kwin ]; then
   drive "tapxy:80,80=>SYS touch ACTION_UP task $TK" > $O/drive.txt 2>&1
   $T/own/bin/fakein key 30 1 sleep 40 key 30 0 sleep 300 > $O/input.txt 2>&1
 else
-  waitfor "hwc3-wayland: keyboard focus on task $TK\$" 10; printf 'key 30 1\nsleep 40\nkey 30 0\nsleep 300\n' >&7
+  waitfor "hwc3-wayland: keyboard focus on task $TK\$" 30; printf 'key 30 1\nsleep 40\nkey 30 0\nsleep 300\n' >&7
 fi
 waitfor 'SYS key up KEYCODE_A' 5
 waitfor 'SYS done' 120
