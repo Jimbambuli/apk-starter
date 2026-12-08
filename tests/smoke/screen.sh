@@ -85,13 +85,16 @@ dumpsys power > $O/power.txt 2>&1
 if [ $DESK = kde ]; then   # the product's settings upgrade (ahl.SettingsUpgrade)
   SV=$H/broker/system/users/0/ahl_settings_version
   tmo() { sh settings get system screen_off_timeout | tr -d '\r '; }
+  # put VALUE: written as the shell; returns once SettingsProvider has written its file (SettingsState writes it later)
+  put() { touch $O/put.ref; sh settings put system screen_off_timeout $1
+    for i in $(seq 100); do [ $H/broker/system/users/0/settings_system.xml -nt $O/put.ref ] && return 0; sleep 0.1; done; return 1; }
   chk "a new world: the product's screen-off timeout, its settings at the product's version 1" "[ \"\$(tmo)\" = 2147483647 ] && [ \"\$(cat $SV)\" = 1 ]"
   # as a world set up before: AOSP's default of 60 s stored, no version of the product's steps
-  sh settings put system screen_off_timeout 60000; cp $O/broker.log $O/broker-1.log; cp $L $O/logcat-1.txt; WKEEP=1 world_stop; rm -f $SV
+  chk "60 s stored as the shell (SettingsProvider wrote its file)" "put 60000"; cp $O/broker.log $O/broker-1.log; cp $L $O/logcat-1.txt; WKEEP=1 world_stop; rm -f $SV
   WH=$H world_start
   chk "a world set up before (60 s stored): the product's timeout once" \
     "[ \"\$(tmo)\" = 2147483647 ] && [ \"\$(cat $SV)\" = 1 ] && grep -q 'settings of user 0: screen_off_timeout 60000 -> 2147483647' $O/broker.log"
-  sh settings put system screen_off_timeout 60000; cp $O/broker.log $O/broker-2.log; cp $L $O/logcat-2.txt; WKEEP=1 world_stop
+  chk "60 s chosen as the shell (SettingsProvider wrote its file)" "put 60000"; cp $O/broker.log $O/broker-2.log; cp $L $O/logcat-2.txt; WKEEP=1 world_stop
   WH=$H world_start
   chk "a value chosen after it (60 s) stays" "[ \"\$(tmo)\" = 60000 ] && ! grep -q 'settings of user 0 upgraded' $O/broker.log"
 fi
