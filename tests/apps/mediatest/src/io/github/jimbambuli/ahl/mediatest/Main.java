@@ -28,10 +28,12 @@ import java.util.concurrent.TimeUnit;
  * Media test app (smoke "media"): MediaCodecList, MediaExtractor, MediaCodec (sync and callback mode, ByteBuffer and
  * Surface output), MediaMuxer (remux, encoder output), MediaPlayer with a SurfaceView, and a MediaCodec + AudioTrack
  * player as ExoPlayer plays. Public SDK only; results are "MEDIA ..." lines on stderr. Test media (made by the smoke
- * test with the host's ffmpeg) are in its own media directory /storage/emulated/0/Android/media/io.github.jimbambuli.ahl.mediatest.
+ * test with the host's ffmpeg) are in the app's own storage (getFilesDir), as are its outputs. The decoders are chosen by
+ * type (the first of MediaCodecList: AHL's hardware decoder c2.ahl.TYPE.decoder where the machine decodes the type) and,
+ * for comparison, AOSP's software decoders c2.android.TYPE.decoder by name.
  */
 public class Main extends Activity implements SurfaceHolder.Callback {
-    static final String DIR = "/storage/emulated/0/Android/media/io.github.jimbambuli.ahl.mediatest/";
+    String DIR;
     static void log(String s) { System.err.println("MEDIA " + s); }
     SurfaceView view;
     final CountDownLatch surfaceReady = new CountDownLatch(1);
@@ -41,6 +43,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        DIR = getFilesDir() + "/";
         view = new SurfaceView(this);
         view.getHolder().setFixedSize(640, 480);
         view.getHolder().addCallback(this);
@@ -52,14 +55,14 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override public void surfaceDestroyed(SurfaceHolder h) { log("surface destroyed"); }
 
     void run() {
-        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "noeos", "two", "broken", "surface", "player", "avplayer", "perf", "died"};
+        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "noeos", "broken", "surface", "player", "avplayer", "perf"};
         for (String s : steps) {
             try {
                 switch (s) {
                     case "list": list(); break;
                     case "extract": extract(DIR + "quad.mp4"); break;
                     case "bytes": bytes(); break;
-                    case "async": async("c2.ahl.avc.decoder", DIR + "quad.mp4"); break;
+                    case "async": async(firstDecoder("video/avc"), DIR + "quad.mp4"); break;
                     case "remux": remux(DIR + "quad.mp4", DIR + "remux.mp4"); break;
                     case "encode": encode(DIR + "enc.mp4"); break;
                     case "insurface":
@@ -73,27 +76,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                                 for (int interval = 0; interval < 2; interval++)
                                     for (int k = 0; k < 4; k++) noEos(i.getName(), t, interval, DIR + "noeos-" + i.getName() + "-" + interval + k + ".bin");
                         break;
-                    case "two":   // two threads at once
-                        for (String n : new String[] {"c2.ahl.vaapi.avc.encoder", "c2.ahl.vaapi.hevc.encoder"}) {
-                            if (!listed(n)) continue;
-                            Thread[] th = new Thread[2];
-                            for (int t = 0; t < 2; t++) {
-                                final int id = t;
-                                (th[t] = new Thread(() -> {
-                                    try { for (int k = 0; k < 10; k++) noEos(n, n.contains("hevc") ? "video/hevc" : "video/avc", 1, DIR + "noeos-" + n + "-t" + id + k + ".bin"); }
-                                    catch (Throwable e) { log("noeos FAILED " + e); e.printStackTrace(); }
-                                })).start();
-                            }
-                            for (Thread t : th) t.join();
-                        }
-                        break;
-                    case "died": if (listed("c2.ahl.vaapi.avc.encoder")) died("c2.ahl.vaapi.avc.encoder", "video/avc"); break;   // last: software from then on
                     case "broken": broken(); break;
-                    case "surface":   // first decoder (VA-API when listed), the software one (plane upload), VP9
+                    case "surface":   // the first decoder by type (VA-API where the machine has it; held for a screenshot), the software ones
                         if (!waitSurface()) break;
-                        surfaceDecode(firstDecoder("video/avc"), DIR + "quad.mp4");
-                        surfaceDecode("c2.ahl.avc.decoder", DIR + "quad.mp4");
-                        surfaceDecode(firstDecoder("video/x-vnd.on2.vp9"), DIR + "quad.webm");
+                        surfaceDecode(firstDecoder("video/avc"), DIR + "quad.mp4", true);
+                        surfaceDecode("c2.android.avc.decoder", DIR + "quad.mp4", false);
+                        surfaceDecode(firstDecoder("video/x-vnd.on2.vp9"), DIR + "quad.webm", false);
+                        surfaceDecode("c2.android.vp9.decoder", DIR + "quad.webm", false);
                         break;
                     case "player": waitSurface(); player(DIR + "quad.mp4"); break;   // without a Surface: sound only
                     case "avplayer": waitSurface(); avplayer(DIR + "tone2.mp4"); break;
@@ -228,11 +217,11 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         return outputs;
     }
     void bytes() throws Exception {
-        decodeBytes("c2.ahl.avc.decoder", DIR + "quad.mp4");
-        decodeBytes("c2.ahl.vp9.decoder", DIR + "quad.webm");
-        if (listed("c2.ahl.vaapi.avc.decoder")) decodeBytes("c2.ahl.vaapi.avc.decoder", DIR + "quad.mp4");
-        if (listed("c2.ahl.vaapi.vp9.decoder")) decodeBytes("c2.ahl.vaapi.vp9.decoder", DIR + "quad.webm");
-        decodeAudio("c2.ahl.aac.decoder", DIR + "quad.mp4");
+        decodeBytes(firstDecoder("video/avc"), DIR + "quad.mp4");
+        decodeBytes(firstDecoder("video/x-vnd.on2.vp9"), DIR + "quad.webm");
+        if (!firstDecoder("video/avc").equals("c2.android.avc.decoder")) decodeBytes("c2.android.avc.decoder", DIR + "quad.mp4");
+        if (!firstDecoder("video/x-vnd.on2.vp9").equals("c2.android.vp9.decoder")) decodeBytes("c2.android.vp9.decoder", DIR + "quad.webm");
+        decodeAudio("c2.android.aac.decoder", DIR + "quad.mp4");
     }
     void decodeBytes(String name, String path) throws Exception {
         MediaExtractor x = new MediaExtractor(); x.setDataSource(path);
@@ -435,45 +424,6 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         log("noeos " + codec + " interval " + interval + " packets " + out);
     }
 
-    // ---- the process of a VA-API encoder (vaenc.c) is killed in the middle of a session: an error, no zombie, the next one encodes in software ----
-    static java.util.List<Integer> helpers() {
-        java.util.List<Integer> l = new java.util.ArrayList<>();
-        for (File d : new File("/proc").listFiles()) {
-            if (!d.getName().matches("[0-9]+")) continue;
-            try {
-                String s = new String(java.nio.file.Files.readAllBytes(new File(d, "stat").toPath()));
-                if (s.contains("(ahl-vaenc)") && s.substring(s.lastIndexOf(')')).split(" ")[2].equals("" + android.os.Process.myPid())) l.add(Integer.parseInt(d.getName()));
-            } catch (java.io.IOException e) { }   // gone
-        }
-        return l;
-    }
-    void died(String codec, String mime) throws Exception {
-        int before = helpers().size(), in = 0, out = 0;
-        MediaFormat f = MediaFormat.createVideoFormat(mime, 320, 240);
-        f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-        f.setInteger(MediaFormat.KEY_BIT_RATE, 1000000); f.setInteger(MediaFormat.KEY_FRAME_RATE, 30); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        MediaCodec c = MediaCodec.createByCodecName(codec);
-        c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); c.start();
-        String error = "none";
-        java.util.List<Integer> running = null;
-        long end = SystemClock.elapsedRealtime() + 15000;
-        MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
-        try {
-            while (SystemClock.elapsedRealtime() < end) {
-                int i = c.dequeueInputBuffer(1000);
-                if (i >= 0) c.queueInputBuffer(i, 0, 320 * 240 * 3 / 2, in++ * 33333L, 0);
-                int k = c.dequeueOutputBuffer(bi, 1000);
-                if (k < 0) continue;
-                c.releaseOutputBuffer(k, false);
-                if (++out == 3) for (int p : running = helpers()) android.os.Process.killProcess(p);
-            }
-        } catch (IllegalStateException e) { error = e.getClass().getSimpleName(); }
-        c.release();
-        log("died " + codec + " helpers " + before + " then " + (running == null ? -1 : running.size()) + " error " + error + " left " + helpers().size());
-        noEos(codec, mime, 1, DIR + "noeos-" + codec + "-died.bin");
-        log("died then helpers " + helpers().size());
-    }
-
     // ---- encoders + muxer (what a camera recording does): H.264 from I420 frames, AAC from PCM ----
     void encode(String dst) throws Exception {
         int w = 320, h = 240, fps = 30, nf = 30;
@@ -547,10 +497,15 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
 
     // ---- MediaCodec to a Surface ----
-    void surfaceDecode(String name, String path) throws Exception {
+    // the codec renders into the SurfaceView's Surface (its output buffers are the Surface's); hold: the last frame stays
+    // until the smoke test has its screenshot (the file "shot-done" in the app's storage, at most 20 s)
+    void surfaceDecode(String name, String path, boolean hold) throws Exception {
         MediaExtractor x = new MediaExtractor(); x.setDataSource(path);
         int t = track(x, "video/"); x.selectTrack(t);
         MediaCodec c = MediaCodec.createByCodecName(name);
+        int[] rendered = {0};
+        android.os.HandlerThread ht = new android.os.HandlerThread("rendered"); ht.start();
+        c.setOnFrameRenderedListener((mc, pts, ns) -> rendered[0]++, new android.os.Handler(ht.getLooper()));
         c.configure(x.getTrackFormat(t), surface, null, 0); c.start();
         MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
         boolean inEos = false; int frames = 0; long base = System.nanoTime() + 100_000_000L; long first = -1;
@@ -576,8 +531,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             }
         }
         SystemClock.sleep(200);
-        c.stop(); c.release(); x.release();
-        log("surface " + name + " frames " + frames);
+        if (hold) {
+            File done = new File(DIR + "shot-done");
+            log("surface " + name + " holding the last frame");
+            for (long end = SystemClock.elapsedRealtime() + 20000; !done.exists() && SystemClock.elapsedRealtime() < end; ) SystemClock.sleep(50);
+        }
+        c.stop(); c.release(); x.release(); ht.quitSafely();
+        log("surface " + name + " frames " + frames + " rendered " + rendered[0]);
     }
 
     // ---- MediaPlayer with the SurfaceView (picture + sound) ----
@@ -647,14 +607,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         log("avplayer shown " + shown + " late " + late + " audio frames " + written);
     }
 
-    // ---- decode speed and CPU: VA-API vs software, to the Surface (needs MEDIA_PERF files) ----
+    // ---- decode speed and CPU: VA-API vs software, to the Surface (needs the perf files) ----
     void perf() throws Exception {
         for (String[] f : new String[][] {{"perf-avc.mp4", "avc"}, {"perf-vp9.webm", "vp9"}}) {
             if (!new File(DIR + f[0]).exists()) continue;
-            for (String n : new String[] {"c2.ahl.vaapi." + f[1] + ".decoder", "c2.ahl." + f[1] + ".decoder"}) {
+            for (String n : new String[] {"c2.ahl." + f[1] + ".decoder", "c2.android." + f[1] + ".decoder"}) {
                 if (!listed(n)) { log("perf " + n + " not listed"); continue; }
                 perfRun(n, DIR + f[0], false);
-                perfRun(n, DIR + f[0], true);
             }
         }
     }
