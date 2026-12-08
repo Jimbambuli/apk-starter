@@ -127,7 +127,26 @@ $CLI stop > /dev/null; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... still after the broker started again" 'swait $L $n "ST unknown true" 20'
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES deny >> $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... switched off: false" 'swait $L $n "ST unknown false" 10'
-# (debug recordings, an installer's session, a web link and pinned shortcuts: the part starterplus)
+# an installer's session (the APK in its own files directory, as an app store downloads it): AOSP's PackageInstaller asks, its
+# dialog a window of the desktop; the user's answer is a tap on its button (android:id/button1 install, button2 cancel), found in
+# WindowManager's view dump
+answer() { local b=button1 i v=; [ $1 = yes ] || b=button2
+  for i in $(seq 60); do $CLI shell cmd window dump-visible-window-views > $O/views.zip 2> /dev/null
+    v=$(python3 -I $B/viewdump.py $O/views.zip com.android.packageinstaller 2> /dev/null | python3 -I $B/viewdump.py --pick id/$b) && break; sleep 0.3; done
+  [ -n "$v" ] && $CLI shell input tap $v > /dev/null 2>&1; }
+$CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES allow >> $O/appops.txt 2>&1
+D=$APPS/$P/ce/files; mkdir -p $D && cp $B/mod.apk $D/
+BN=$(new $BL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
+chk "another app installs: AOSP's PackageInstaller asks, its dialog a window of the desktop" 'swait $L $n "ST session -1 " 20 && swait $BL $BN "desktop tasks: told app [0-9]+ com.android.packageinstaller " 20 && K=$(since $BL $BN | sed -n "s/.*desktop tasks: told app \([0-9]*\) com.android.packageinstaller .*/\1/p" | head -1) && swait $BL $BN "desktop tasks: shown $K\$" 20'
+chk "... yes: installed" 'answer yes && swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 30 && $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
+n=$(new $L); $CLI $P -- --es cmd install > /dev/null
+chk "... no" 'swait $L $n "ST session -1 " 20 && answer no && swait $L $n "ST session 3 " 20'
+# an update of an app it installed, asked without user action (USER_ACTION_NOT_REQUIRED, UPDATE_PACKAGES_WITHOUT_USER_ACTION)
+n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
+chk "its own installed app updated without asking the user" 'swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 20 && ! since $L $n | grep -q "ST session -1 "'
+n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
+chk "... again within 30 s: the user is asked (here: no)" 'swait $L $n "ST session -1 " 20 && answer no && swait $L $n "ST session 3 " 20'
+# (debug recordings, the bypass of the low target SDK block, a web link and pinned shortcuts: the part starterplus)
 ES=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.shortcut.pinned.desktop
 chk "--remove of what is not installed: 2" '[ $(rc $CLI --remove org.example.none) = 2 ]'
 chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($CLI --list)" ] && [ ! -e $APPS/$P/ce ] && [ ! -e $E ] && [ ! -e $ES ]'

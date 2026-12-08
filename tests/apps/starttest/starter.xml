@@ -28,12 +28,6 @@
                 <data android:mimeType="application/vnd.android.package-archive" />
             </intent-filter>
         </activity>
-        <activity android:name="io.github.jimbambuli.ahl.st.Confirm" android:exported="true">
-            <intent-filter>
-                <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
         <!-- as the starter app: the default launcher's confirmation of pinned shortcuts and widgets -->
         <activity android:name="io.github.jimbambuli.ahl.st.Pin" android:exported="false">
             <intent-filter>
