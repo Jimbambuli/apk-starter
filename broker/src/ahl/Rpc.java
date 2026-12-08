@@ -4,17 +4,19 @@ package ahl;
 final class Rpc {
     /**
      * Connects to the broker socket; returns the broker's root object (its IServiceManager) as BinderProxy. Calls from
-     * the broker (e.g. IApplicationThread) arrive on incomingThreads threads with Binder.getCallingUid() == peerUid.
+     * the broker (e.g. IApplicationThread) arrive with Binder.getCallingUid() == peerUid. The session has the connections
+     * of a process of the kernel's binder in both directions (libbinder RpcSession::kConnections, patch frameworks/native
+     * 0022): no process names a number of its own.
      */
-    static native android.os.IBinder connect(String socketPath, int peerUid, int incomingThreads);
+    static native android.os.IBinder connect(String socketPath, int peerUid);
     /**
-     * Serves root (a Java Binder) on the socket with up to maxThreads threads per session; listens when it returns (false:
+     * Serves root (a Java Binder) on the socket, each session with the connections its client makes (connect); listens when it returns (false:
      * it cannot). Every caller on this socket has Binder.getCallingUid() == uid and Binder.getCallingPid() == its pid as
      * this process sees it (SO_PEERCRED), never the one it has in its sandbox's own pid namespace. sandbox: the same
      * non-zero number for all sockets of one app sandbox (one pid namespace), 0 for none: calls forwarded between
      * processes of one sandbox carry the caller's pid of that namespace, others pid 0.
      */
-    static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid, int sandbox);
+    static native boolean serve(String socketPath, android.os.IBinder root, int uid, int sandbox);
     /** sm as defaultServiceManager() of this process' native code (the broker's own service manager). */
     static native void setServiceManager(android.os.IBinder sm);
     /** The service manager has added service n: the callbacks of this process' native code waiting for it. */

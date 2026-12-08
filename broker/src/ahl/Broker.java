@@ -613,7 +613,7 @@ final class Broker {
     static void serveAt(String path, int uid, int sandbox) throws java.io.IOException {
         Rpc.stop(path);
         Files.deleteIfExists(Paths.get(path));   // left by a broker that was killed
-        if (!Rpc.serve(path, sm, 4, uid, sandbox)) throw new java.io.IOException("cannot listen on " + path);
+        if (!Rpc.serve(path, sm, uid, sandbox)) throw new java.io.IOException("cannot listen on " + path);
     }
 
     /** system_server's Application (ActivityThread.attach(system)): ActivityThread.currentApplication for system code here. */

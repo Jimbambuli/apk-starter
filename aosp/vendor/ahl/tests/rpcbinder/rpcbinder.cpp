@@ -1,0 +1,245 @@
+/*
+ * Sessions of RPC binder as AHL's processes set them up (RpcSession::kConnections in each direction), server and client
+ * in this process.
+ *
+ * oneway: the client sends a oneway call whose handler waits (HOLD), then in turn a numbered oneway call (NOTE) and a
+ * call with a reply (COUNT), more often than the session has connections. Every COUNT has to be answered while HOLD is
+ * still held; after RELEASE the notes arrive, all of them and in their order.
+ *
+ * nested: the server calls the client's callback (CALLBACK, with a reply), whose handler calls the server again (WAIT,
+ * nested on the calling thread) and waits there. Meanwhile another thread of the server calls the client with a reply
+ * and oneway (PING): both have to be taken. The same with a single incoming thread, as a session without the rule: the
+ * second call has to wait, which shows that the case tells the difference.
+ *
+ * exit 0 if all of that holds; one line per case on stdout.
+ */
+#include <binder/Binder.h>
+#include <binder/Parcel.h>
+#include <binder/RpcServer.h>
+#include <binder/RpcSession.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unistd.h>
+
+using namespace android;
+using namespace std::chrono_literals;
+
+namespace {
+enum : uint32_t { HOLD = IBinder::FIRST_CALL_TRANSACTION, NOTE, COUNT, RELEASE, SET_CALLBACK, WAIT };   // the service
+enum : uint32_t { CALLBACK = IBinder::FIRST_CALL_TRANSACTION, PING };                                   // the client's callback
+constexpr auto kHold = 10s;         // a waiting handler waits for its release at most that long
+constexpr int32_t kRounds = 64;     // more than the session has connections
+constexpr int64_t kAtOnceMs = 1000; // answered "at once": far below kHold
+
+class Service : public BBinder {
+  public:
+    sp<IBinder> callback() {
+        std::lock_guard l(mLock);
+        return mCallback;
+    }
+    bool waiting() {
+        std::lock_guard l(mLock);
+        return mWaiting;
+    }
+    void release() {
+        std::lock_guard l(mLock);
+        mReleased = true;
+        mCv.notify_all();
+    }
+
+  private:
+    status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply, uint32_t flags) override {
+        std::unique_lock l(mLock);
+        switch (code) {
+            case HOLD:
+                mHeld = true;
+                mCv.wait_for(l, kHold, [&] { return mReleased; });
+                mHeld = false;
+                return OK;
+            case NOTE:
+                if (data.readInt32() != mNotes) mOrdered = false;
+                ++mNotes;
+                return OK;
+            case COUNT:
+                reply->writeBool(mHeld);
+                reply->writeInt32(mNotes);
+                reply->writeBool(mOrdered);
+                return OK;
+            case RELEASE:
+                mReleased = true;
+                mCv.notify_all();
+                return OK;
+            case SET_CALLBACK:
+                mCallback = data.readStrongBinder();
+                return OK;
+            case WAIT:
+                mWaiting = true;
+                mCv.wait_for(l, kHold, [&] { return mReleased; });
+                mWaiting = false;
+                return OK;
+            default:
+                return BBinder::onTransact(code, data, reply, flags);
+        }
+    }
+
+    std::mutex mLock;
+    std::condition_variable mCv;
+    bool mHeld = false;      // HOLD's handler is waiting
+    bool mWaiting = false;   // WAIT's handler is waiting
+    bool mReleased = false;
+    int32_t mNotes = 0;      // the notes handled
+    bool mOrdered = true;    // each with the number of its turn
+    sp<IBinder> mCallback;
+};
+
+// the client's callback: CALLBACK calls the service again and returns when that call does
+class Callback : public BBinder {
+  public:
+    explicit Callback(const sp<IBinder>& service) : mService(service) {}
+
+  private:
+    status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply, uint32_t flags) override {
+        switch (code) {
+            case CALLBACK: {
+                Parcel again, answer;
+                again.markForBinder(mService);
+                return mService->transact(WAIT, again, &answer);
+            }
+            case PING:
+                return OK;
+            default:
+                return BBinder::onTransact(code, data, reply, flags);
+        }
+    }
+
+    const sp<IBinder> mService;
+};
+
+struct Counts {
+    bool held = false;
+    int32_t notes = 0;
+    bool ordered = false;
+};
+
+bool count(const sp<IBinder>& service, Counts* c) {
+    Parcel data, reply;
+    data.markForBinder(service);
+    return service->transact(COUNT, data, &reply) == OK && reply.readBool(&c->held) == OK &&
+            reply.readInt32(&c->notes) == OK && reply.readBool(&c->ordered) == OK;
+}
+
+bool send(const sp<IBinder>& binder, uint32_t code, int32_t number, uint32_t flags) {
+    Parcel data, reply;
+    data.markForBinder(binder);
+    data.writeInt32(number);
+    return binder->transact(code, data, &reply, flags) == OK;
+}
+
+int64_t msSince(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+}
+
+// a server with a new service on a socket of its own, and a client's session to it with incomingThreads
+struct Pair {
+    sp<Service> service = sp<Service>::make();
+    sp<RpcServer> server = RpcServer::make();
+    sp<RpcSession> session = RpcSession::make();
+    sp<IBinder> remote;   // the service as the client has it
+    std::string path;
+    bool connected = false;
+
+    bool connect(const std::string& dir, const char* name, size_t incomingThreads) {
+        path = dir + "/" + name;
+        server->setRootObject(service);
+        server->setMaxThreads(RpcSession::kConnections);
+        if (server->setupUnixDomainServer(path.c_str()) != OK) return false;
+        server->start();
+        session->setMaxIncomingThreads(incomingThreads);
+        session->setMaxOutgoingConnections(RpcSession::kConnections);
+        if (session->setupUnixDomainClient(path.c_str()) != OK) return false;
+        connected = true;
+        remote = session->getRootObject();
+        return remote != nullptr;
+    }
+    ~Pair() {
+        if (connected) (void)session->shutdownAndWait(true);
+        (void)server->shutdown();
+        unlink(path.c_str());
+    }
+};
+
+bool oneway(const std::string& dir) {
+    Pair p;
+    bool ok = p.connect(dir, "oneway", RpcSession::kConnections) && send(p.remote, HOLD, 0, IBinder::FLAG_ONEWAY);
+    Counts c;
+    for (int32_t i = 0; ok && i < 500 && !c.held; ++i) {   // up to 5 s for HOLD's handler to begin
+        ok = count(p.remote, &c);
+        if (!c.held) std::this_thread::sleep_for(10ms);
+    }
+    ok = ok && c.held;
+    int64_t longest = 0;
+    bool heldThroughout = ok;
+    for (int32_t i = 0; ok && i < kRounds; ++i) {
+        const auto t = std::chrono::steady_clock::now();
+        ok = send(p.remote, NOTE, i, IBinder::FLAG_ONEWAY) && count(p.remote, &c);
+        longest = std::max(longest, msSince(t));
+        heldThroughout = heldThroughout && c.held;
+    }
+    ok = ok && send(p.remote, RELEASE, 0, 0);
+    for (int32_t i = 0; ok && i < 500 && c.notes < kRounds; ++i) {   // up to 5 s for the notes behind HOLD
+        std::this_thread::sleep_for(10ms);
+        ok = count(p.remote, &c);
+    }
+    printf("rpcbinder oneway: %d calls with a reply beside a held oneway call, the longest %lld ms (held throughout: %s); "
+           "%d of %d notes, %s\n",
+           kRounds, static_cast<long long>(longest), heldThroughout ? "yes" : "no", c.notes, kRounds,
+           c.ordered ? "in order" : "out of order");
+    return ok && heldThroughout && longest < kAtOnceMs && c.notes == kRounds && c.ordered;
+}
+
+// true: the client took a call with a reply and a oneway call while one of its threads was in CALLBACK
+bool nested(const std::string& dir, const char* name, size_t incomingThreads) {
+    Pair p;
+    if (!p.connect(dir, name, incomingThreads)) return false;
+    {
+        Parcel data, reply;
+        data.markForBinder(p.remote);
+        data.writeStrongBinder(sp<Callback>::make(p.remote));
+        if (p.remote->transact(SET_CALLBACK, data, &reply) != OK) return false;
+    }
+    const sp<IBinder> callback = p.service->callback();   // the callback as the server has it
+    if (callback == nullptr) return false;
+    std::thread first([&] { send(callback, CALLBACK, 0, 0); });
+    for (int32_t i = 0; i < 500 && !p.service->waiting(); ++i) std::this_thread::sleep_for(10ms);
+    const bool waiting = p.service->waiting();
+    std::atomic<bool> taken = false;
+    std::thread second([&] { taken = send(callback, PING, 0, 0) && send(callback, PING, 0, IBinder::FLAG_ONEWAY); });
+    const auto t = std::chrono::steady_clock::now();
+    while (!taken && msSince(t) < kAtOnceMs) std::this_thread::sleep_for(10ms);
+    const bool atOnce = taken;
+    p.service->release();
+    first.join();
+    second.join();
+    printf("rpcbinder nested: %zu incoming threads, one in a callback that calls back (%s): further calls %s\n",
+           incomingThreads, waiting ? "waiting there" : "not reached", atOnce ? "taken at once" : "not taken until it returned");
+    return waiting && atOnce;
+}
+}  // namespace
+
+int main() {
+    char dir[] = "/tmp/ahl-rpcbinder.XXXXXX";
+    if (mkdtemp(dir) == nullptr) { perror("mkdtemp"); return 1; }
+    const bool onewayOk = oneway(dir);
+    const bool nestedOk = nested(dir, "nested", RpcSession::kConnections);
+    const bool single = nested(dir, "single", 1);   // tells the difference: one incoming thread does not take them
+    rmdir(dir);
+    return onewayOk && nestedOk && !single ? 0 : 1;
+}

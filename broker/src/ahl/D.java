@@ -196,16 +196,10 @@ public final class D {
 
     /** Exit status of a shell command whose broker ended meanwhile (sysexits' EX_UNAVAILABLE; apk-starter). */
     static final int GONE = 69;
-    /** An app's threads for the broker's calls into it: as many as kernel binder's thread pool of an app process (ProcessState's
-     *  DEFAULT_MAX_BINDER_THREADS), as the device world's processes have them (patch frameworks/native 0007). Every call of the
-     *  broker into the app, also a oneway one and a reference count, waits for a free one of them (RpcSession: a connection
-     *  per call), where kernel binder queues a oneway call at once: with one, a synchronous call into the app
-     *  (IBluetoothHidDeviceCallback, whose handler calls the broker again) holds up every other call into it until it returns. */
-    static final int APP_INCOMING_THREADS = 15;
     static android.os.IServiceManager brokerSm;
-    static void connect(int incomingThreads) throws Throwable {
+    static void connect() throws Throwable {
         long tc = System.nanoTime();
-        IBinder root = Rpc.connect(SOCK, Process.SYSTEM_UID, incomingThreads);
+        IBinder root = Rpc.connect(SOCK, Process.SYSTEM_UID);
         log("connected in " + (System.nanoTime() - tc) / 1000 + " us, root " + root.getInterfaceDescriptor()
                 + ", Process.myUid " + Process.myUid() + " myPid " + Process.myPid());
         brokerSm = android.os.IServiceManager.Stub.asInterface(root);
@@ -275,7 +269,7 @@ public final class D {
             ui.getMethod("setup").invoke(null);
             Local.uiLocal = ui.getMethod("local", String.class);
         }
-        connect(APP_INCOMING_THREADS);
+        connect();
         if (Zygote.seal) Zygote.nSeal();   // an isolated process: from here on confined (before any foreign code)
         Zygote.attachDebugger();
         if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
@@ -365,7 +359,7 @@ public final class D {
             await();
             int rc = 1;
             try {
-                connect(1);   // one thread for the broker's calls back (install/uninstall results)
+                connect();   // the broker calls back (install/uninstall results)
                 if (!a[2].equals("shutdown")) brokerSm.asBinder().linkToDeath(() -> System.exit(GONE), 0);   // it ended while this waits for it
                 rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
             } catch (Throwable t) {
@@ -377,7 +371,7 @@ public final class D {
         String pkg = a[1];
         int loops = Integer.parseInt(a[2]);
         init(true);
-        connect(0);
+        connect();
         Context c = systemContext();
         PackageManager pm = c.getPackageManager();
         PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS | PackageManager.GET_ACTIVITIES);
@@ -410,7 +404,7 @@ public final class D {
         measure("IActivityManager.checkPermission", loops, () -> am.checkPermission("android.permission.CAMERA", -1, uid));
         measure("PackageManager.getPackageInfo(GET_PERMISSIONS)", loops, () -> pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS));
         measure("PackageManager.queryIntentActivities", loops, () -> pm.queryIntentActivities(main, 0));
-        // 4 client threads at once: the broker serves them on several RPC threads (setMaxThreads 4)
+        // 4 client threads at once: the broker serves them on several RPC threads (its sessions' connections)
         Thread[] th = new Thread[4];
         long[][] tt = new long[4][loops];
         long tp = System.nanoTime();
