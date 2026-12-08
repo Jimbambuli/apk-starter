@@ -10,6 +10,8 @@
 //   setgroups                       no supplementary groups exist for an app here
 //   setresuid/setresgid             to another uid than the sandbox's only one: the app's uid stays (one app per sandbox)
 //   setpriority                     a refused niceness (RLIMIT_NICE 0) keeps the current one
+//   capset                          capabilities the sandbox has none of (SetInheritable: CAP_SYS_NICE for the gid
+//                                   virtualmachine, com.android.shell; AOSP masks the others itself, CalculateCapabilities)
 //   chown/lchown/fchown             files stay the sandbox's uid's (app_process: /data/dalvik-cache to root)
 // and one view (NAMED DEVIATION): the credentials of a peer outside the sandbox's pid namespace (SO_PEERCRED pid 0) are
 // the system's (uid 1000). The sandbox's user namespace maps one uid, so the kernel reports every peer of the user as the
@@ -49,6 +51,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <linux/capability.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -195,6 +198,13 @@ static int32_t owner_kept(int32_t rc) {
 int chown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("chown"))(p, u, g)); }
 int lchown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("lchown"))(p, u, g)); }
 int fchown(int fd, uid_t u, gid_t g) { return owner_kept(((int (*)(int, uid_t, gid_t))real("fchown"))(fd, u, g)); }
+int capset(cap_user_header_t h, const cap_user_data_t d) {
+    int32_t rc = (int32_t)syscall(SYS_capset, h, d);   // bionic: a plain system call as well
+    if (rc == 0 || errno != EPERM) return rc;
+    tell(12, "capset refused by the sandbox (it has no capabilities), reported as done");
+    errno = 0;
+    return 0;
+}
 int setpriority(int which, id_t who, int prio) {
     int32_t rc = ((int (*)(int, id_t, int))real("setpriority"))(which, who, prio);
     if (rc == 0 || (errno != EACCES && errno != EPERM)) return rc;
