@@ -23,7 +23,7 @@ SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs /
 for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
 setsid nice -n 19 "${SB[@]}" bash /app/ahl/broker/device-world.sh > $O/broker.log 2>&1 & BW=$!
 for i in $(seq 600); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
-exec 9> $H/run/cmd.lock; flock -s 9   # the broker stays (ahl.Life)
+exec 9> $H/run/cmd.lock; flock -s 9   # the broker stays (ahl.DeviceLife)
 ( sleep 4; pw-cli ls Node > $O/nodes.txt 2>&1; pw-link -l >> $O/nodes.txt 2>&1 ) & DUMP=$!
 LD_LIBRARY_PATH=$(readlink -f $T/device)/host/lib64 timeout 60 $TONE $H/run/sock/shell.sock 8 > $O/tone.txt 2>&1; echo "tone rc $?" >> $O/tone.txt
 wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null

@@ -5,8 +5,8 @@ for every AIDL HAL and native daemon that follows.
 
 ## The rule
 
-The AOSP side stays unchanged: the system service (here `LightsService` of services.jar) is AOSP's own, hosted in the
-broker, and the HAL process is the binary of AOSP's x86_64 device build (bionic), as a device would run it. AHL only
+The AOSP side stays unchanged: the system service (here `LightsService` of services.jar) is AOSP's own in
+system_server, and the HAL process is the binary of AOSP's x86_64 device build (bionic), as a device would run it. AHL only
 provides what init, servicemanager and the kernel provide on a device. Where a HAL must reach Linux (sysfs, D-Bus,
 PipeWire ...), that is a HAL implementation of its own; the services above it do not change.
 
@@ -23,17 +23,15 @@ PipeWire ...), that is a HAL implementation of its own; the services above it do
 | one libbinder of the system partition on both ends | patch `frameworks-native-0008`: the host build's Parcel header is the system's (`SYST`), as the device build's processes write it (`UNKN` before: every call of a HAL was refused as "Mixing copies of libbinder") |
 | kernel binder thread pool | patch `frameworks-native-0007`: the UDS service manager session takes incoming calls, `joinThreadPool` waits, `ProcessState` goes on without `/dev/binder` when the UDS socket is there |
 
-The device build's files come from `components/aosp.sh` (`DEVICE`, `DEVICE_MODULES`, `device_world`): the named programs,
-rc and manifest files, and the libraries they need, into `system/device/{system,vendor}` of the tree. bionic comes from the
-runtime APEX's bootstrap copies; there is no APEX and no `ld.config.txt`, the linker's default paths find everything.
+The device build's files come from `components/device.sh`: the modules of `data/device-modules.txt` with everything their
+installation brings along (programs, rc and manifest files, libraries, APEX packages), as `/system`, `/vendor` and `/apex`
+of the device world.
 
 ## Adding a HAL (Welle 1 and later)
 
-1. Add its device module to `DEVICE_MODULES` and its program, rc and manifest file to `DEVICE` (components/aosp.sh).
+1. Add its device module to `data/device-modules.txt`.
 2. If its rc file's `user` is not in `Hals.AID` yet, add the uid of `android_filesystem_config.h`.
-3. Host the AOSP service that uses it unchanged in the broker (`Broker.LAZY`, `SystemServices.start`), remove the
-   broker's own version of that service in the same change.
-4. A smoke part that shows the AOSP service answering from the HAL (tests/smoke/modules.sh `hal`), and the CTS module
+3. A smoke part that shows the AOSP service answering from the HAL (tests/smoke/modules.sh `hal`), and the CTS module
    of the subsystem.
 
 A HAL that needs Linux libraries (glibc: PipeWire, D-Bus) is not an unchanged device binary; it is AHL's own

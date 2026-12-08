@@ -5,5 +5,5 @@ order=240
 files="appdrive.py gui.sh isoapp.sh isodrive.sh notifyd.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-isoapp   # isolation between apps and towards the platform: files, sockets, processes, devices, buses, clipboard
-  if guard $O env bash $TREE/broker/isoapp.sh $TREE $O > $O.txt 2>&1; then echo "isoapp   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "isoapp   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed isoapp; fi
+  open_part isoapp || if guard $O env bash $TREE/broker/isoapp.sh $TREE $O > $O.txt 2>&1; then echo "isoapp   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "isoapp   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed isoapp; fi
 }

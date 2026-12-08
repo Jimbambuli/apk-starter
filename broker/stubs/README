@@ -1,3 +1,3 @@
-Compile-only copies of AIDL interfaces (only the methods the broker implements). They shadow the classes of
+Compile-only copy of the AIDL interface the broker implements itself (IServiceManager: only the methods it implements). They shadow the classes of
 framework.jar for javac and are NOT put into the dex: at run time the unchanged Stub/Proxy classes of framework.jar
 are used. Methods the broker does not implement throw AbstractMethodError (reply: exception) when called.

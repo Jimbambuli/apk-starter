@@ -66,7 +66,7 @@ stacks() {
   for p in $(pgrep -f 'ahl.D broker'); do ours $p && kill -QUIT $p; done   # the broker's service manager: ART writes its threads to the logcat
 }
 ( for i in $(seq 1800); do [ -e $O/done ] && break; grep -aq 'TimeCheck timeout' $O/logcat.txt 2>/dev/null && { stacks "TimeCheck"; break; }; sleep 0.1; done ) & TC=$!
-export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
+export AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
 sh activity start-activity -W -n $PKG/.Main > $O/start.txt 2>&1

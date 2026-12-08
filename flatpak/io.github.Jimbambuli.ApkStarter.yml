@@ -1,6 +1,7 @@
-# APK Starter 0.9.9 (AOSP Host Layer, AHL) as a Flatpak: the assembled tree (bau) under /app/ahl. The broker runs in the app's sandbox,
-# every app in its own portal sub-sandbox (broker/box-flatpak.sh). Same app id as the earlier releases (update in place).
-# Built by flatpak/build.sh from a tree (TREE: art system broker java own webview bionic digitalis data device venus [starter], real files).
+# APK Starter 0.9.9 (AOSP Host Layer, AHL) as a Flatpak: the assembled tree (bau) under /app/ahl. The Android world and its
+# broker run in the app's sandbox (broker/device-world.sh), every app, native service and shell command in a portal
+# sub-sandbox of its own (broker/box.sh). Same app id as the earlier releases (update in place).
+# Built by flatpak/build.sh from a tree (TREE: broker own webview data device venus [starter], real files).
 # Command: apk-starter (broker/apk-starter with the tree /app/ahl); ahl-box: box.sh itself (tests).
 id: io.github.Jimbambuli.ApkStarter
 runtime: org.freedesktop.Platform
@@ -10,62 +11,27 @@ command: apk-starter
 cleanup: [/include, /lib/pkgconfig, /share/man, "*.a", "*.la"]
 finish-args:
   - --socket=wayland
-  # GPU (hwui/Skia, Chromium, Vulkan of apps); Mesa from the runtime's GL extension
+  # GPU: the render servers of the processes that draw (Venus); Mesa from the runtime's GL extension
   - --device=dri
-  - --socket=pulseaudio
   # the broker (ConnectivityService) and apps holding INTERNET; apps without it get --no-network
   - --share=network
-  # game controllers (EventHub in the broker only)
-  - --device=input
-  - --talk-name=org.freedesktop.Notifications
-  # the shared storage of the apps (/sdcard) has the desktop's folders as 0.9.5 had them (broker/box.sh link_xdg):
-  # Download read and written (MediaStore.Downloads saves there), Pictures, Music, Videos read only (galleries and
-  # players list them through MediaStore). Only MediaProvider and the storage provider of the file picker see them; an
-  # app sees its own directories and gets the rest through MediaStore and the file picker
-  - --filesystem=xdg-download
-  - --filesystem=xdg-pictures:ro
-  - --filesystem=xdg-music:ro
-  - --filesystem=xdg-videos:ro
-  # media sessions of the apps as players of the desktop
-  - --own-name=org.mpris.MediaPlayer2.io.github.Jimbambuli.ApkStarter.*
+  # the desktop's networks (ahl.HostNetwork)
   - --system-talk-name=org.freedesktop.NetworkManager
-  # Bluetooth (the broker, over D-Bus; no --allow=bluetooth: neither it nor the apps open Bluetooth sockets)
-  - --system-talk-name=org.bluez
-  # sensors (light, proximity, orientation); the position comes from the location portal
-  - --system-talk-name=net.hadess.SensorProxy
-  # fingerprint reader (Biometrics)
-  - --system-talk-name=net.reactivated.Fprint
-  # NFC (Nfc)
-  - --system-talk-name=org.neard
-  # telephony (Modem)
-  - --system-talk-name=org.freedesktop.ModemManager1
-  # the battery and the charger (Battery, Jobs), the time zone (TimeEvents), the session locked or asleep (Screen)
-  - --system-talk-name=org.freedesktop.UPower
-  - --system-talk-name=org.freedesktop.timedate1
-  - --system-talk-name=org.freedesktop.login1
 modules:
-  # bionic_translation (bionic/lib) links libbsd, which the runtime does not have
-  - name: libmd
-    sources: [{type: archive, url: 'https://libbsd.freedesktop.org/releases/libmd-1.1.0.tar.xz', sha256: 1bd6aa42275313af3141c7cf2e5b964e8b1fd488025caf2f971f43b00776b332}]
-  - name: libbsd
-    sources: [{type: archive, url: 'https://libbsd.freedesktop.org/releases/libbsd-0.12.2.tar.xz', sha256: b88cc9163d0c652aaf39a99991d974ddba1c3a9711db8f1b5838af2a14731014}]
   - name: tree
     buildsystem: simple
     build-commands:
-      - mkdir -p /app/ahl && cp -a art system broker java own webview bionic digitalis data /app/ahl/
-      # the device world of the device-ART path (components/device.sh, broker/device-world.sh): /app/ahl/device, read only
+      - mkdir -p /app/ahl && cp -a broker own webview data /app/ahl/
+      # the device world (components/device.sh, broker/device-world.sh): /app/ahl/device, read only
       - cp -a device /app/ahl/ && rm -r /app/ahl/device/test
       # the render server of its processes with the GPU (components/venus.sh, broker/box.sh hal)
       - cp -a venus /app/ahl/
       - if [ -d starter ]; then cp -a starter /app/ahl/; fi
-      # /system of every process: the system dir with Digitalis' fixed paths (lib64, bin, etc/ld.config.arm64.txt), as
-      # box.sh binds them; /apex: AOSP's CA store where conscrypt looks
-      - sh mkroot.sh /app/ahl
-      # the broker's FFmpeg/PulseAudio/PipeWire libraries against the runtime's libraries
-      - sh hostlibs.sh broker/flatpak-src /app/ahl/broker && rm -r /app/ahl/broker/flatpak-src /app/ahl/broker/test
+      # the desktop bridge's D-Bus library against the runtime's GIO
+      - sh hostlibs.sh broker/flatpak-src /app/ahl/broker && rm -r /app/ahl/broker/flatpak-src
       # the test apps of the tree (components/broker.sh from tests/apps, for the smoke parts and flatpak/devcase.sh) are not
-      # part of the product: of the broker's APKs only the desktop bridge's
-      - find /app/ahl/broker -maxdepth 1 -name '*.apk' ! -name desktop.apk -delete
+      # part of the product
+      - find /app/ahl/broker -maxdepth 1 -name '*.apk' -delete
       - install -Dm644 -t /app/share/metainfo io.github.Jimbambuli.ApkStarter.metainfo.xml
       - install -Dm644 -t /app/share/applications io.github.Jimbambuli.ApkStarter.desktop
       - install -Dm644 -t /app/share/icons/hicolor/scalable/apps io.github.Jimbambuli.ApkStarter.svg
@@ -73,7 +39,6 @@ modules:
       - install -Dm755 apk-starter.sh /app/bin/apk-starter
     sources:
       - {type: dir, path: tree}
-      - {type: file, path: src/mkroot.sh}
       - {type: file, path: src/hostlibs.sh}
       - {type: file, path: src/apk-starter.sh}
       - {type: file, path: src/ahl-box.sh}

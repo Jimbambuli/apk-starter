@@ -5,5 +5,5 @@ order=100
 files="mdnsfake.py net2.sh netsrv.py nmfake.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-net2     # several networks in a namespace of its own: a socket, lookup, connection or process on one
-  if guard $O env bash $TREE/broker/net2.sh $TREE $O > $O.txt 2>&1; then echo "net2     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "net2     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed net2; fi
+  open_part net2 || if guard $O env bash $TREE/broker/net2.sh $TREE $O > $O.txt 2>&1; then echo "net2     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "net2     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed net2; fi
 }

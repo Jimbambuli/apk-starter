@@ -12,7 +12,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The log of each app as a file of the desktop (AHL_LOG/PACKAGE.log, Zygote.log) on the device-ART path. There an app
+ * The log of each app as a file of the desktop (AHL_LOG/PACKAGE.log, D.logFile). An app
  * logs to logd as on a device (RuntimeInit sends System.out and System.err there, too); one logcat of the world follows
  * the app buffers (`-v threadtime`), and each line of an app process goes to the file of its package. The process is
  * told by its pid, as ahl.SystemZygote forked it or ActivityManagerService has it (getRunningAppProcesses): logd knows a writer by its credentials,
@@ -63,7 +63,7 @@ final class AppLogs {
                 if (pkg.isEmpty()) continue;
                 OutputStream o = files.get(pkg);
                 try {
-                    if (o == null) files.put(pkg, o = new FileOutputStream(Zygote.log(pkg), true));
+                    if (o == null) files.put(pkg, o = new FileOutputStream(D.logFile(pkg), true));
                     o.write((l + "\n").getBytes(StandardCharsets.UTF_8));
                     o.flush();
                 } catch (IOException e) {

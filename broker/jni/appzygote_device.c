@@ -2,8 +2,8 @@
 // AHL draft 7.2 §3, §4: one unchanged AOSP zygote per app in the app's sandbox). The sandbox has no capabilities and maps
 // only the app's uid; AOSP's zygote runs as root on a device and specializes a child with calls such a sandbox refuses
 // (com_android_internal_os_Zygote.cpp: UnmountStorageOnInit, SpecializeCommon). Each refused call below is a change the
-// sandbox already made or one without an object here, so it reports success without effect (named deviation, as libahluid
-// and libahl_d_prio for the host and the broker):
+// sandbox already made or one without an object here, so it reports success without effect (named deviation, as
+// libahl_d_prio for the broker):
 //   unshare(CLONE_NEWNS)            the sandbox is a mount namespace of the app already
 //   mount("/", MS_REC|MS_SLAVE)     propagation of that namespace (the sandbox's choice)
 //   prctl(PR_CAPBSET_DROP, cap)     a capability not in the bounding set (nothing to drop), or with no_new_privs set
@@ -31,7 +31,7 @@
 // zygote and its children (Build.VERSION, preloaded in the zygote: before its <clinit>); the property area stays the world's.
 // Inside a Flatpak (box.sh appzygote in a portal sub-sandbox, AHL draft 7.2 §18) two more views, set by the sandbox:
 //   AHL_UID     the portal maps no uid, every process has the user's: getuid()/geteuid()/getgid()/getegid() report the app's
-//               uid (as libahluid), and a peer inside the sandbox (SO_PEERCRED pid != 0) has the app's credentials, so that
+//               uid, and a peer inside the sandbox (SO_PEERCRED pid != 0) has the app's credentials, so that
 //               ZygoteConnection refuses the app's own processes as on a device (the user's uid may be 1000, the system's)
 //   AHL_WORLD   the device world's real directory (/app/ahl/device): its paths are symlinks there, so readlink() of a
 //               descriptor under /proc/self/fd/ gives the path below it as on a device (/system/..., /apex/...); the

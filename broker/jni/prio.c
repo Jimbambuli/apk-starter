@@ -115,5 +115,5 @@ static int32_t raise_self(pid_t tid, int32_t prio) {
 }
 __attribute__((constructor)) static void init(void) {
     ahl_set_raise(raise_self);
-    unsetenv("LD_PRELOAD");   /* the broker's, not for what it starts (an app's zygote gets libahluid.so) */
+    unsetenv("LD_PRELOAD");   /* this process's own, not for what it starts */
 }

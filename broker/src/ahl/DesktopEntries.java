@@ -19,10 +19,10 @@ import java.util.Locale;
  * (256x256 PNG drawn from the app's icon, adaptive icons with their mask), removed on uninstall. DATA is
  * AHL_DESKTOP_DATA (the desktop's XDG_DATA_HOME, bound into the broker's sandbox by box.sh); without it nothing is
  * written. The entry starts the app with the command line (AHL_CLI, else apk-starter on PATH): "start PACKAGE".
- * StartupWMClass is the window layer's xdg_toplevel app_id (the package, in a Flatpak PREFIX + package), so the desktop groups the windows with it.
+ * StartupWMClass is the xdg_toplevel app_id of the app's windows (the package, in a Flatpak PREFIX + package), so the desktop groups the windows with it.
  * MimeType: the link schemes its activities take (VIEW + BROWSABLE, exported); the link comes with %u. In a Flatpak
  * (AHL_DESKTOP_DATA=portal) the DynamicLauncher portal asks the user and writes the entry. The user can have none (AppConfig "menu").
- * Name follows the desktop's language (Am.desktopLocales): Name from the app's default resources, Name[ll] from the first desktop language's.
+ * Name follows the desktop's language (desktopLocale): Name from the app's default resources, Name[ll] from the first desktop language's.
  */
 final class DesktopEntries {
     static final String PREFIX = "io.github.Jimbambuli.ApkStarter.";
@@ -41,16 +41,7 @@ final class DesktopEntries {
     /** A value on one line (the spec's escapes for newline and backslash). */
     static String value(CharSequence s) { return s.toString().replace("\\", "\\\\").replace("\n", " ").replace("\r", " ").strip(); }
 
-    /** host-ART path: a package of the broker's own package manager */
-    static void installed(Pm.Pkg k) {
-        java.util.List<android.content.IntentFilter> f = new java.util.ArrayList<>();
-        for (android.content.pm.PackageParser.Activity a : k.p.activities) if (a.info.exported) f.addAll(a.intents);
-        Context sys;
-        try { sys = D.systemContext(); }
-        catch (Throwable e) { D.log("broker: desktop entry of " + k.name + " not written: " + e); return; }
-        installed(k.name, sys, f);
-    }
-    /** device-ART path: a package of the unchanged PackageManager (PackageManagerInternal.getPackage: its parsed activities) */
+    /** A package of the PackageManager (PackageManagerInternal.getPackage: its parsed activities). */
     static void installed(String pkg, Context sys) {
         com.android.server.pm.pkg.AndroidPackage p = com.android.server.LocalServices.getService(android.content.pm.PackageManagerInternal.class).getPackage(pkg);
         if (p == null) return;
@@ -122,27 +113,6 @@ final class DesktopEntries {
         Files.write(t.toPath(), e.toString().getBytes(StandardCharsets.UTF_8));
         Files.move(t.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         D.log("broker: desktop entry " + f + " (" + value(name) + (local != null ? " / " + value(local) : "") + ")");
-    }
-
-    /** The key of the entry of shortcut id of pkg: PACKAGE.shortcut.ID, the id hex-coded unless it has only the
-     *  characters of a desktop file id */
-    static String shortcutKey(String pkg, String id) {
-        if (id.matches("[A-Za-z0-9_-]+")) return pkg + ".shortcut." + id;
-        StringBuilder h = new StringBuilder("x");
-        for (byte b : id.getBytes(StandardCharsets.UTF_8)) h.append(String.format("%02x", b & 0xff));
-        return pkg + ".shortcut." + h;
-    }
-    /** A shortcut the launcher pinned (ahl.Shortcuts): an entry that starts it (`shortcut PACKAGE ID`), with its label (the
-     *  short label, in the desktop's language as the app resolved it) and icon (null: the app's) */
-    static void shortcut(String pkg, String id, CharSequence label, Drawable icon) {
-        File data = data();
-        if (data == null && !PORTAL) return;
-        try {
-            Drawable d = icon != null ? icon : D.systemContext().getPackageManager().getApplicationIcon(pkg);
-            write(data, shortcutKey(pkg, id), pkg, label, null, null, d, "shortcut " + quote(pkg) + " " + quote(id), "");
-        } catch (Throwable e) {
-            D.log("broker: desktop entry of shortcut " + pkg + "/" + id + " not written: " + (e.getCause() != null ? e.getCause() : e));
-        }
     }
 
     static String name(CharSequence local, CharSequence name) { return value(local != null ? local : name); }
@@ -251,10 +221,21 @@ final class DesktopEntries {
         return ai.nonLocalizedLabel != null ? ai.nonLocalizedLabel : pkg;
     }
 
-    /** The desktop's first language (Am.desktopLocales), null for C/POSIX. */
+    /** The desktop's first language (LANGUAGE's first entry where LC_ALL, LC_MESSAGES or LANG name a locale, else that
+     *  locale), null for C/POSIX. */
     static Locale desktopLocale() {
-        return Am.posixTag(System.getenv("LC_ALL")) == null && Am.posixTag(System.getenv("LC_MESSAGES")) == null
-                && Am.posixTag(System.getenv("LANG")) == null ? null : Am.desktopLocales().get(0);
+        String base = null;
+        for (String n : new String[] {"LC_ALL", "LC_MESSAGES", "LANG"}) { String e = System.getenv(n); if (e != null && !e.isEmpty()) { base = posixTag(e); break; } }
+        if (base == null) return null;
+        String lang = System.getenv("LANGUAGE");
+        if (lang != null) for (String l : lang.split(":")) { String t = posixTag(l); if (t != null) return Locale.forLanguageTag(t); }
+        return Locale.forLanguageTag(base);
+    }
+    private static String posixTag(String v) {
+        if (v == null) return null;
+        v = v.replaceAll("[.@].*", "");
+        if (v.isEmpty() || v.equals("C") || v.equals("POSIX")) return null;
+        return v.replace('_', '-');
     }
 
     static void removed(String pkg) {

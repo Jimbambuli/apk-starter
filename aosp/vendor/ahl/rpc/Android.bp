@@ -1,22 +1,10 @@
-// Loader of the broker and app processes: AndroidRuntime start as in libahl_a3_rt (loader/) + RPC binder (libbinder RpcSession/RpcServer
-// over a Unix socket) handed to Java as ordinary android.os.IBinder. No own libbinder copy: RpcSession/RpcServer and
-// javaObjectForIBinder come from the host libandroid_runtime (export list patch, aosp-patches/).
-cc_library_host_shared {
-    name: "libahl_d_rt",
-    srcs: ["RpcLoader.cpp"],
-    cflags: ["-Wno-unused-parameter"],
-    header_libs: ["libbase_headers", "libbinder_headers"],
-    shared_libs: ["libandroid_runtime"],
-    static_libs: ["libbase", "libcutils", "libinput", "libui-types", "libutils"],
-    stl: "libc++_static",
-}
-
-// The same natives for the broker as a process of the device build (bionic, app_process64; the device-ART path,
-// components/device.sh), where AndroidRuntime is started by app_process and libandroid_runtime is the device's
+// The broker's natives as a process of the device build (bionic, app_process64; components/device.sh): RPC binder
+// (libbinder RpcSession/RpcServer over a Unix socket) handed to Java as ordinary android.os.IBinder, on the device's
+// libandroid_runtime and libbinder.
 cc_library_shared {
     name: "libahl_d_rt_device",
     stem: "libahl_d_rt",
     srcs: ["RpcLoader.cpp"],
-    cflags: ["-Wno-unused-parameter", "-DAHL_DEVICE"],
+    cflags: ["-Wno-unused-parameter"],
     shared_libs: ["libandroid_runtime", "libbase", "libbinder", "libcutils", "liblog", "libutils"],
 }

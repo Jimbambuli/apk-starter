@@ -2,7 +2,7 @@
 // socket of the app's uid: /run/ahl/broker.sock -> /proc/self/fd/5 in its sandbox) and, for an app's zygote, its control
 // connection to CTL on fd 6 (-: neither, a tool). CMD dies with the broker thread that started it (as apps with system_server; bwrap's
 // --die-with-parent does not reach this outer process).
-// spawn SOCK|- CTL|- --retry CMD... : (box-flatpak.sh) CMD is a flatpak-spawn whose sandbox says on fd 200 that it began; one that
+// spawn SOCK|- CTL|- --retry CMD... : (box.sh in a Flatpak) CMD is a flatpak-spawn whose sandbox says on fd 200 that it began; one that
 // fails before that is tried again: `flatpak run` can fail while other instances are being set up ("Extension
 // org.freedesktop.Platform.GL.default has invalid merge-dirs", flatpak 1.16.6), and the portal only passes the failure on.
 // fd 200 is a socket whose other end only this process holds: the sandbox reads EOF on it once this process is gone (a HAL's

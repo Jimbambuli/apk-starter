@@ -5,7 +5,7 @@ order=390
 files="appdrive.py gui.sh notifyd.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-web      # WebView: provider, isolated renderer process, GPU draw functor, input (local page)
-  if guard $O env AHL_WEBVIEW=1 AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/web.apk io.github.jimbambuli.ahl.web 10124 "" \
+  open_part web || if guard $O env AHL_WEBVIEW=1 AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/web.apk io.github.jimbambuli.ahl.web 10124 "" \
       "waitlog:WEB TARGET link" "color:e0f2f1=20" "tap:WEB TARGET search (\d+) (\d+)=>FOCUS INPUT" wait:1 "type:abc=>INPUT abc" \
       "scroll:5=>WEB scroll" "scroll:-10" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>CLICK link" > $O.txt 2>&1 \
       && grep -q "broker: isolated process com.android.webview:sandboxed_process0" $O/broker.log \

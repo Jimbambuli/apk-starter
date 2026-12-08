@@ -1,17 +1,3 @@
-// The broker's input reader (system_server's InputReader side of InputManagerService): AOSP's EventHub and InputReader
-// with all mappers, unchanged (shared library libinputreader_ahl_host, frameworks-native-0004). InputBridge.cpp is the reader's policy
-// and listener (NativeInputManager's role): device changes and key/motion events go to ahl.Input over JNI.
-cc_library_host_shared {
-    name: "libahl_input",
-    srcs: ["Capability.cpp", "InputBridge.cpp"],
-    // libbinder as libinput.so has it (KeyCharacterMap::writeToParcel grows the Parcel there: one allocator for both)
-    shared_libs: ["libinputreader_ahl_host", "libbase", "libbinder", "libcap", "libcutils", "libinput", "liblog", "libutils"],
-    header_libs: ["jni_headers"],
-    include_dirs: ["bionic/libc/kernel/android/uapi/", "bionic/libc/kernel/uapi"],
-    cflags: ["-D__ANDROID_HOST__", "-DANDROID_UTILS_REF_BASE_DISABLE_IMPLICIT_CONSTRUCTION", "-Wall", "-Wno-unused-parameter"],
-    compile_multilib: "64",
-}
-
 // The device build's InputReader reads from AHL's Wayland bridge instead of /dev/input (AHL draft §9): InputManager.cpp loads
 // this library by ro.input.event_hub_library (frameworks-native-0013).
 cc_library_shared {
