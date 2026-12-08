@@ -7,7 +7,7 @@
 #    ART Service asks artd, the lazy native service, which the broker starts on the first lookup as init would
 #    (interface aidl artd), and artd runs the device build's dex2oat on the APK;
 #  - their code lies next to the APK, /data/app/~~X/PKG-Y/oat/x86_64/base.odex and base.vdex, and ART Service reports
-#    it (cmd package art get-dexopt-status: the filter speed-profile, or verify for an APK without a profile, reason install);
+#    it (cmd package art dump: the filter speed-profile, or verify for an APK without a profile, reason install);
 #  - both start through the unchanged ActivityManagerService; the time ActivityTaskManager reports for each ("Displayed",
 #    am start -W TotalTime) is written to OUTDIR/times.txt (no limit: AHL draft 7.2 §2.3, start time is orientation);
 #  - the broker's system server code is the device build's (/system/framework/oat, /apex/.../javalib/oat or
@@ -45,11 +45,12 @@ for a in hello work; do
   p=${PK[$a]}; t0=$(date +%s%N)
   sh package install -S $(stat -c %s $B/$a.apk) < $B/$a.apk > $O/install-$a.txt 2>&1
   echo "$a install $(( ($(date +%s%N) - t0) / 1000000 )) ms" >> $O/times.txt
-  sh package art get-dexopt-status $p > $O/status-$a.txt 2>&1
+  sh package art dump $p > $O/status-$a.txt 2>&1
   find $AHL_REG -path "*/$p-*/oat/*" -type f -printf '%P %s\n' 2>/dev/null | sort > $O/oat-$a.txt
   sh activity start-activity -W -n $p/.Main > $O/start-$a.txt 2>&1
   sed -n 's/^TotalTime: /'$a' TotalTime /p' $O/start-$a.txt >> $O/times.txt
   sleep 2; maps $a
+  sh activity force-stop $p > /dev/null 2>&1   # one app at a time
 done
 grep -a 'ActivityTaskManager: Displayed' $O/logcat.txt | sed 's/.*Displayed //' >> $O/times.txt
 sh package list packages > $O/packages.txt 2>&1

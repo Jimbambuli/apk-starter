@@ -93,8 +93,8 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     [ -n "$VS" ] && hb+=(--bind $VS/vtest /dev/socket/venus)
-    for e in "${ie[@]}"; do hb+=(--setenv "${e%%=*}" "${e#*=}"); done
-    exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
+    se=(); for e in "${ie[@]}"; do se+=(--setenv "${e%%=*}" "${e#*=}"); done
+    exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "${se[@]}" "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --no-network --forward-fd=200)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
