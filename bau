@@ -8,7 +8,7 @@
 #   --cts: selected CTS packages (data/cts.txt: built in the AOSP tree, their media files from dl.google.com, not part of the result) against the known failures (data/cts-exceptions.txt)
 #   smoke tests (x86_64): the device-ART path (device) and its world's HALs (devhal: on lookup, the audio HAL as a glibc process), sound there (devaudio: audioserver and AudioService unchanged, an app's own PipeWire node), media there (media2: AOSP's media services and software codecs unchanged, a file decoded in an app's process), compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   the NDK, native methods and services against the known gaps (ndk), a native app (native), system services (sys: network, audio, background work), several networks (net2), a VPN of the host (vpn), media (codecs, extractor, muxer, video on a SurfaceView),
-#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), Surfaces and layers between processes (surf), windows on the desktop (win), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), system broadcasts (events), Bluetooth (bt), isolated processes (iso), isolation between apps (isoapp), no rights from a pid equal to the broker's (pid), identity of an app's processes (id), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
+#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), Surfaces and layers between processes (surf), windows on the desktop (win), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), system broadcasts (events), Bluetooth (bt), isolated processes (iso), isolation between apps (isoapp), no rights from a pid equal to the broker's (pid), identity of an app's processes (id), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web; on the device-ART path: webview), runtime
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall), what the starter app
 #   may and the command line of 0.9.5 (starter), whose APKs are verified when (sign), MediaStore and what apps see of each other's files (files), contacts and calendar (pim), an app's accessibility service (a11y),
 #   autofill and Credential Manager (af)
@@ -284,7 +284,7 @@ open_part() { local r; r=$(awk -v p=$1 '$1 == p {$1 = ""; print substr($0, 2)}' 
 # The assignment balances the durations of 7.12. (id/full3, s2fork/full1; longest part files 408 s, sum 1780 s): 594/594/592 s.
 declare -A PG=()
 for p in files dev starter events perm net2 surf smoke web app arm64; do PG[$p]=1; done
-for p in win native pid sys texture iso hw isoapp gl a11y devhal sysserv sysnet devaudio media2; do PG[$p]=2; done
+for p in win native pid sys texture iso hw isoapp gl a11y devhal sysserv sysnet devaudio media2 webview; do PG[$p]=2; done
 PG[input]=0   # after the groups: its uinput devices are visible to every broker's EventHub
 for p in camera modules pim ndk share bt media af sign pkg id gpu cast broker vpn; do PG[$p]=3; done
 mine() {
@@ -437,6 +437,10 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   if mine media2; then
   T0=$(date +%s); O=$LOGD/smoke-media2   # media on the device-ART path: mediaextractor, mediaserver, media.swcodec unchanged, a file decoded and played in an app's process
   if guard $O env bash $TREE/broker/media2.sh $TREE $O > $O.txt 2>&1; then echo "media2   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "media2   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed media2; fi
+  fi
+  if mine webview; then
+  T0=$(date +%s); O=$LOGD/smoke-webview   # a WebView on the device-ART path: AOSP's provider and WebViewUpdateService, a local page loaded and drawn, its renderer an isolated process of the app
+  if guard $O env bash $TREE/broker/webview.sh $TREE $O > $O.txt 2>&1; then echo "webview  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "webview  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed webview; fi
   fi
   if mine pid; then
   T0=$(date +%s); O=$LOGD/smoke-pid      # a process of an app with the broker's pid in the app's pid namespace gets no rights from it
