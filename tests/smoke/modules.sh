@@ -64,7 +64,7 @@ life() {
   chk "stop: AOSP's shutdown (ShutdownThread, sys.powerctl as init's), nothing killed" "grep -q 'stop rc 0' $O/stop.txt && grep -q 'sys.powerctl=shutdown' $O/device1.log && ! grep -q 'killed' $O/stop.txt"
   chk "... the entry stays" "grep -q 'entry after stop' $O/out.txt"
   chk "the next start is a boot: BOOT_COMPLETED for the package started before" "[ \$(grep -c 'manifest $P android.intent.action.BOOT_COMPLETED' $A) = 1 ]"
-  chk "... not for a package never started (stopped)" "! grep -q 'BOOT_COMPLETED' $A2"
+  chk "... not for a package never started (stopped)" "[ \$(grep -c '^Success' $O/install.txt) = 2 ] && ! grep -q 'BOOT_COMPLETED' $A2"
   chk "... LOCKED_BOOT_COMPLETED only for direct boot aware receivers" "! grep -q 'LOCKED_BOOT_COMPLETED' $A"
   chk "the persisted job comes back (JobStore) and runs, the broker kept by it" "grep -q 'MOD job ran 7 ä' $A && grep -q 'job ran, broker runs' $O/out.txt"
   chk "alarms fire on the kernel's timers without the wake-up, the broker kept by them" "grep -q 'MOD alarm fired null' $A && grep -q 'alarm fired, broker runs' $O/out.txt && grep -q 'wake-up alarm clocks refused' $O/broker2.log"
