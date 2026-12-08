@@ -1,0 +1,11 @@
+# smoke part starter: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=1
+order=420
+files="appdrive.py notifyd.py pkg.sh portalfake.py startertest.sh"
+# what the starter app and the command line need: links, settings of an app, its data, usage, ends, recordings, questions
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-starter
+  open_part starter || if guard $O env AHL_STARTER_APK=$TREE/broker/ststarter.apk AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/startertest.sh > $O.txt 2>&1
+  then echo "starter  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "starter  FAILED ($O.txt)"; cat $O.txt; failed starter; fi
+}

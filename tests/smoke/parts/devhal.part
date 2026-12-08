@@ -1,0 +1,9 @@
+# smoke part devhal: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=2
+order=250
+files="devhal.sh"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-devhal   # the device world's HALs on the device-ART path: started on lookup, the audio HAL as a glibc process
+  if guard $O env bash $TREE/broker/devhal.sh $TREE $O > $O.txt 2>&1; then echo "devhal   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "devhal   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed devhal; fi
+}

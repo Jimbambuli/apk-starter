@@ -68,7 +68,7 @@ chk "no dexopt failed" "! grep -aqE 'ArtService: (Unexpected package-level excep
 chk "the broker runs the device build's system server code" "grep -q '^broker [0-9]*: .*/oat/x86_64/services.odex$' $O/maps-broker.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
-kill -KILL -- -$BW 2>/dev/null; sleep 1
+kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done   # up to 10 s: under load a killed process takes a while to end (A1-1)
 chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
 mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 cat $O/times.txt; cat $O/summary.txt; exit $ok

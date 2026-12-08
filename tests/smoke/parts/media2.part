@@ -1,0 +1,9 @@
+# smoke part media2: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=2
+order=290
+files="media2.sh"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-media2   # media on the device-ART path: mediaextractor, mediaserver, media.swcodec unchanged, a file decoded and played in an app's process
+  if guard $O env bash $TREE/broker/media2.sh $TREE $O > $O.txt 2>&1; then echo "media2   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "media2   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed media2; fi
+}
