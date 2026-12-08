@@ -133,7 +133,10 @@ final class SystemZygote {
             // directories, apk_tmp_file, and seInfo names those domains): its sandbox shows /data/app read only
             final boolean staged = ai.seInfo != null && (ai.seInfo.startsWith("platform") || ai.seInfo.contains(":privapp"));
             AppZygote z = LAUNCHER.submit(() -> AppZygote.of(p, u, code, n, staged)).get();
-            if (child != null) Broker.serveAt(z.isolated + "/" + uid, uid, u);   // the isolated process' way to the broker
+            // an isolated process' way to the broker, a socket of its isolated uid: a renderer of the WebView zygote, and an
+            // isolated service of the app itself (android:isolatedProcess, started through the zygote's main socket); the
+            // broker knows it by the socket as that uid, as a device knows it by its uid (libahl_d_appzygote isolate())
+            if (android.os.Process.isIsolated(uid)) Broker.serveAt(z.isolated + "/" + uid, uid, u);
             // the request as ActivityManagerService made it, without what the app's sandbox does instead: the shared storage
             // (MountEmulatedStorage bind-mounts /mnt/user/N; box.sh gives the app its storage view)
             List<String> fwd = new ArrayList<>();
