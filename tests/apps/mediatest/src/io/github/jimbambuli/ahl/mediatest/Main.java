@@ -55,7 +55,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override public void surfaceDestroyed(SurfaceHolder h) { log("surface destroyed"); }
 
     void run() {
-        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "noeos", "broken", "surface", "player", "avplayer", "perf"};
+        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "noeos", "broken", "surface", "player", "http", "avplayer", "recorder", "perf"};
         for (String s : steps) {
             try {
                 switch (s) {
@@ -85,7 +85,9 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                         surfaceDecode("c2.android.vp9.decoder", DIR + "quad.webm", false);
                         break;
                     case "player": waitSurface(); player(DIR + "quad.mp4"); break;   // without a Surface: sound only
+                    case "http": http(); break;
                     case "avplayer": waitSurface(); avplayer(DIR + "tone2.mp4"); break;
+                    case "recorder": recorder(DIR + "rec.mp4"); break;
                     case "perf": if (waitSurface()) { log("perf start"); perf(); } break;
                 }
             } catch (Throwable e) { log(s + " FAILED " + e); e.printStackTrace(); }
@@ -562,6 +564,56 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         boolean ok = done.await(20, TimeUnit.SECONDS);
         log("player completed " + ok + " position " + mp.getCurrentPosition() + " size-event " + size[0] + "x" + size[1]);
         mp.release(); ht.quitSafely();
+    }
+
+    // ---- MediaPlayer from an http source: mediaserver reads through the app's IMediaHTTPService and IMediaHTTPConnection
+    // (the smoke test serves the app's files on the port in the file "http-port") ----
+    void http() throws Exception {
+        String port = new String(java.nio.file.Files.readAllBytes(new File(DIR + "http-port").toPath())).trim();
+        MediaPlayer mp = new MediaPlayer();
+        CountDownLatch done = new CountDownLatch(1);
+        mp.setOnCompletionListener(p -> done.countDown());
+        mp.setOnErrorListener((p, what, extra) -> { log("http error " + what + " " + extra); done.countDown(); return true; });
+        mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build());
+        mp.setDataSource("http://127.0.0.1:" + port + "/quad.mp4");
+        mp.prepare();
+        log("http prepared duration " + mp.getDuration() + " video " + mp.getVideoWidth() + "x" + mp.getVideoHeight());
+        mp.start();
+        boolean ok = done.await(20, TimeUnit.SECONDS);
+        log("http completed " + ok + " position " + mp.getCurrentPosition());
+        mp.release();
+    }
+
+    // ---- MediaRecorder (in mediaserver) from a Surface the app draws, its events back to the app (IMediaRecorderClient):
+    // the maximal duration ends the recording ----
+    void recorder(String dst) throws Exception {
+        new File(dst).delete();
+        android.media.MediaRecorder r = new android.media.MediaRecorder(this);
+        CountDownLatch max = new CountDownLatch(1);
+        r.setOnInfoListener((mr, what, extra) -> { log("recorder info " + what); if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) max.countDown(); });
+        r.setOnErrorListener((mr, what, extra) -> log("recorder error " + what + " " + extra));
+        r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE);
+        r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+        r.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264);
+        r.setVideoSize(320, 240); r.setVideoFrameRate(30); r.setVideoEncodingBitRate(1000000);
+        r.setMaxDuration(2000);
+        r.setOutputFile(dst);
+        r.prepare();
+        Surface in = r.getSurface();
+        r.start();
+        int frames = 0;
+        android.graphics.Paint paint = new android.graphics.Paint();
+        int[] col = {0xffff0000, 0xff00ff00, 0xff0000ff};
+        for (long end = SystemClock.elapsedRealtime() + 5000; max.getCount() > 0 && SystemClock.elapsedRealtime() < end; frames++) {
+            android.graphics.Canvas c = in.lockCanvas(null);
+            c.drawColor(col[frames / 10 % 3]);
+            in.unlockCanvasAndPost(c);
+            SystemClock.sleep(33);
+        }
+        boolean reached = max.getCount() == 0;
+        try { r.stop(); } catch (RuntimeException e) { log("recorder stop " + e); }
+        r.release();
+        log("recorder max duration reached " + reached + " frames drawn " + frames + " bytes " + new File(dst).length());
     }
 
     // ---- MediaCodec video (Surface) + MediaCodec audio (AudioTrack), clocked by the audio as ExoPlayer does ----

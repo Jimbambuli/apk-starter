@@ -14,7 +14,9 @@
 #    pool is then the Surface's (BUFFERQUEUE or IGBA: the helper writes the frame on the GPU into the buffer the consumer
 #    gets, no copy by the CPU); the screenshot of the test session shows the quadrants' colours in their places; the time per
 #    frame at 1080p on the Surface (c2.ahl against c2.android);
-#  - MediaPlayer on the SurfaceView (520 Hz) and a MediaCodec + AudioTrack player (780 Hz): both heard in the null sink.
+#  - MediaPlayer on the SurfaceView (520 Hz) and a MediaCodec + AudioTrack player (780 Hz): both heard in the null sink;
+#    MediaPlayer from an http source (an http server of the machine), MediaRecorder from a Surface the app draws: the proxies
+#    of mediaserver's calls into the app over the RPC binder (frameworks-av-0003, -0004).
 # usage: media.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 . $(dirname $0)/world.sh; world_init "$1" "$2" desktop -- "$@"
 P=io.github.jimbambuli.ahl.mediatest
@@ -37,6 +39,9 @@ $F -i $M/quad.mp4 -c:v copy -c:a copy -f mpegts $O/a.ts
 mkdir -p $M/broken; python3 -I $B/mediabroken.py $M/broken $M/quad.mp4 $M/quad.webm $O/a.ogg $O/a.mp3 $O/a.flac $O/a.wav $O/a.aac $O/a.ts
 ref() { ffmpeg -hide_banner -loglevel error -noautorotate -i $1 -map 0:v:0 -fps_mode passthrough -f rawvideo -pix_fmt yuv420p - | sha256sum | cut -c1-64; }
 REF_AVC=$(ref $M/quad.mp4) REF_VP9=$(ref $M/quad.webm)
+# an http server of the machine for MediaPlayer's http source (the app has INTERNET: the machine's network)
+HP=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'); echo $HP > $M/http-port
+python3 -I -m http.server --bind 127.0.0.1 --directory $M $HP > $O/http.log 2>&1 & HS=$!
 parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=$!
 start main $P/.Main
 AL=$WL/$P.log
@@ -44,7 +49,7 @@ AL=$WL/$P.log
 waitfor 'MEDIA surface c2[^ ]* holding the last frame' 240 && sleep 0.5
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1; touch $M/shot-done
 waitfor 'MEDIA done' 300
-kill $REC; wait $REC 2>/dev/null
+kill $REC $HS; wait $REC $HS 2>/dev/null
 cp $AL $O/app.log; mkdir -p $O/files; cp $M/*.mp4 $M/*.bin $O/files/ 2>/dev/null; rm -f $O/files/perf-*
 world_stop
 M=$O/files; AL=$O/app.log
@@ -54,6 +59,7 @@ probe() { ffprobe -v error -count_frames -show_entries stream=codec_name,nb_read
   echo "REMUX $(probe $M/remux.mp4) sha $(ref $M/remux.mp4)"
   echo "ROT $(ffprobe -v error -show_entries stream_side_data=rotation -of csv=p=0 $M/remux.mp4 2>&1)"
   echo "ENC $(probe $M/enc.mp4)"
+  echo "REC $(probe $M/rec.mp4)"
   for k in sw hevc-sw; do [ -f $M/in-$k.mp4 ] && echo "IN $k $(probe $M/in-$k.mp4) colors $(for t in 4 14 24; do ffmpeg -v error -i $M/in-$k.mp4 -vf "select=eq(n\,$t)" -frames:v 1 -f rawvideo -pix_fmt rgb24 - | python3 -I -c "
 import sys; d = sys.stdin.buffer.read(); o = (120 * 320 + 160) * 3; print(''.join('1' if v > 128 else '0' for v in d[o:o + 3]), end=' ')"; done)"; done
   # luma against the pictures that went in, of every one of the first five
@@ -102,6 +108,8 @@ chk "on the SurfaceView: $AVC, c2.android.avc.decoder and the VP9 decoders rende
 [[ $AVC = c2.ahl.* ]] && chk "... the hardware decoder's output pool is the Surface's (no CPU copy: the helper writes into the consumer's buffer)" "grep -qE 'ahl-c2-decoder.*output pool [0-9]+: allocator [0-9]+ \((bufferqueue|igba)\)' $L"
 chk "the screenshot shows the quadrants red, green, blue in their places" "grep -qE 'SHOT red=[0-9]{4,}@.* green=[0-9]{4,}@.* blue=[0-9]{4,}@.* places ok' $O/check.txt"
 chk "MediaPlayer plays the file on the SurfaceView to its end" "grep -q 'MEDIA player completed true' $AL"
+chk "MediaPlayer plays an http source to its end: mediaserver reads through the app's IMediaHTTPService and IMediaHTTPConnection (frameworks-av-0004)" "grep -q 'MEDIA http prepared duration 3[0-9][0-9][0-9] video 640x480' $AL && grep -q 'MEDIA http completed true' $AL && grep -q 'GET /quad.mp4' $O/http.log"
+chk "MediaRecorder records the app's Surface (H.264 in MP4); its maximal duration comes back to the app (IMediaRecorderClient, frameworks-av-0004)" "grep -q 'MEDIA recorder max duration reached true' $AL && grep -qE 'REC h264,[1-9][0-9]' $O/files.txt"
 chk "the MediaCodec + AudioTrack player shows the video by the audio clock" "grep -q 'MEDIA avplayer shown [5-9][0-9] ' $AL"
 chk "both are heard in the private PipeWire's sink: 520 Hz, then 780 Hz" "grep -q 'OUT .*520Hz.*780Hz' $O/check.txt"
 grep -oE 'MEDIA perf c2.*' $AL | awk '{ for (i = 1; i <= NF; i++) if ($i == "frames") f = $(i + 1); else if ($i == "wall") w = $(i + 1)
