@@ -168,7 +168,7 @@ am "" teltoken; has 8 'tel token = ' $L; c sms +41790000009 "Code $(grep -o 'tel
 am 2 telsend,telcall,telaction,telwatch,telrecv; has 8 'done telrecv' $L2
 am "" telussd,telpin; has 8 'ussd ok' $L
 am "" telcall,teldial,telaction,telincall; has 8 'done telincall' $L; has 8 'tel:.41791111111' $D/portal.log; has 8 'Call Start' $F; c far hangup
-mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 5 'received' $L; mark $L; c sms Absender "Ελλάδα 😀 $(printf 'ж%.0s' $(seq 80))"; more 5 'received' $L
+mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 20 'received' $L; mark $L; c sms Absender "Ελλάδα 😀 $(printf 'ж%.0s' $(seq 80))"; more 20 'received' $L   # two parts each: under load later than 5 s (stab2 L1-2)
 am "" kill; am 2 kill; sleep 2; mark $L; c sms +41790000009 nachher; more 10 'received io.github.jimbambuli.ahl.dev pid .*nachher' $L; sleep 1; echo "stays $(grep -c 'phone: no users' $BL)"
 c modem State 2; c modem UnlockRequired 2; sleep 0.5; mark $L; am "" telstate; more 8 'tel sim =' $L; [ -d $D/autostart ] && has 12 Exec $D/autostart/io.github.Jimbambuli.ApkStarter.desktop
 IN
