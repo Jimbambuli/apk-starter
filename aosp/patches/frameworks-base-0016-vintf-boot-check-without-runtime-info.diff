@@ -11,7 +11,7 @@ diff --git a/core/jni/android_os_VintfObject.cpp b/core/jni/android_os_VintfObje
              VintfObject::Builder()
                      .build()
 -                    ->checkCompatibility(&error, ENABLE_ALL_CHECKS.disableAvb().disableKernel());
-+                    ->checkCompatibility(&error, DISABLE_RUNTIME_INFO);
++                    ->checkCompatibility(&error, ENABLE_ALL_CHECKS.disableAvb().disableKernel().disableRuntimeInfo());
      if (status)
          LOG(WARNING) << "VintfObject.verifyBuildAtBoot() returns " << status << ": " << error;
      return status;
