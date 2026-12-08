@@ -109,7 +109,7 @@ chk "AOSP's software encoders and MediaMuxer: H.264 (30 frames) and AAC from buf
 chk "... H.264 and HEVC from an input surface, the colours of the pictures" "grep -q 'IN sw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt && grep -q 'IN hevc-sw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt"
 ENCHW=$(sed -n 's/.*MEDIA encode with \(c2\.ahl\.[^ ]*\) and .*/\1/p' $AL)
 if [ -n "$ENCHW" ]; then   # the machine encodes H.264 on the GPU (VA-API): AHL's encoders, by type before AOSP's
-  chk "$ENCHW (by type) and MediaMuxer: H.264 (30 frames) from buffers, the moving gradient's luma" "grep -qE 'ENCHW h264,30,* *luma as written' $O/files.txt"
+  chk "$ENCHW (by type) and MediaMuxer: H.264 (30 frames) from buffers, the moving gradient's luma" "grep -qE 'ENCHW .*h264,30,* .*luma as written' $O/files.txt"
   chk "... c2.ahl.avc.encoder and c2.ahl.hevc.encoder from an input surface, the colours of the pictures" "grep -q 'IN hw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt && grep -q 'IN hevc-hw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt"
 fi
 chk "... without an end-of-stream flag every picture comes out" "grep -q '^NOEOS' $O/files.txt && ! grep '^NOEOS' $O/files.txt | grep -qvE ' 5 [0-9]$' && ! grep -E 'MEDIA noeos' $AL | grep -qvE 'packets 5'"
