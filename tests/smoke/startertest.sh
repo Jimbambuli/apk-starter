@@ -28,7 +28,8 @@ chk "native code for other processors only: 7" '[ $(rc $CLI --install $B/st_arm.
 ask() { echo $1 | python3 -I -c "import pty, sys; pty.spawn(sys.argv[1:])" bash $CLI $2 $B/st_old.apk > $O/ask-$1.txt 2>&1; }
 chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "App io.github.jimbambuli.ahl.stold targets deprecated sdk version" $AHL_HOME/log/system.log && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 chk "... asked at a terminal, no: not installed" 'ask n --install; grep -q "(target SDK 22).*Install it anyway? \[y/N\]" $O/ask-n.txt && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
-chk "... yes: installed and started" 'ask y; grep -q "installed io.github.jimbambuli.ahl.stold uid .* by com.android.shell" $BL && swait $APPSLOG/io.github.jimbambuli.ahl.stold.log 0 "ST create" 20'
+# (an app built for Android 5 shows PermissionController's review of its permissions before its own activity, ActivityStarter)
+chk "... yes: installed and started, its permissions reviewed first" 'ask y; grep -q "installed io.github.jimbambuli.ahl.stold uid .* by com.android.shell" $BL && grep -q "^Warning: com.android.permissioncontroller/.permission.ui.ReviewPermissionsActivity is shown first" $O/ask-y.txt'
 $CLI uninstall io.github.jimbambuli.ahl.stold > /dev/null 2>&1
 chk "... --allow-old-target: installed without a question" '[ $(rc $CLI --allow-old-target --install $B/st_old.apk) = 0 ] && $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 $CLI uninstall io.github.jimbambuli.ahl.stold > /dev/null 2>&1
@@ -131,8 +132,8 @@ $CLI stop > /dev/null; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... still after the broker started again" 'swait $L $n "ST unknown true" 20'
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES deny >> $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... switched off: false" 'swait $L $n "ST unknown false" 10'
-# (the APK in its own directory of the shared storage: scoped storage shows it no file of others by path)
-D=$AHL_HOME/storage/Android/data/io.github.jimbambuli.ahl.st/files; mkdir -p $D && cp $B/mod.apk $D/
+# (the APK in its own files directory, as an app store downloads it: shared storage is not part of this test)
+D=$APPS/$P/ce/files; mkdir -p $D && cp $B/mod.apk $D/
 $CLI $S > /dev/null 2>&1; sleep 1
 SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm io.github.jimbambuli.ahl.mod Mod 1.0 from io.github.jimbambuli.ahl.st" 5 && $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
@@ -156,9 +157,9 @@ chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($
 SN=$(new $SL); chk "--setup-aurora: the starter" '[ $(rc $CLI --setup-aurora) = 0 ] && swait $SL $SN "ST setup aurora" 15'
 cp $B/mod.apk "$O/else where/mod.apk"; SN=$(new $SL)
 chk "an APK opened with the starter (double click): content://, not installed" '[ $(rc $CLI --uri "file://${O// /%20}/else%20where/mod.apk" $S) = 0 ] && swait $SL $SN "ST view application/vnd.android.package-archive content bytes $(stat -c %s $B/mod.apk)" 15 && ! $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
-# --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -c HOME` opens it
+# --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -a MAIN -c HOME` opens it
 SN=$(new $SL)
-chk "cmd activity start -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && grep -qx "android.app.role.HOME $S" $AHL_HOME/broker/system/roles'
+chk "cmd activity start -a MAIN -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -a android.intent.action.MAIN -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && $CLI shell cmd role get-role-holders android.app.role.HOME > $O/role.txt 2>&1 && grep -qx "$S" $O/role.txt'
 kill $PP
 cat $O/summary.txt
 [ $ok = 0 ]
