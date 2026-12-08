@@ -45,7 +45,10 @@ final class DesktopEntries {
     static void installed(Pm.Pkg k) {
         java.util.List<android.content.IntentFilter> f = new java.util.ArrayList<>();
         for (android.content.pm.PackageParser.Activity a : k.p.activities) if (a.info.exported) f.addAll(a.intents);
-        installed(k.name, D.systemContext(), f);
+        Context sys;
+        try { sys = D.systemContext(); }
+        catch (Throwable e) { D.log("broker: desktop entry of " + k.name + " not written: " + e); return; }
+        installed(k.name, sys, f);
     }
     /** device-ART path: a package of the unchanged PackageManager (PackageManagerInternal.getPackage: its parsed activities) */
     static void installed(String pkg, Context sys) {
