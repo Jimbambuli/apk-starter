@@ -95,6 +95,7 @@ final class DeviceLife {
             if (s.foreground && (s.flags & ActivityManager.RunningServiceInfo.FLAG_PERSISTENT_PROCESS) == 0) { user = "foreground service " + s.service.flattenToShortString(); break; }
         Map<String, Boolean> system = new HashMap<>();
         byte[] a = dumpBytes("alarm", "--proto"), j = dumpBytes("jobscheduler", "--proto");
+        try { java.nio.file.Files.write(java.nio.file.Paths.get(System.getenv("AHL_LOG") + "/joblocal.pb"), j); } catch (Exception e) { }   // MODULES2-DEBUG
         String seen = "alarm dump " + a.length + " bytes, job dump " + j.length + " bytes";   // MODULES2-DEBUG
         alarms(a, system);
         jobs(j, system);
