@@ -80,7 +80,8 @@ public class Main extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    /** Doze: the app is not exempt, sees no one who is and cannot make itself so. */
+    /** Doze: the app is not exempt, sees no one who is and cannot make itself so; methods the hidden API policy keeps from
+     *  an app of its target SDK are "hidden" (getMethod fails), as on a device. */
     static void idle(Context c) throws Exception {
         android.os.PowerManager pm = c.getSystemService(android.os.PowerManager.class);
         Object d = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "deviceidle");
@@ -88,12 +89,19 @@ public class Main extends Activity {
         Class<?> k = Class.forName("android.os.IDeviceIdleController");
         String r = "";
         for (String m : new String[] {"addPowerSaveWhitelistApp", "removePowerSaveWhitelistApp", "exitIdle"})
-            try { k.getMethod(m, String.class).invoke(s, c.getPackageName()); r += " allowed"; }
-            catch (java.lang.reflect.InvocationTargetException e) { r += " " + e.getCause().getClass().getSimpleName(); }
-        try { k.getMethod("whitelistAppTemporarily", String.class, int.class, int.class, String.class).invoke(s, c.getPackageName(), 0, 0, ""); r += " allowed"; }
-        catch (java.lang.reflect.InvocationTargetException e) { r += " " + e.getCause().getClass().getSimpleName(); }
-        log("idle ignoring " + pm.isIgnoringBatteryOptimizations(c.getPackageName()) + " mode " + pm.isDeviceIdleMode() + " list "
-                + ((String[]) k.getMethod("getFullPowerWhitelist").invoke(s)).length + r);
+            r += " " + call(k, s, m, new Class<?>[] {String.class}, c.getPackageName());
+        r += " " + call(k, s, "whitelistAppTemporarily", new Class<?>[] {String.class, int.class, int.class, String.class}, c.getPackageName(), 0, 0, "");
+        String list;
+        try { list = "" + ((String[]) k.getMethod("getFullPowerWhitelist").invoke(s)).length; }
+        catch (NoSuchMethodException e) { list = "hidden"; }
+        log("idle ignoring " + pm.isIgnoringBatteryOptimizations(c.getPackageName()) + " mode " + pm.isDeviceIdleMode() + " list " + list + r);
+    }
+
+    static String call(Class<?> k, Object s, String m, Class<?>[] types, Object... args) {
+        try { k.getMethod(m, types).invoke(s, args); return "allowed"; }
+        catch (NoSuchMethodException e) { return "hidden"; }
+        catch (java.lang.reflect.InvocationTargetException e) { return e.getCause().getClass().getSimpleName(); }
+        catch (IllegalAccessException e) { return "IllegalAccessException"; }
     }
 
     /** Web links: the app's hosts, none verified or selected; no state of a package that is not there. */
@@ -312,14 +320,14 @@ public class Main extends Activity {
         v.setEnabled(true);
         android.media.audiofx.Visualizer.MeasurementPeakRms peakRms = new android.media.audiofx.Visualizer.MeasurementPeakRms();
         short[] k = sine(rate, 1000, 0.5);
-        et.play();
-        et.write(k, 0, k.length);
+        et.play();   // each measurement after 1.5 s of the tone: the Visualizer's window has the tone only
+        for (int i = 0; i < 3; i++) et.write(k, 0, k.length);
         v.getMeasurementPeakRms(peakRms);
         int before = peakRms.mRms;
         short low = eq.getBandLevelRange()[0];
         for (short b = 0; b < eq.getNumberOfBands(); b++) eq.setBandLevel(b, low);
         eq.setEnabled(true);
-        et.write(k, 0, k.length); et.write(k, 0, k.length);
+        for (int i = 0; i < 3; i++) et.write(k, 0, k.length);
         v.getMeasurementPeakRms(peakRms);
         log("audio effects equalizer bands " + eq.getNumberOfBands() + " level " + low + " rms " + before + " -> " + peakRms.mRms + " mB");
         et.stop(); v.release(); eq.release(); et.release();
