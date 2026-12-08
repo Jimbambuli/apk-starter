@@ -37,6 +37,7 @@ ended() { local t=$(date +%s); while runs && [ $(( $(date +%s) - t )) -lt $1 ]; 
 cli_end() {
   runs && cli stop > /dev/null 2>&1
   cp -r $W/log $O/log 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$W" || rm -rf $W
+  A=$O/log/$P.log A2=$O/log/${P}2.log   # the apps' logs kept
 }
 
 life() {
@@ -101,7 +102,7 @@ api() {
   world_start --bind $X $X
   install_apks $B/mod.apk $B/mod2.apk
   start plain $P/.Main; waitfor 'MOD shared memory' 30
-  start cmds $P/.Main --es url shell,launcher,account,usage,pass; waitfor 'MOD pass after (linked|linkToDeath)' 60; waitfor 'MOD usage limit' 20; sleep 2
+  start cmds $P/.Main -S --es url shell,launcher,account,usage,pass; waitfor 'MOD pass after (linked|linkToDeath)' 60; waitfor 'MOD usage limit' 20; sleep 2
   world_stop; local A="applog $P" A2="applog ${P}2"
   chk "an app without sound or codecs has none of their libraries" "$A | grep -qF 'MOD media libraries []'"
   chk "SharedMemory" "$A | grep -q 'MOD shared memory 4096 7 read only true'"

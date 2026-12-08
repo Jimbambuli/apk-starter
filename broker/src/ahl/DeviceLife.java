@@ -58,21 +58,33 @@ final class DeviceLife {
             reason = "no answer: " + e;   // stays: better a broker too many than an app's work lost
         }
         if (update && reason.isEmpty()) reason = end(true);
-        if (!reason.equals(lastReason)) D.log("broker: " + (reason.isEmpty() ? "nothing to do" : "stays, " + reason));
-        lastReason = reason;
+        String said = (reason.isEmpty() ? "nothing to do" : "stays, " + reason) + (boot ? "; with the session" : "");
+        if (!said.equals(lastReason)) D.log("broker: " + said);
+        lastReason = said;
         long now = SystemClock.elapsedRealtime();
         if (!reason.isEmpty()) { quietSince = 0; return; }
         if (quietSince == 0) quietSince = now;
         if (now - quietSince >= IDLE_MS) end(false);
     }
 
-    /** Why the broker stays: user, scheduled; boot: the autostart entry stands */
+    /** Why the broker stays: user, scheduled; boot: the autostart entry stands. The home app (the starter app) runs as long
+     *  as the system does, as a device's launcher: its process is work only while one of its activities is in a task of its
+     *  own (a window), not the home task. */
     private static void survey() throws Exception {
         user = ""; scheduled = ""; boot = AppConfig.background();
         if (boot) scheduled = "background";
         com.android.server.am.ActivityManagerService ams = SystemServices.ams;
-        for (ActivityManager.RunningAppProcessInfo p : ams.getRunningAppProcesses())
-            if ((p.flags & android.app.RunningAppProcessInfo.FLAG_PERSISTENT) == 0) { user = "app process " + p.processName + " pid " + p.pid; break; }
+        android.content.pm.ResolveInfo h = SystemServices.ctx.getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
+        String home = h == null || h.activityInfo == null ? null : h.activityInfo.packageName;
+        boolean homeWindow = false;
+        for (ActivityManager.RunningTaskInfo t : ams.getTasks(Integer.MAX_VALUE))
+            if (t.baseActivity != null && t.baseActivity.getPackageName().equals(home) && t.configuration.windowConfiguration.getActivityType() != android.app.WindowConfiguration.ACTIVITY_TYPE_HOME) homeWindow = true;
+        for (ActivityManager.RunningAppProcessInfo p : ams.getRunningAppProcesses()) {
+            if ((p.flags & android.app.RunningAppProcessInfo.FLAG_PERSISTENT) != 0) continue;
+            if (!homeWindow && p.pkgList != null && java.util.Arrays.asList(p.pkgList).contains(home)) continue;
+            user = "app process " + p.processName + " pid " + p.pid;
+            break;
+        }
         if (user.isEmpty()) for (ActivityManager.RunningServiceInfo s : ams.getServices(Integer.MAX_VALUE, 0))
             if (s.foreground && (s.flags & ActivityManager.RunningServiceInfo.FLAG_PERSISTENT_PROCESS) == 0) { user = "foreground service " + s.service.flattenToShortString(); break; }
         Map<String, Boolean> system = new HashMap<>();
