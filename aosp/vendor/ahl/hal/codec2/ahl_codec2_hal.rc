@@ -1,0 +1,10 @@
+# AHL's Codec2 HAL (Android.bp), as AOSP's example service (frameworks/av/media/codec2/hal/services/
+# android.hardware.media.c2-default-service.rc). The broker starts it on the first lookup of IComponentStore/default
+# (ahl.Hals) through its VA-API helper (box.sh hal: ahl_vaapi, the GPU's side); ioprio and task profiles have no counterpart
+# on a desktop.
+service vendor.media.c2-ahl /vendor/bin/hw/ahl_codec2_hal
+    class hal
+    user mediacodec
+    group camera mediadrm drmrpc
+    ioprio rt 4
+    task_profiles ProcessCapacityHigh

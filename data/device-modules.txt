@@ -83,3 +83,6 @@ com.android.sdkext com.android.telephonycore com.android.tethering com.android.t
 # the compos APEX (system_ext): derive_classpath puts its service-compos.jar on SYSTEMSERVERCLASSPATH as on the device the
 # system server jars were compiled for; without it the class loader context of every jar after it differs from its odex
 com.android.compos
+# AHL's Codec2 HAL (aosp/vendor/ahl/hal/codec2): AOSP's AIDL ComponentStore with the hardware decoders c2.ahl.* on VA-API, and
+# the vendor codec list that ranks them
+ahl_codec2_hal ahl_media_codecs.xml
