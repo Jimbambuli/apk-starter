@@ -47,6 +47,8 @@ step battery            startCoreServices :1467 BatteryService (health HAL)
 step usage              startCoreServices :1472-1474 UsageStatsService
 step webview            startCoreServices :1478-1481 WebViewUpdateService (FEATURE_WEBVIEW); its preparation at "ready" (:3360-3372, :3471)
 step tombstones         startCoreServices :1505-1506 NativeTombstoneManagerService (ActivityManager.getHistoricalProcessExitReasons: WorkManager)
+step keyattestation     :1596-1598 KeyAttestationApplicationIdProviderService (keystore2 asks it for the application id of a key
+#                       with an attestation challenge, add_required_parameters: get_aaid)
 step telephonyregistry  :1625-1627 TelephonyRegistry
 step accounts           :1636-1638 AccountManagerService
 step content            startOtherServices ContentService

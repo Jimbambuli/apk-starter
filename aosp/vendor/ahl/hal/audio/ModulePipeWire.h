@@ -17,6 +17,7 @@ class ModulePipeWire final : public Module {
 
   protected:
     ndk::ScopedAStatus getTelephony(std::shared_ptr<ITelephony>* _aidl_return) override;
+    ndk::ScopedAStatus setMicMute(bool in_mute) override;
     ndk::ScopedAStatus calculateBufferSizeFrames(
             const ::aidl::android::media::audio::common::AudioFormatDescription& format, int32_t latencyMs,
             int32_t sampleRateHz, int32_t* bufferSizeFrames) override;

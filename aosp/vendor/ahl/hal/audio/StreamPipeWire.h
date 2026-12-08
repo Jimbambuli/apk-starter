@@ -9,6 +9,9 @@
 
 namespace aidl::android::hardware::audio::core {
 
+// the module's microphone mute (IModule::setMicMute): input streams deliver silence while it is set
+void setInputMuted(bool muted);
+
 class StreamPipeWire : public StreamCommonImpl {
   public:
     StreamPipeWire(StreamContext* context, const Metadata& metadata);
