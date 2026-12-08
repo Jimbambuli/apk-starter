@@ -65,6 +65,7 @@ step locksettings       :1999 LockSettingsService
 step devicepolicy       startOtherServices DevicePolicyManagerService
 step deviceidle         :2032 DeviceIdleController
 step netmanagement      :2155-2158 NetworkManagementService
+step fonts              :2164-2165 FontManagerService: the system font map an app gets at bindApplication (AMS attachApplicationLocked)
 step netpolicy          :2192-2196 NetworkPolicyManagerService
 step connectivity       :2263-2269 ConnectivityService (service-connectivity.jar, libservice-connectivity with
 #                       packages-modules-Connectivity-0001), its 8 BPF maps in memory (ahl.BpfMapsInMemory), bindConnectivityManager
