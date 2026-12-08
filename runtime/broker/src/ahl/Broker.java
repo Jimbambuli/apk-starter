@@ -203,8 +203,8 @@ final class Broker {
         try { AppEnds.start(SystemServices.ctx); } catch (android.os.RemoteException e) { D.log("broker: app ends: " + e); }
         DeviceLife.start();
         // SystemServer's main looper. A named deviation: an exception there is logged and the looper goes on (system_server
-        // would end). AlarmManagerService's fallback without the kernel's alarm timers (timerfd *_ALARM needs CAP_WAKE_ALARM,
-        // which a desktop sandbox does not have) throws there (AlarmManagerService.java:4682, probe P6e f30)
+        // would end). AlarmManagerService's fallback without the kernel's alarm timers threw there (AlarmManagerService.java:4682,
+        // probe P6e f30); the timers are there since (jni/alarm_device.c), the guard stays
         for (;;) try {
             android.os.Looper.loop();
             throw new IllegalStateException("main looper ended");

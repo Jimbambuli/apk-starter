@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit;
  *   grant|revoke PACKAGE PERMISSION | grant|revoke --all-permissions PACKAGE
  *   setup aurora|microg   the starter app, to set it up
  *   config get PACKAGE | put PACKAGE KEY [VALUE] | once PACKAGE KEY VALUE... | menu PACKAGE on|off   (AppConfig)
- *   shutdown [idle]   IPowerManager.shutdown, as `svc power shutdown`: the broker and its apps end; idle: fails if one has work
+ *   shutdown [REASON]   IPowerManager.shutdown, as `svc power shutdown`: AOSP's ShutdownThread, then the broker and its apps end
+ *                       (sys.powerctl: init's role, device-world.sh)
  * Prints Success / Failure [MESSAGE] as pm does; exit code 0 on success.
  * Debugging (apk-starter-debug), as the shell's commands of the same names on Android:
  *   dumpsys SERVICE [ARGS]   Binder.dump of the broker's service (e.g. activity top, window windows)
@@ -273,7 +274,7 @@ final class Shell {
             case "appwidget": return appWidget(a, System.out);
             case "input": return input(android.hardware.input.IInputManager.Stub.asInterface(D.brokerSm.checkService("input")), a);
             default:
-                log("usage: install SIZE... (APKs on stdin) | uninstall [-k] PACKAGE | clear PACKAGE | list | start PACKAGE | config ... | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
+                log("usage: install SIZE... (APKs on stdin) | uninstall [-k] PACKAGE | clear PACKAGE | list | start PACKAGE | config ... | shutdown [REASON] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
                 return 2;
         }
     }
