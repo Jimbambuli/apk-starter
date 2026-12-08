@@ -60,7 +60,7 @@ w 'manifest android.intent.action.LOCALE_CHANGED' 300
 kill \$BP; wait \$BP 2>/dev/null
 kill \$PP \$FP 2>/dev/null; exec 7>&-; wait 2>/dev/null
 IN
-nice -n 19 ionice -c3 timeout 300 dbus-run-session -- bash $O/inner.sh > $O/inner.txt 2>&1
+nice -n 19 ionice -c3 timeout 300 dbus-run-session --config-file=$T/data/bus.conf -- bash $O/inner.sh > $O/inner.txt 2>&1   # the test's own bus (data/bus.conf): it activates none of the desktop's services
 cp $L $O/app.log 2>/dev/null
 chk() { if grep -qE -- "$2" $O/app.log; then echo "ok   $1"; else echo "FAIL $1   ($2)"; fi; }
 nchk() { if grep -qE -- "$2" $O/app.log; then echo "FAIL $1   ($2)"; else echo "ok   $1"; fi; }

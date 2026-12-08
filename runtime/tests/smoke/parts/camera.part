@@ -1,0 +1,10 @@
+# smoke part camera: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=3
+order=130
+files="cam.sh"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-camera   # Camera2 preview/JPEG/MediaRecorder from a private PipeWire test camera, CAMERA denied
+  if guard $O env bash $TREE/broker/cam.sh $TREE $O > $O.txt 2>&1; then echo "camera   ok $(( $(date +%s)-T0 )) s ($O)"
+  else echo "camera   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed camera; fi
+}

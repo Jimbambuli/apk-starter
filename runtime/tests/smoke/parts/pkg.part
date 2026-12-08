@@ -1,0 +1,12 @@
+# smoke part pkg: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=3
+order=410
+files="appdrive.py notifyd.py pkg.sh pkgtest.sh"
+# packages through the command line apk-starter: install with a split (alone refused), list, desktop entry and its
+# start, the desktop's language, uninstall
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-pkg
+  open_part pkg || if guard $O env LANG=de_CH.UTF-8 AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/pkgtest.sh > $O.txt 2>&1
+  then echo "pkg      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pkg      FAILED ($O.txt)"; cat $O.txt; failed pkg; fi
+}

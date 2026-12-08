@@ -1,0 +1,8 @@
+# smoke part input: bau sources it in its group (group 0: after the groups) in the order of `order`;
+# part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
+group=0
+order=180
+files="appdrive.py gui.sh input.sh notifyd.py uinput.py"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-input; if guard $O env bash $TREE/broker/input.sh $TREE $O > $O.txt 2>&1; then echo "input    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "input    FAILED ($O/summary.txt)"; tail -20 $O.txt; failed input; fi   # game controllers (uinput) via EventHub/InputReader
+}
