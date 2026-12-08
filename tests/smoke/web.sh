@@ -16,7 +16,8 @@ install_apks $B/web.apk
 start main $P/.Main
 waitfor 'WEB TARGET link' 60; sleep 1
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1; python3 -I $B/windowshot.py $O/shot.png e0f2f1 > $O/areas.txt 2>&1
-read -r WX WY < <(views "$P/" | head -1 | awk '{print $4, $5}')   # the window's root view: its place on the display
+read -r WX WY < <(winpos $P)   # the window's place on the display (its views are not in WindowManager's dump: a WebView's
+# properties are read on the UI thread only, ViewDebug.dumpEncoded runs on a binder thread)
 at() { applog $P | grep -a "WEB TARGET $1 " | tail -1 | awk -v x=$WX -v y=$WY '{print x + $4, y + $5}'; }   # TARGET NAME X Y
 tap_at() { echo "tap $1 at $2" >> $O/drive.txt; sh input tap $2 >> $O/drive.txt 2>&1; }
 [ -n "$WX" ] && tap_at search "$(at search)"; waitfor 'FOCUS INPUT' 10; sleep 0.5
@@ -35,5 +36,5 @@ chk "... typed text arrives in the page" "grep -q 'INPUT abc' $O/app.log"
 chk "a swipe scrolls the page" "grep -q 'WEB scroll y=[1-9]' $O/app.log"
 chk "a tap on the link follows it" "grep -q 'CLICK link' $O/app.log"
 chk "the renderer is an isolated process of the app" "grep -q 'system zygote: com.android.webview:sandboxed_process0:[^ ]* isolated uid 99[0-9]* of $P ' $O/broker.log"
-chk "the provider schedules its job with JobSchedulerService (AwComponentUpdateService)" "grep -q 'com.android.webview/org.chromium.android_webview.services.AwComponentUpdateService' $O/jobs.txt"
+chk "the provider's job (AwComponentUpdateService) runs through JobSchedulerService" "grep -qE 'START: #u0a[0-9]+/[0-9]+ com.android.webview/org.chromium.android_webview.nonembedded.AwComponentUpdateService' $O/jobs.txt"
 world_end

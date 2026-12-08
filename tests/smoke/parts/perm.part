@@ -2,18 +2,8 @@
 # part() runs it under guard (limit: its bound in s, default 300); files: what of tests/smoke it needs in the tree (components/broker.sh)
 group=1
 order=400
-files="appdrive.py gui.sh notifyd.py"
-# runtime permissions through the unchanged PermissionController (modal dialog over the app; allow, deny, allow), the
-# decisions kept over a restart of broker and app; toast in the app's window; relaunch on a resize (orientation); package,
-# device policy, shortcut and app op calls answered as AOSP (permtest's Api)
+files="perm.sh viewdump.py world.sh"
 part() {
-  T0=$(date +%s); O=$LOGD/smoke-perm; P="AHL_SYSAPPS=1 AHL_HWUI_RENDERER=skiagl"
-  open_part perm || if guard $O env $P bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
-      "click:Ask permissions=>PT request" wait:4 app:com.android.permissioncontroller "click:While using the app" wait:2 \
-      "click:Don’t allow" wait:2 "click:Allow" app:io.github.jimbambuli.ahl.permtest "waitlog:PT result 7 CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" \
-      "click:Show toast=>WIN add .*type=2005" "resize:700,500=>relaunch io.github.jimbambuli.ahl.permtest.Main" > $O.txt 2>&1 \
-      && grep -q "child of the task's window of another process" $O/run/log/com.android.permissioncontroller.log && grep -q "PT api done failures 0" $O/app.log \
-      && env $P AHL_KEEP=1 bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
-      "waitlog:PT check CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" >> $O.txt 2>&1
-  then echo "perm     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "perm     FAILED ($O.txt)"; cat $O.txt; failed perm; fi
+  T0=$(date +%s); O=$LOGD/smoke-perm   # runtime permissions: PermissionController's dialog, the decisions, a relaunch, kept over a restart
+  open_part perm || if guard $O env bash $TREE/broker/perm.sh $TREE $O > $O.txt 2>&1; then echo "perm     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "perm     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed perm; fi
 }

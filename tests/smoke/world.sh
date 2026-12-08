@@ -33,7 +33,7 @@ world_init() {   # TREE OUTDIR [desktop] -- ARGS (the script's, for its new star
 }
 
 world_start() {   # [BWRAP-ARGS...]: the world (and the desktop session's KWin); returns when the broker serves
-  H=$(mktemp -d /tmp/ahl-world.XXXXXX)   # short: its sockets' paths have at most 108 bytes
+  H=${WH:-$(mktemp -d /tmp/ahl-world.XXXXXX)}   # short: its sockets' paths have at most 108 bytes; WH: the data of a world before (a restart)
   if [ $WMODE = desktop ]; then
     KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahlworld --width 1600 --height 1400 > $O/kwin.log 2>&1 & KP=$!
     for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/ahlworld ] && break; sleep 0.2; done
@@ -72,6 +72,8 @@ frames() { dumpsys gfxinfo $1 | sed -n 's/^Total frames rendered: //p' | head -1
 
 # views [WINDOW-REGEX]: the visible windows' views (WindowManager's dump) as lines "WINDOW CLASS ID X Y W H" (display px)
 views() { sh window dump-visible-window-views > $O/views.zip 2>/dev/null; python3 -I $B/viewdump.py $O/views.zip "${1:-.}"; }
+# winpos PACKAGE: "X Y", the top left of the package's first window on the display (WindowManager: its frame)
+winpos() { dumpsys window windows | awk -v p="$1/" 'index($0, "Window #") {f = index($0, p) > 0} f && match($0, / frame=\[-?[0-9]+,-?[0-9]+\]/) {s = substr($0, RSTART + 8, RLENGTH - 9); sub(",", " ", s); print s; exit}'; }
 # tap SELECTOR [WINDOW-REGEX]: a tap (InputManager) in the middle of the view (see the head); fails if there is none
 tap() {
   local v; for i in $(seq 50); do v=$(views "${2:-.}" | python3 -I $B/viewdump.py --pick "$1") && break; sleep 0.2; done
@@ -83,11 +85,11 @@ key() { sh input keyevent "$@" >> $O/drive.txt 2>&1; }
 
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 
-world_stop() {   # the world ends, and with it every process of the test (the desktop session's KWin too)
+world_stop() {   # the world ends, and with it every process of the test (the desktop session's KWin too); WKEEP=1: its data stays for a restart
   touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
   kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
-  [ -n "$KP" ] && { kill $KP 2>/dev/null; wait $KP 2>/dev/null; }
+  [ -n "$KP" ] && { kill $KP 2>/dev/null; wait $KP 2>/dev/null; }; rm -f $O/done
   chk "every process ended with the world" "! pgrep -s $BW > /dev/null && { [ -z '$KP' ] || ! kill -0 $KP 2>/dev/null; }"
-  mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H; WL=$O/log
+  mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; [ "$WKEEP" = 1 ] || { findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H; }; WL=$O/log
 }
 world_end() { cat $O/times.txt >> $O/summary.txt 2>/dev/null; cat $O/summary.txt; exit $ok; }
