@@ -1,7 +1,9 @@
 #define LOG_TAG "AHAL_StreamPipeWire"
 #include <android-base/logging.h>
 #include <dlfcn.h>
+#include <atomic>
 #include <cerrno>
+#include <cstring>
 
 #include "AppBuses.h"
 #include "StreamPipeWire.h"
@@ -17,6 +19,8 @@ using aidl::android::media::audio::common::PcmType;
 namespace aidl::android::hardware::audio::core {
 
 namespace {
+std::atomic<bool> gInputMuted{false};
+
 // libahl_pipewire, once per process: NULL functions if it is not there (then every stream fails to start, as an ALSA
 // stream without its card)
 struct PipeWire {
@@ -59,6 +63,10 @@ uint32_t bytesPerSample(uint32_t format) {
     return format == AHL_PW_S16 ? 2 : format == AHL_PW_S24_PACKED ? 3 : 4;
 }
 }  // namespace
+
+void setInputMuted(bool muted) {
+    gInputMuted.store(muted);
+}
 
 StreamPipeWire::StreamPipeWire(StreamContext* context, const Metadata& metadata)
     : StreamCommonImpl(context, metadata),
@@ -125,6 +133,7 @@ StreamPipeWire::~StreamPipeWire() {
         return ::android::INVALID_OPERATION;
     }
     *actualFrameCount = static_cast<size_t>(n);
+    if (mIsInput && gInputMuted.load()) memset(buffer, 0, static_cast<size_t>(n) * getContext().getFrameSize());
     *latencyMs = static_cast<int32_t>(pw().delay(mStream) * 1000 / mSampleRate);
     return ::android::OK;
 }
