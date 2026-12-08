@@ -18,7 +18,7 @@
 #    frame at 1080p on the Surface (c2.ahl against c2.android);
 #  - MediaPlayer on the SurfaceView (520 Hz) and a MediaCodec + AudioTrack player (780 Hz): both heard in the null sink;
 #    MediaPlayer from an http source (an http server of the machine), MediaRecorder from a Surface the app draws: the proxies
-#    of mediaserver's calls into the app over the RPC binder (frameworks-av-0003, -0004).
+#    of mediaserver's calls into the app over the RPC binder (Parcels for the session in libbinder, frameworks-native-0027).
 # usage: media.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 . $(dirname $0)/world.sh; world_init "$1" "$2" desktop -- "$@"
 P=io.github.jimbambuli.ahl.mediatest
@@ -119,8 +119,8 @@ chk "on the SurfaceView: $AVC, c2.android.avc.decoder and the VP9 decoders rende
 [[ $AVC = c2.ahl.* ]] && chk "... the hardware decoder's output pool is the Surface's (no CPU copy: the helper writes into the consumer's buffer)" "grep -qE 'ahl-c2-decoder.*output pool [0-9]+: allocator [0-9]+ \((bufferqueue|igba)\)' $L"
 chk "the screenshot shows the quadrants red, green, blue in their places" "grep -qE 'SHOT red=[0-9]{4,}@.* green=[0-9]{4,}@.* blue=[0-9]{4,}@.* places ok' $O/check.txt"
 chk "MediaPlayer plays the file on the SurfaceView to its end" "grep -q 'MEDIA player completed true' $AL"
-chk "MediaPlayer plays an http source to its end: mediaserver reads through the app's IMediaHTTPService and IMediaHTTPConnection (frameworks-av-0004)" "grep -q 'MEDIA http prepared duration 3[0-9][0-9][0-9] video 640x480' $AL && grep -q 'MEDIA http completed true' $AL && grep -q 'GET /quad.mp4' $O/http.log"
-chk "MediaRecorder records the app's Surface (H.264 in MP4); its maximal duration comes back to the app (IMediaRecorderClient, frameworks-av-0004)" "grep -q 'MEDIA recorder max duration reached true' $AL && grep -qE 'REC h264,[1-9][0-9]' $O/files.txt"
+chk "MediaPlayer plays an http source to its end: mediaserver reads through the app's IMediaHTTPService and IMediaHTTPConnection over the RPC binder (frameworks-native-0027)" "grep -q 'MEDIA http prepared duration 3[0-9][0-9][0-9] video 640x480' $AL && grep -q 'MEDIA http completed true' $AL && grep -q 'GET /quad.mp4' $O/http.log"
+chk "MediaRecorder records the app's Surface (H.264 in MP4); its maximal duration comes back to the app (IMediaRecorderClient over the RPC binder, frameworks-native-0027)" "grep -q 'MEDIA recorder max duration reached true' $AL && grep -qE 'REC h264,[1-9][0-9]' $O/files.txt"
 chk "the MediaCodec + AudioTrack player shows the video by the audio clock" "grep -q 'MEDIA avplayer shown [5-9][0-9] ' $AL"
 chk "both are heard in the private PipeWire's sink: 520 Hz, then 780 Hz" "grep -q 'OUT .*520Hz.*780Hz' $O/check.txt"
 grep -oE 'MEDIA perf c2.*' $AL | awk '{ for (i = 1; i <= NF; i++) if ($i == "frames") f = $(i + 1); else if ($i == "wall") w = $(i + 1)
