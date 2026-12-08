@@ -82,8 +82,9 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # init's environment of its services (device-world.sh: init.environ.rc's exports and derive_classpath's, init.rc load_exports):
   # artd and the dex2oat it runs read BOOTCLASSPATH and DEX2OATBOOTCLASSPATH from it
   ie=(); [ $role = hal ] && [ -n "$DW" ] && mapfile -t ie < $DW/environ
-  # "capabilities CHOWN" (ahl.Hals): a change of owner the sandbox cannot represent succeeds without effect (jni/owner_device.c)
-  [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_CHOWN" ] && ie+=(LD_PRELOAD=/system/lib64/libahl_d_owner.so)
+  # thread priorities without rights as in the broker (jni/prio_device.c, AHL draft 7.2 §5); with "capabilities CHOWN" (ahl.Hals)
+  # also a change of owner the sandbox cannot represent succeeds without effect (jni/owner_device.c)
+  [ $role = hal ] && [ -n "$DW" ] && ie+=(LD_PRELOAD=/system/lib64/libahl_d_prio.so${AHL_HAL_CHOWN:+:/system/lib64/libahl_d_owner.so})
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
