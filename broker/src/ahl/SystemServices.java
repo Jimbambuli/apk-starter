@@ -270,7 +270,8 @@ final class SystemServices {
                 } catch (Throwable e) { D.log("system services: network services ready: " + android.util.Log.getStackTraceString(e)); }
                 if (webViewPrep != null) com.android.internal.util.ConcurrentUtils.waitForFutureNoInterrupt(webViewPrep, "WebViewFactoryPreparation");
                 ssm.startBootPhase(trace, SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
-                if (mediaRouter != null) mediaRouter.systemRunning();   // :3538-3542
+                try { if (mediaRouter != null) mediaRouter.systemRunning(); }   // :3538-3542
+                catch (Throwable e) { D.log("system services: media router running: " + android.util.Log.getStackTraceString(e)); }
             }, trace);
             // the synthetic password of unsecured users (first boot: user 0), before the user can be unlocked
             Class<?> lsc = Class.forName("com.android.server.locksettings.LockSettingsInternal");
