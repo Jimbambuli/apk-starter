@@ -97,10 +97,14 @@ ndk::ScopedAStatus ModulePipeWire::createMmapBuffer(const AudioPortConfig& portC
     return ndk::ScopedAStatus::ok();
 }
 
-// as ModulePrimary (85 ms: 4096 frames at 48 kHz, what passes CTS on a virtual device)
+// The period of a stream: the buffer AudioFlinger's mixer writes per cycle, and with it the step of an AudioTrack's position.
+// ModulePrimary takes 85 ms for a virtual device without a clock of its own; here the sound server paces the stream (its
+// transfer waits for the graph), as a sound card does, so the period is that of a hardware output: 20 ms, AudioFlinger's
+// normal sink buffer (kMinNormalSinkBufferSizeMs), which Module rounds to 1024 frames at 44.1 and 48 kHz, PipeWire's
+// default quantum. With 85 ms (4096 frames) an app's audio clock advanced in steps of 170 to 210 ms.
 int32_t ModulePipeWire::getNominalLatencyMs(const AudioPortConfig& portConfig) {
     static constexpr int32_t kLowLatencyMs = 10;
-    static constexpr int32_t kStandardLatencyMs = 85;
+    static constexpr int32_t kStandardLatencyMs = 20;
     return hasMmapFlag(portConfig.flags.value()) ? kLowLatencyMs : kStandardLatencyMs;
 }
 
