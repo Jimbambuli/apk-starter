@@ -122,7 +122,7 @@ api() {
   chk "a binder dead before it is handed on: its obituary at once, linkToDeath says DEAD_OBJECT" "$A | grep -q 'MOD pass own binderDied true' && $A2 | grep -q 'MOD pass after alive false' && $A2 | grep -q 'MOD pass after linkToDeath DeadObjectException'"
 }
 
-for p in $PARTS; do ( $p ) & done; wait
+W8=; for p in $PARTS; do ( $p ) & W8="$W8 $!"; done; wait $W8   # not the session's KWin
 for p in $PARTS; do sed "s/^\(ok  \|FAIL\) /&$p: /" $O/$p/summary.txt; done > $O/summary.txt
 kill $KP 2> /dev/null; wait $KP 2> /dev/null
 cat $O/summary.txt
