@@ -9,6 +9,8 @@ telephony-common voip-common ims-common framework-ondeviceintelligence-platform.
 com.android.virt SettingsProvider PackageInstaller ExtShared Shell ModuleMetadata
 # an app's zygote (AOSP's, box.sh appzygote): what ZygoteInit.preloadSharedLibraries loads that the world lacks
 libcompiler_rt
+# the system's public libraries (libnativeloader: what an app's native code may link, e.g. the WebView provider's libandroid)
+public.libraries.android.txt
 # the WebView provider (AOSP's prebuilt Chromium WebView of the device build, product app) and the feature that has the
 # system start WebViewUpdateService and apps use a WebView (SystemServer, WebViewFactory.isWebViewSupported)
 webview android.software.webview.prebuilt.xml
