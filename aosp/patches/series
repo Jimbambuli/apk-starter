@@ -58,3 +58,4 @@ frameworks/native frameworks-native-0019-activity-manager-proxy-rpc.diff
 device/generic/goldfish device-generic-goldfish-0001-hwc3-wayland-frame-composer.diff
 external/selinux external-selinux-0001-userspace-policy.diff
 packages/modules/Connectivity packages-modules-Connectivity-0001-no-clat-without-bpf-filesystem.diff
+system/core system-core-0006-no-process-group-without-cgroup-v2.diff
