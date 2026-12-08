@@ -38,7 +38,8 @@ kwin_wayland --virtual --no-lockscreen --socket ahl > $D/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $D/xdg/ahl ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=ahl AHL_HWUI_RENDERER=skiagl
 python3 -I $G/devfake.py $D/sysbus $2 < $D/ctl > $D/fake.log 2>&1 & FP=\$!
 exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/log/io.github.jimbambuli.ahl.dev.log L2=$D/log/io.github.jimbambuli.ahl.dev2.log
-for i in \$(seq 50); do grep -q '^bus ' \$F && break; sleep 0.1; done
+# the fake owns its names before the broker probes the host (L1-1 dev under load: python ready after 8 s, no modem)
+for i in \$(seq 300); do grep -q '^bus ' \$F && break; sleep 0.1; done
 export AHL_SYSTEM_BUS=unix:path=$D/sysbus
 [ -z "$AHL_BOX" ] && mkdir -p $D/autostart && export AHL_AUTOSTART=$D/autostart AHL_CLI=apk-starter
 python3 -I $B/portalfake.py > $D/portal.log 2>&1 & PF=\$!

@@ -32,12 +32,16 @@ kwin_wayland --virtual --no-lockscreen --socket ahl > $D/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $D/xdg/ahl ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=ahl AHL_HWUI_RENDERER=skiagl
 python3 -I $G/btfake.py $D/sysbus < $D/ctl > $D/fake.log 2>&1 & FP=\$!
 exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/log/io.github.jimbambuli.ahl.bt.log L2=$D/log/io.github.jimbambuli.ahl.bt2.log L3=$D/log/io.github.jimbambuli.ahl.bt3.log
-for i in \$(seq 50); do grep -q '^bus ' \$F && break; sleep 0.1; done
+# the fake owns its names before the broker probes the host (L1-1 dev under load: python ready after 8 s, no modem)
+for i in \$(seq 300); do grep -q '^bus ' \$F && break; sleep 0.1; done
 export AHL_SYSTEM_BUS=unix:path=$D/sysbus
 broker() { ${AHL_BOX:-bash $B/box.sh} broker 2> \$BL & BP=\$!; for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
 am() { AHL_AM_URL=\$2 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.bt\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
-has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
+# ART's thread dump of the broker into its log on the first wait that times out of a broker, for the cause (as dev.sh)
+dump() { local vm n; vm=\$(grep -ao 'broker pid [0-9]*' \$BL | tail -1 | cut -d' ' -f3); [ -n "\$vm" ] && [ "\$vm" != "\$DUMPED" ] || return; DUMPED=\$vm
+  n=\$(grep -ac -- '----- end ' \$BL); kill -QUIT \$vm 2>/dev/null; for i in \$(seq 300); do [ \$(grep -ac -- '----- end ' \$BL) -gt \$n ] && break; sleep 0.1; done; }
+has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; dump; return 1; }
 hasn() { for i in \$(seq \$((\$2 * 10))); do [ \$(grep -cE "\$3" \$4 2>/dev/null) -ge \$1 ] && return 0; sleep 0.1; done; echo "timeout: \$3 (\$1 times)"; return 1; }   # hasn COUNT SECONDS PATTERN FILE
 st() { c state; sleep 0.5; echo "\$1 \$(grep '^state' \$F | tail -1)"; }
 broker
