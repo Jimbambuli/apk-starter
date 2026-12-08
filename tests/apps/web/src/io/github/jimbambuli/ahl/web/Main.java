@@ -23,6 +23,7 @@ public class Main extends Activity {
     long t0;
     WebView wv;
     String dl;
+    volatile boolean finished;
     android.webkit.ValueCallback<android.net.Uri[]> chooser;
 
     static void log(String s) { System.err.println("WEB " + s); Log.i("AhlWeb", s); }
@@ -56,10 +57,11 @@ public class Main extends Activity {
                 if (painted) return;
                 painted = true;
                 v.postVisualStateCallback(1, new WebView.VisualStateCallback() {
-                    @Override public void onComplete(long id) { log("painted " + times()); }
+                    @Override public void onComplete(long id) { log("painted " + times()); pixels(v); }
                 });
             }
             @Override public void onPageFinished(WebView v, String u) {
+                finished = true;
                 log("page_finished " + u + " title=" + v.getTitle() + " " + times());
                 // test drive targets: centre of the first article link and of the search field, in window dp
                 int[] l = new int[2]; v.getLocationInWindow(l);
@@ -104,6 +106,34 @@ public class Main extends Activity {
         setContentView(wv);
         wv.loadUrl(url);
         log("loadUrl " + url + " " + times());
+        // for the test's diagnosis: the page not finished after 20 s, where this process' threads are
+        Thread watch = new Thread(() -> {
+            SystemClock.sleep(20000);
+            if (finished) return;
+            StringBuilder sb = new StringBuilder("not finished after 20 s, threads:");
+            Thread.getAllStackTraces().forEach((t, st) -> {
+                sb.append("\n\"").append(t.getName()).append("\" ").append(t.getState());
+                for (StackTraceElement e : st) sb.append("\n  at ").append(e);
+            });
+            log(sb.toString());
+        }, "web-watch");
+        watch.setDaemon(true);
+        watch.start();
+    }
+
+    /** What the WebView draws, as View.draw into a bitmap (the software path of the provider): the colour at the page's
+     *  background (the local page: #e0f2f1) and a checksum of all pixels, for the test (log line "pixels"). */
+    void pixels(WebView v) {
+        if (v.getWidth() == 0 || v.getHeight() == 0) { log("pixels none (no size)"); return; }
+        Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
+        v.draw(new android.graphics.Canvas(b));
+        int[] px = new int[b.getWidth() * b.getHeight()];
+        b.getPixels(px, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        java.util.Set<Integer> colours = new java.util.HashSet<>();
+        for (int p : px) { crc.update(p); if (colours.size() < 1000) colours.add(p); }
+        log(String.format("pixels %dx%d background #%06x colours %d%s crc %08x", b.getWidth(), b.getHeight(),
+                b.getPixel(b.getWidth() - 4, b.getHeight() / 2) & 0xffffff, colours.size(), colours.size() >= 1000 ? "+" : "", crc.getValue()));
     }
 
     /** <input type=file>: the chooser's intent (GET_CONTENT) as a browser app starts it; the picked documents go to the page. */
