@@ -27,6 +27,12 @@
 // the device's read-only partitions and no other UNIX socket than that one and logd's, no TCP/UDP, no abstract socket or
 // signal outside. Without the kernel's confinement of UNIX sockets (Landlock ABI 9) it could reach its app's broker
 // socket, so it does not run there (it ends before any of its code).
+// The sandbox of the system's packages (AHL_UIDS, box.sh appzygote with AHL_APP_SHARED: one zygote for all of them, as on a
+// device) holds processes of several uids under the sandbox's one. As for an isolated process, the refused setresuid and
+// setresgid are where a process gets what its uid gives it on a device: getuid()/geteuid() and getgid()/getegid() report
+// them, and its service manager is the broker socket of its uid, /dev/socket/uid/UID. Nothing confines it to that socket:
+// the system's packages are one trust class here (NAMED DEVIATION, ahl.SystemZygote). To the zygote a peer inside the
+// sandbox is nobody (uid 9999), not the sandbox's uid (the system's): ZygoteConnection refuses it, as on a device.
 // The zygote's init sockets (init.zygote64.rc: socket zygote, socket usap_pool_primary): made here, at their fixed paths
 // (the zygote's descriptor check before each fork knows /dev/socket/ only), when AHL_ZYGOTE_SOCKETS is set; init passes
 // them as ANDROID_SOCKET_<name> as well. Every first use of a deviation is logged once per process (tag ahl-appzygote).
@@ -73,6 +79,9 @@ static int32_t refused(int32_t rc) { return rc != 0 && (errno == EPERM || errno 
 
 static int32_t isolated = -1;   // the isolated uid of this process, or -1
 static int32_t app_uid = -1;    // AHL_UID (Flatpak), or -1
+static int32_t shared;          // AHL_UIDS: the sandbox of the system's packages
+static int32_t own_uid = -1;    // there: the uid this process was specialized to, or -1 (the zygote)
+static int32_t own_gid = -1;
 static char world[256];         // AHL_WORLD (Flatpak), or empty
 static size_t world_len;
 
@@ -100,14 +109,15 @@ int setresuid(uid_t r, uid_t e, uid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresuid, r, e, s);   // bionic: a plain system call as well
     if (!refused(rc)) return rc;
     if (is_isolated(r)) isolate(r);
+    else if (shared) { own_uid = (int32_t)r; tell(0, "setresuid refused by the sandbox, the uid reported and its broker socket used"); }
     else tell(0, "setresuid refused by the sandbox, the app's uid kept");
     errno = 0;
     return 0;
 }
-uid_t getuid(void) { return isolated >= 0 ? (uid_t)isolated : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_getuid); }
-uid_t geteuid(void) { return isolated >= 0 ? (uid_t)isolated : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_geteuid); }
-gid_t getgid(void) { return app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getgid); }
-gid_t getegid(void) { return app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getegid); }
+uid_t getuid(void) { return isolated >= 0 ? (uid_t)isolated : own_uid >= 0 ? (uid_t)own_uid : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_getuid); }
+uid_t geteuid(void) { return isolated >= 0 ? (uid_t)isolated : own_uid >= 0 ? (uid_t)own_uid : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_geteuid); }
+gid_t getgid(void) { return own_gid >= 0 ? (gid_t)own_gid : app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getgid); }
+gid_t getegid(void) { return own_gid >= 0 ? (gid_t)own_gid : app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getegid); }
 
 ssize_t readlink(const char* p, char* buf, size_t n) {
     ssize_t r = ((ssize_t (*)(const char*, char*, size_t))real("readlink"))(p, buf, n);
@@ -121,14 +131,16 @@ ssize_t readlink(const char* p, char* buf, size_t n) {
 int connect(int fd, const struct sockaddr* a, socklen_t len) {
     int (*f)(int, const struct sockaddr*, socklen_t) = (int (*)(int, const struct sockaddr*, socklen_t))real("connect");
     const struct sockaddr_un* u = (const struct sockaddr_un*)a;
-    if (isolated < 0 || a == NULL || a->sa_family != AF_UNIX || strcmp(u->sun_path, "/dev/socket/rpc_servicemanager") != 0) return f(fd, a, len);
+    if ((isolated < 0 && own_uid < 0) || a == NULL || a->sa_family != AF_UNIX || strcmp(u->sun_path, "/dev/socket/rpc_servicemanager") != 0) return f(fd, a, len);
     struct sockaddr_un own = {.sun_family = AF_UNIX};
-    snprintf(own.sun_path, sizeof(own.sun_path), "/dev/socket/isolated/%u", (uint32_t)isolated);
+    if (isolated >= 0) snprintf(own.sun_path, sizeof(own.sun_path), "/dev/socket/isolated/%u", (uint32_t)isolated);
+    else snprintf(own.sun_path, sizeof(own.sun_path), "/dev/socket/uid/%u", (uint32_t)own_uid);
     return f(fd, (const struct sockaddr*)&own, sizeof(own));
 }
 int setresgid(gid_t r, gid_t e, gid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresgid, r, e, s);
     if (!refused(rc)) return rc;
+    if (shared) own_gid = (int32_t)r;
     tell(1, "setresgid refused by the sandbox, the app's gid kept");
     errno = 0;
     return 0;
@@ -190,6 +202,7 @@ int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
     if (rc != 0 || level != SOL_SOCKET || name != SO_PEERCRED || len == NULL || *len < sizeof(struct ucred)) return rc;
     struct ucred* c = (struct ucred*)value;
     if (c->pid != 0) {
+        if (shared && own_uid < 0) { c->uid = 9999; c->gid = 9999; return rc; }   // the shared zygote: a peer inside is AID_NOBODY
         if (app_uid < 0) return rc;
         c->uid = (uid_t)(isolated >= 0 ? isolated : app_uid);   // a process of this sandbox: the app's, not the user's uid
         c->gid = (gid_t)app_uid;
@@ -243,6 +256,7 @@ static void init_socket(const char* name) {
 __attribute__((constructor)) static void zygote_sockets(void) {
     const char* v = getenv("AHL_UID");   // the zygote's views (Flatpak, above), kept by its children (forks), not in their environment
     if (v != NULL) { app_uid = (int32_t)strtol(v, NULL, 10); unsetenv("AHL_UID"); }
+    if (getenv("AHL_UIDS") != NULL) { shared = 1; unsetenv("AHL_UIDS"); }
     v = getenv("AHL_WORLD");
     if (v != NULL && strlen(v) < sizeof(world)) { strcpy(world, v); world_len = strlen(world); unsetenv("AHL_WORLD"); }
     const char* sdk = getenv("AHL_SDK");
