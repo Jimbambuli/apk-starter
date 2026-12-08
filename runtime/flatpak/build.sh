@@ -6,7 +6,7 @@
 #   and committed again; default WORK/state and WORK/repo); FB_NO_INSTALL=1: only the repo, not the user installation (the bundle or a pull from the repo delivers it)
 set -e
 T=$(readlink -f $1); WK=$(mkdir -p $2 && readlink -f $2); BR=${3:-master}; F=$(cd $(dirname $0) && pwd -P); ID=io.github.Jimbambuli.ApkStarter
-for d in art system broker java own webview bionic digitalis data device; do [ -d $T/$d ] && [ ! -L $T/$d ] || { echo "tree: $d missing or a symlink"; exit 2; }; done
+for d in art system broker java own webview bionic digitalis data device venus; do [ -d $T/$d ] && [ ! -L $T/$d ] || { echo "tree: $d missing or a symlink"; exit 2; }; done
 INST=--install; [ -n "$FB_NO_INSTALL" ] && INST=
 S=$WK/stage; mkdir -p $S/src; ST=${FB_STATE:-$WK/state}; RP=${FB_REPO:-$WK/repo}; mkdir -p $ST
 cp $F/$ID.yml $F/$ID.metainfo.xml $F/$ID.desktop $F/$ID.svg $S/; cp $F/src/mkroot.sh $F/src/hostlibs.sh $F/src/apk-starter.sh $F/src/ahl-box.sh $S/src/
