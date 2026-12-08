@@ -163,7 +163,7 @@ final class Broker {
             // the SELinux contexts of system_server and the native services)
             if (System.getenv("AHL_DEVICE_ART") != null && (Binder.getCallingPid() == Process.myPid() || Binder.getCallingUid() == Process.SYSTEM_UID
                     || Hals.nativeUid(Binder.getCallingUid()))) {
-                SERVICES.put(n, b); Rpc.serviceAdded(n, b); return;
+                SERVICES.put(n, b); Rpc.serviceAdded(n, b); Hals.notifyAdded(n, b); return;
             }
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
