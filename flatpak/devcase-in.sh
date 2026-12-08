@@ -2,6 +2,7 @@
 # the world's log, then the steps of CASE through the shell (box.sh am: its own portal sub-sandbox); then every process ends
 O=$1; export AHL_TREE=/app/ahl AHL_HOME=$2; C=$3; B=/app/ahl/broker; A=$O/apk   # A: the test apps (devcase.sh)
 [ "$C" = starter ] || export AHL_STARTER_APK=$A/ststarter.apk   # the starter app: its stand-in, as the smoke parts (case starter: the real one)
+[ "$C" = starter ] && [ -f $A/starter.apk ] && export AHL_STARTER_APK=$A/starter.apk   # another real one (FP_STARTER_APK)
 bash $B/device-world.sh > $O/broker.log 2>&1 & w=$!
 for i in $(seq 300); do [ -S /dev/socket/logdr ] && break; sleep 0.1; done
 env -i /system/bin/logcat -b all > $O/logcat.txt 2>&1 &
@@ -33,6 +34,7 @@ case $C in
     app $A/web.apk io.github.jimbambuli.ahl.web
     for i in $(seq 600); do grep -qs 'WEB pixels' $O/logcat.txt && break; sleep 0.1; done
     grep -h 'WEB ' $O/logcat.txt > $O/web.txt;;
+  starter) sleep 10;;   # the system services' steps (broker.log), the roles (logcat)
   dex)
     for a in hello; do p=io.github.jimbambuli.ahl.$a
       sh package install -S $(stat -c %s $A/$a.apk) < $A/$a.apk > $O/install-$a.txt 2>&1
