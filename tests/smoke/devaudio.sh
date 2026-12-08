@@ -84,7 +84,7 @@ chk "a process of the app plays through AudioTrack and audioserver, no underrun"
 chk "the app's own PipeWire node android.app.UID named after its package" "grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$PKG\"' $O/nodes.txt"
 chk "the app's node is linked to the sink while it plays" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
 chk "the recording has the tone: 440 Hz in at least 5 seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 5 ]"
-chk "its level is that of the default media volume (RMS 80 to 150)" "[ \$(awk '\$6 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq.txt | wc -l) -ge 5 ]"
+chk "its level is that of the default media volume (RMS 80 to 150)" "[ \$(awk '\$7 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq.txt | wc -l) -ge 5 ]"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; sleep 1
 chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
