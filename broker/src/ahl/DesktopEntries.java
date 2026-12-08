@@ -41,31 +41,47 @@ final class DesktopEntries {
     /** A value on one line (the spec's escapes for newline and backslash). */
     static String value(CharSequence s) { return s.toString().replace("\\", "\\\\").replace("\n", " ").replace("\r", " ").strip(); }
 
+    /** host-ART path: a package of the broker's own package manager */
     static void installed(Pm.Pkg k) {
+        java.util.List<android.content.IntentFilter> f = new java.util.ArrayList<>();
+        for (android.content.pm.PackageParser.Activity a : k.p.activities) if (a.info.exported) f.addAll(a.intents);
+        installed(k.name, D.systemContext(), f);
+    }
+    /** device-ART path: a package of the unchanged PackageManager (PackageManagerInternal.getPackage: its parsed activities) */
+    static void installed(String pkg, Context sys) {
+        com.android.server.pm.pkg.AndroidPackage p = com.android.server.LocalServices.getService(android.content.pm.PackageManagerInternal.class).getPackage(pkg);
+        if (p == null) return;
+        java.util.List<android.content.IntentFilter> f = new java.util.ArrayList<>();
+        for (com.android.internal.pm.pkg.component.ParsedActivity a : p.getActivities())
+            if (a.isExported()) for (com.android.internal.pm.pkg.component.ParsedIntentInfo i : a.getIntents()) f.add(i.getIntentFilter());
+        installed(pkg, sys, f);
+    }
+    /** filters: the intent filters of its exported activities */
+    private static void installed(String pkg, Context sys, java.util.List<android.content.IntentFilter> filters) {
         File data = data();
-        if (data == null && !PORTAL || AppConfig.get(k.name, "menu") != null) return;
-        if (PORTAL && Boolean.TRUE.equals(has(k.name))) return;   // an update: no dialog again, the entry stays
-        if (Broker.pm.query(new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-                        .setPackage(k.name), null, 0, 0).isEmpty()) {
-            D.log("broker: " + k.name + " has no launcher activity: no desktop entry");   // as a launcher shows it
-            removed(k.name);
+        if (data == null && !PORTAL || AppConfig.get(pkg, "menu") != null) return;
+        if (PORTAL && Boolean.TRUE.equals(has(pkg))) return;   // an update: no dialog again, the entry stays
+        if (sys.getPackageManager().queryIntentActivities(new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(pkg), 0).isEmpty()) {
+            D.log("broker: " + pkg + " has no launcher activity: no desktop entry");   // as a launcher shows it
+            removed(pkg);
             return;
         }
         try {
-            Context ctx = D.systemContext().createPackageContext(k.name, 0);
+            Context ctx = sys.createPackageContext(pkg, 0);
             ApplicationInfo ai = ctx.getApplicationInfo();
             Configuration c = new Configuration(ctx.getResources().getConfiguration());
             c.setLocale(Locale.ROOT);
-            CharSequence name = label(ctx.createConfigurationContext(c), ai, k.name);
+            CharSequence name = label(ctx.createConfigurationContext(c), ai, pkg);
             Locale desk = desktopLocale();
             CharSequence local = null;
-            if (desk != null) { c.setLocale(desk); local = label(ctx.createConfigurationContext(c), ai, k.name); }
+            if (desk != null) { c.setLocale(desk); local = label(ctx.createConfigurationContext(c), ai, pkg); }
             // the icon: 256 px, as the launcher draws it (adaptive icons: foreground on background in the system mask)
             Drawable d = ai.loadIcon(ctx.getPackageManager());
-            String links = links(k) + fileTypes(k);   // the desktop gives a link or a file (file:// Uri, Shell.startFile) with %u
-            write(data, k.name, k.name, name, local, desk, d, (links.isEmpty() ? "start " : "--uri %u ") + quote(k.name), links);
+            String links = links(filters) + fileTypes(filters);   // the desktop gives a link or a file (file:// Uri, Shell.startFile) with %u
+            write(data, pkg, pkg, name, local, desk, d, (links.isEmpty() ? "start " : "--uri %u ") + quote(pkg), links);
         } catch (Throwable e) {
-            D.log("broker: desktop entry of " + k.name + " not written: " + (e.getCause() != null ? e.getCause() : e));
+            D.log("broker: desktop entry of " + pkg + " not written: " + (e.getCause() != null ? e.getCause() : e));
         }
     }
 
@@ -130,14 +146,11 @@ final class DesktopEntries {
 
     /** x-scheme-handler types of the app's links; not what is no link of a desktop (files, Android's own). */
     static final java.util.Set<String> NO_LINKS = java.util.Set.of("file", "content", "package", "javascript", "data", "about", "blob", "intent", "android-app", "market");
-    static String links(Pm.Pkg k) {
+    static String links(java.util.List<android.content.IntentFilter> filters) {
         java.util.Set<String> s = new java.util.TreeSet<>();
-        for (android.content.pm.PackageParser.Activity a : k.p.activities) {
-            if (!a.info.exported) continue;
-            for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents) {
-                if (!i.hasAction(android.content.Intent.ACTION_VIEW) || !i.hasCategory(android.content.Intent.CATEGORY_BROWSABLE)) continue;
-                for (int n = 0; n < i.countDataSchemes(); n++) s.add(i.getDataScheme(n).toLowerCase(Locale.ROOT));
-            }
+        for (android.content.IntentFilter i : filters) {
+            if (!i.hasAction(android.content.Intent.ACTION_VIEW) || !i.hasCategory(android.content.Intent.CATEGORY_BROWSABLE)) continue;
+            for (int n = 0; n < i.countDataSchemes(); n++) s.add(i.getDataScheme(n).toLowerCase(Locale.ROOT));
         }
         StringBuilder b = new StringBuilder();
         for (String x : s) if (x.matches("[a-z][a-z0-9+.-]*") && !NO_LINKS.contains(x)) b.append("x-scheme-handler/").append(x).append(';');
@@ -146,21 +159,18 @@ final class DesktopEntries {
 
     /** The file types its activities open (VIEW) or take as a share (SEND, SEND_MULTIPLE): exported, DEFAULT, with a type
      *  and no scheme or content/file; wildcard types as "image/*", never every type. */
-    static String fileTypes(Pm.Pkg k) {
+    static String fileTypes(java.util.List<android.content.IntentFilter> filters) {
         java.util.Set<String> s = new java.util.TreeSet<>();
-        for (android.content.pm.PackageParser.Activity a : k.p.activities) {
-            if (!a.info.exported) continue;
-            for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents) {
-                if (!(i.hasAction(android.content.Intent.ACTION_VIEW) || i.hasAction(android.content.Intent.ACTION_SEND) || i.hasAction(android.content.Intent.ACTION_SEND_MULTIPLE))
-                        || !i.hasCategory(android.content.Intent.CATEGORY_DEFAULT) || i.countDataTypes() == 0) continue;
-                boolean files = i.countDataSchemes() == 0;
-                for (int n = 0; n < i.countDataSchemes(); n++) files |= i.getDataScheme(n).equals("content") || i.getDataScheme(n).equals("file");
-                if (!files) continue;
-                for (int n = 0; n < i.countDataTypes(); n++) {
-                    String t = i.getDataType(n).toLowerCase(Locale.ROOT);
-                    if (!t.contains("/")) t += "/*";   // IntentFilter keeps "image/*" as "image"
-                    if (!t.equals("*/*") && t.matches("[a-z0-9.+-]+/[a-z0-9.+*-]+")) s.add(t);
-                }
+        for (android.content.IntentFilter i : filters) {
+            if (!(i.hasAction(android.content.Intent.ACTION_VIEW) || i.hasAction(android.content.Intent.ACTION_SEND) || i.hasAction(android.content.Intent.ACTION_SEND_MULTIPLE))
+                    || !i.hasCategory(android.content.Intent.CATEGORY_DEFAULT) || i.countDataTypes() == 0) continue;
+            boolean files = i.countDataSchemes() == 0;
+            for (int n = 0; n < i.countDataSchemes(); n++) files |= i.getDataScheme(n).equals("content") || i.getDataScheme(n).equals("file");
+            if (!files) continue;
+            for (int n = 0; n < i.countDataTypes(); n++) {
+                String t = i.getDataType(n).toLowerCase(Locale.ROOT);
+                if (!t.contains("/")) t += "/*";   // IntentFilter keeps "image/*" as "image"
+                if (!t.equals("*/*") && t.matches("[a-z0-9.+-]+/[a-z0-9.+*-]+")) s.add(t);
             }
         }
         StringBuilder b = new StringBuilder();
