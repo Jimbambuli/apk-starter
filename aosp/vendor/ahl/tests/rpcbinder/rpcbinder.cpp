@@ -11,6 +11,11 @@
  * and oneway (PING): both have to be taken. The same with a single incoming thread, as a session without the rule: the
  * second call has to wait, which shows that the case tells the difference.
  *
+ * hand-written: a proxy written by hand for the kernel's binder fills its Parcel without naming the target
+ * (Parcel::markForBinder): interface token, a number, a binder of this process, the target's own proxy, a file
+ * descriptor (ECHO). The call has to arrive as it was written (aosp/patches/frameworks-native-0027). The same with a
+ * Parcel made for another session, as the Parcels of a process with a default session are.
+ *
  * exit 0 if all of that holds; one line per case on stdout.
  */
 #include <binder/Binder.h>
@@ -18,12 +23,15 @@
 #include <binder/RpcServer.h>
 #include <binder/RpcSession.h>
 
+#include <android-base/unique_fd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -33,11 +41,15 @@ using namespace android;
 using namespace std::chrono_literals;
 
 namespace {
-enum : uint32_t { HOLD = IBinder::FIRST_CALL_TRANSACTION, NOTE, COUNT, RELEASE, SET_CALLBACK, WAIT };   // the service
+enum : uint32_t { HOLD = IBinder::FIRST_CALL_TRANSACTION, NOTE, COUNT, RELEASE, SET_CALLBACK, WAIT, ECHO };   // the service
 enum : uint32_t { CALLBACK = IBinder::FIRST_CALL_TRANSACTION, PING };                                   // the client's callback
 constexpr auto kHold = 10s;         // a waiting handler waits for its release at most that long
 constexpr int32_t kRounds = 64;     // more than the session has connections
 constexpr int64_t kAtOnceMs = 1000; // answered "at once": far below kHold
+constexpr int32_t kNumber = 7;      // ECHO's number
+const String16 kInterface("ahl.tests.IRpcBinder");
+
+bool send(const sp<IBinder>& binder, uint32_t code, int32_t number, uint32_t flags);
 
 class Service : public BBinder {
   public:
@@ -85,6 +97,21 @@ class Service : public BBinder {
                 mCv.wait_for(l, kHold, [&] { return mReleased; });
                 mWaiting = false;
                 return OK;
+            case ECHO: {   // what arrived: the number, whether the callback took a call, the second binder is this
+                           // service, the descriptor's byte could be read
+                l.unlock();
+                if (!data.enforceInterface(kInterface)) return BAD_TYPE;
+                const int32_t number = data.readInt32();
+                const sp<IBinder> callback = data.readStrongBinder();
+                const sp<IBinder> self = data.readStrongBinder();
+                const int fd = data.readFileDescriptor();   // the Parcel's
+                char c = 0;
+                reply->writeInt32(number);
+                reply->writeBool(callback != nullptr && send(callback, PING, 0, 0));
+                reply->writeBool(self.get() == this);
+                reply->writeBool(fd >= 0 && read(fd, &c, 1) == 1 && c == 'x');
+                return OK;
+            }
             default:
                 return BBinder::onTransact(code, data, reply, flags);
         }
@@ -160,10 +187,12 @@ struct Pair {
         path = dir + "/" + name;
         server->setRootObject(service);
         server->setMaxThreads(RpcSession::kConnections);
+        server->setSupportedFileDescriptorTransportModes({RpcSession::FileDescriptorTransportMode::UNIX});
         if (server->setupUnixDomainServer(path.c_str()) != OK) return false;
         server->start();
         session->setMaxIncomingThreads(incomingThreads);
         session->setMaxOutgoingConnections(RpcSession::kConnections);
+        session->setFileDescriptorTransportMode(RpcSession::FileDescriptorTransportMode::UNIX);
         if (session->setupUnixDomainClient(path.c_str()) != OK) return false;
         connected = true;
         remote = session->getRootObject();
@@ -232,6 +261,37 @@ bool nested(const std::string& dir, const char* name, size_t incomingThreads) {
            incomingThreads, waiting ? "waiting there" : "not reached", atOnce ? "taken at once" : "not taken until it returned");
     return waiting && atOnce;
 }
+
+// ECHO as a hand-written proxy sends it: the Parcel is not marked for the service. With `other` it is one made for that
+// binder's session instead, and carries no proxy (a binder of one session does not go into a Parcel of another).
+bool handWritten(const sp<IBinder>& service, const sp<IBinder>& other) {
+    int pipeFds[2];
+    if (pipe2(pipeFds, O_CLOEXEC) != 0) return false;
+    const android::base::unique_fd in(pipeFds[0]), out(pipeFds[1]);
+    if (write(out.get(), "x", 1) != 1) return false;
+    Parcel data, reply;
+    if (other != nullptr) data.markForBinder(other);
+    const sp<IBinder> proxy = other == nullptr ? service : nullptr;
+    if (data.writeInterfaceToken(kInterface) != OK || data.writeInt32(kNumber) != OK ||
+        data.writeStrongBinder(sp<Callback>::make(service)) != OK || data.writeStrongBinder(proxy) != OK ||
+        data.writeDupFileDescriptor(in.get()) != OK || service->transact(ECHO, data, &reply) != OK) {
+        return false;
+    }
+    int32_t number = 0;
+    bool called = false, same = false, byte = false;
+    return reply.readInt32(&number) == OK && reply.readBool(&called) == OK && reply.readBool(&same) == OK &&
+            reply.readBool(&byte) == OK && number == kNumber && called && same == (proxy != nullptr) && byte;
+}
+
+bool handWritten(const std::string& dir) {
+    Pair p, q;
+    if (!p.connect(dir, "hand", RpcSession::kConnections) || !q.connect(dir, "other", RpcSession::kConnections)) return false;
+    const bool unmarked = handWritten(p.remote, nullptr);
+    const bool foreign = handWritten(p.remote, q.remote);
+    printf("rpcbinder hand-written: a Parcel without a target: %s; a Parcel of another session: %s\n",
+           unmarked ? "arrived as written" : "not sent", foreign ? "arrived as written" : "not sent");
+    return unmarked && foreign;
+}
 }  // namespace
 
 int main() {
@@ -240,6 +300,7 @@ int main() {
     const bool onewayOk = oneway(dir);
     const bool nestedOk = nested(dir, "nested", RpcSession::kConnections);
     const bool single = nested(dir, "single", 1);   // tells the difference: one incoming thread does not take them
+    const bool handWrittenOk = handWritten(dir);
     rmdir(dir);
-    return onewayOk && nestedOk && !single ? 0 : 1;
+    return onewayOk && nestedOk && !single && handWrittenOk ? 0 : 1;
 }
