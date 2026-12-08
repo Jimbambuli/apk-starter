@@ -154,6 +154,8 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
     $R/broker/jni/resolv_device.c $X/out/soong/.intermediates/bionic/libc/crtbegin_dynamic/android_x86_64/crtbegin_dynamic.o -L$S/usr/lib/x86_64-linux-android/35 \
     -lc -ldl -llog -lbinder_ndk $X/out/soong/.intermediates/bionic/libc/crtend_android/android_x86_64/crtend_android.o || return 1
   cp $R/data/ahl_resolv.rc $OUT/system/etc/init/
+  # the system's public libraries (data/device-modules.txt; the module has no install rule, no_full_install), then AHL's
+  cp $I/system/core/rootdir/public.libraries.android.txt/android_x86_64/public.libraries.txt $OUT/system/etc/public.libraries.txt || return 1
   printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libahl_d_wlfocus.so libandroid_servers.so libalarm_jni.so >> $OUT/system/etc/public.libraries.txt
   mesa_venus $X/external/mesa3d || return 1
   # init's linker configuration for this world, with its real paths in the Flatpak
