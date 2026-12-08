@@ -50,7 +50,7 @@ build() {
     front=$next
   done
   sort -u -o $OUT/.inputs $OUT/.inputs
-  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^(system|vendor)/apex/' > $OUT/.files \
+  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^(system|vendor|system/system_ext)/apex/' > $OUT/.files \
     || { echo "device: no installed files in the closure of data/device-modules.txt"; return 1; }
   while read -r f; do [ -f $PO/$f ] || [ -L $PO/$f ] || continue;   # symlinks too: /system/bin/linker64, /system/lib64/libc.so point into /apex
     mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
@@ -110,7 +110,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
   # Their paths as apexd writes them, real ones: the world's (FLATPAK_ROOT, natively the same); PackageManagerService scans the
   # APKs of an APEX only if its preinstalled path lies in a partition's canonical folder (resolveApexToScanPartition).
   mkdir -p $OUT/system/apex/decompressed
-  for f in $(grep -E '^(system|vendor)/apex/[^/]+\.c?apex$' $OUT/.inputs); do   # vendor: com.android.hardware.audio
+  for f in $(grep -E '^(system|vendor|system/system_ext)/apex/[^/]+\.c?apex$' $OUT/.inputs); do   # vendor: com.android.hardware.audio; system_ext: com.android.compos
     mkdir -p $OUT/${f%/*}; cp --reflink=auto $PO/$f $OUT/${f%/*}/
     a=$PO/$f; if [[ $f = *.capex ]]; then a=$OUT/.tmp.apex; $HX/bin/deapexer decompress --input $PO/$f --output $a; fi
     info=$($HX/bin/deapexer info $a); n=$(echo "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["name"])')
@@ -118,7 +118,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
     $HX/bin/deapexer --debugfs_path $HX/bin/debugfs_static --fsckerofs_path $HX/bin/fsck.erofs extract $a $OUT/apex/$n > /dev/null
     rm -rf $OUT/apex/$n/lib   # no 32 bit
     m=/$f; if [[ $f = *.capex ]]; then m=/system/apex/decompressed/$n@$v.decompressed.apex; mv $a $OUT$m; fi
-    echo "  <apex-info moduleName=\"$n\" modulePath=\"$FLATPAK_ROOT$m\" preinstalledModulePath=\"$FLATPAK_ROOT/$f\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$(echo ${f%%/*} | tr a-z A-Z)\"/>" >> $OUT/apex/apex-info-list.xml
+    echo "  <apex-info moduleName=\"$n\" modulePath=\"$FLATPAK_ROOT$m\" preinstalledModulePath=\"$FLATPAK_ROOT/$f\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$(echo ${f%/apex/*} | sed 's|.*/||' | tr a-z A-Z)\"/>" >> $OUT/apex/apex-info-list.xml
   done
   echo '</apex-info-list>' >> $OUT/apex/apex-info-list.xml
   # the composer3 service with the Wayland bridge and the vendor libraries it needs that the world does not have

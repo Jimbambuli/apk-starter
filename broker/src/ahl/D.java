@@ -314,6 +314,20 @@ public final class D {
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
         if (a[0].equals("broker")) {
+            // In the device ART the system server's class loader as ZygoteInit makes it for system_server (SYSTEMSERVERCLASSPATH,
+            // parent the boot class loader) and the broker in a child of it: the system server jars' odex files of the device
+            // build hold exactly this class loader context, ART takes their compiled code only with it (with broker.dex on the
+            // same class path the standalone jars' code is rejected, "ClassLoaderContext classpath size mismatch")
+            if (System.getenv("AHL_DEVICE_ART") != null && D.class.getClassLoader() == ClassLoader.getSystemClassLoader()) {
+                java.lang.reflect.Method m = Class.forName("com.android.internal.os.ZygoteInit").getDeclaredMethod("getOrCreateSystemServerClassLoader");
+                m.setAccessible(true);
+                ClassLoader broker = new dalvik.system.PathClassLoader(System.getProperty("java.class.path"),
+                        System.getProperty("java.library.path"), (ClassLoader) m.invoke(null));
+                Thread.currentThread().setContextClassLoader(broker);
+                try { broker.loadClass(D.class.getName()).getMethod("main", String[].class).invoke(null, (Object) a); }
+                catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+                return;
+            }
             // In the device ART (app_process64) RuntimeInit's handler of uncaught exceptions asks the activity manager to
             // kill the process: the broker is the service manager itself, libbinder waits for one forever and the handler
             // holds ActivityManager's singleton, every later caller blocks (a hang, not an end). As system_server, the broker

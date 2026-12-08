@@ -55,3 +55,6 @@ com.android.i18n com.android.ipsec com.android.media com.android.media.swcodec c
 com.android.neuralnetworks com.android.nfcservices com.android.ondevicepersonalization com.android.os.statsd
 com.android.permission com.android.profiling com.android.resolv com.android.rkpd com.android.runtime com.android.scheduling
 com.android.sdkext com.android.telephonycore com.android.tethering com.android.tzdata com.android.uwb com.android.wifi
+# the compos APEX (system_ext): derive_classpath puts its service-compos.jar on SYSTEMSERVERCLASSPATH as on the device the
+# system server jars were compiled for; without it the class loader context of every jar after it differs from its odex
+com.android.compos
