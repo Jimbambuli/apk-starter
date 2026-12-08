@@ -8,6 +8,8 @@
 #    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), the app's own zygote forks it (today's app process,
 #    host ART), its ActivityThread attaches to AMS and the activity reaches onResume;
 #  - the starter app (its stand-in) is a privileged app of /product the PackageManager scanned (broker/device-world.sh);
+#  - the shell's config sets and reads an app's settings through the provider of the system package AhlAppConfig, which
+#    the unchanged ActivityManager installed in the broker (installSystemProviders) and which hands the call to ahl.app_config;
 #  - every process ends with the broker.
 # usage: sysserv.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
@@ -37,6 +39,9 @@ sh package list packages -f io.github.jimbambuli.apkstarter > $O/starter.txt 2>&
 sh activity start-activity -W -n io.github.jimbambuli.ahl.hello/.Main > $O/start.txt 2>&1
 for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log && break; sleep 0.1; done
 grep -rhs 'HELLO on' $H/log > $O/hello.txt
+# the starter's settings of an app (the shell's config: AMS -> AhlAppConfig's provider -> ahl.app_config)
+timeout 120 bash $B/box.sh am cmd config put io.github.jimbambuli.ahl.hello sdk 34 > $O/config.txt 2>&1
+timeout 120 bash $B/box.sh am cmd config get io.github.jimbambuli.ahl.hello >> $O/config.txt 2>&1
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 grep -v '^#' $B/system-services.txt | awk '$1 == "step" {print $2}' > $O/list.txt
 # a failed step or install: the broker's threads (ART's dump on SIGQUIT goes to the log), for the cause
@@ -49,6 +54,7 @@ chk "the shell installs the app through PackageManagerService" "grep -q '^Succes
 chk "the starter app is a privileged app of /product" "grep -qx 'package:/product/priv-app/ApkStarter/ApkStarter.apk=io.github.jimbambuli.apkstarter' $O/starter.txt && grep -q 'PRIVILEGED' $O/starter.txt"
 chk "ActivityManagerService starts its process through AHL's zygote socket" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked' $O/broker.log"
 chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
+chk "an app's settings through the system process' provider (AhlAppConfig, ahl.app_config)" "grep -qx 'sdk=34' $O/config.txt && grep -qx 'label=.*' $O/config.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 grep -o 'stand-in: [^ ]* [^ ]*' $O/broker.log | sort -u > $O/standins.txt
