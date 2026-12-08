@@ -289,8 +289,7 @@ bool handWritten(const sp<IBinder>& service, const sp<IBinder>& other) {
 // An unmarked Parcel with a proxy of another session (`foreign`) is not sent to `service`.
 bool foreignProxyRefused(const sp<IBinder>& service, const sp<IBinder>& foreign) {
     Parcel data, reply;
-    return data.writeInterfaceToken(kInterface) == OK && data.writeStrongBinder(foreign) == OK &&
-            service->transact(SET_CALLBACK, data, &reply) != OK;
+    return data.writeStrongBinder(foreign) == OK && service->transact(SET_CALLBACK, data, &reply) != OK;
 }
 
 // the mean time in ns of a call SET_CALLBACK (with a binder) or COUNT (without), its Parcel marked for the service or not
@@ -301,9 +300,11 @@ int64_t callNs(const sp<IBinder>& service, bool marked, bool withBinder) {
     for (int32_t i = 0; i < kCalls; ++i) {
         Parcel data, reply;
         if (marked) data.markForBinder(service);
-        data.writeInterfaceToken(kInterface);
-        data.writeInt32(i);
-        if (withBinder) data.writeStrongBinder(local);
+        if (withBinder) {
+            data.writeStrongBinder(local);
+        } else {
+            data.writeInt32(i);
+        }
         if (service->transact(withBinder ? SET_CALLBACK : COUNT, data, &reply) != OK) return -1;
     }
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t).count() / kCalls;
