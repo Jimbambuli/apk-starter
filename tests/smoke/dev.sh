@@ -105,8 +105,9 @@ IN
 bioui() {
   mkdir -p $O/bioui; mkfifo $O/bioui.ctl
   python3 -I $G/devfake.py $O/bioui.bus fprint < $O/bioui.ctl > $O/bioui.log 2>&1 & local FP=$!; exec 8> $O/bioui.ctl; sleep 1
-  AHL_SYSTEM_BUS=unix:path=$O/bioui.bus AHL_SYSAPPS=1 AHL_AM_URL=bioprompt,8000,bioprompt AHL_HWUI_RENDERER=skiagl bash $G/gui.sh $T $O/bioui $B/dev.apk io.github.jimbambuli.ahl.dev 10170 "" "waitlog:done bioprompt" wait:3 \
-    app:$DESK "see:Titel" shot:prompt "click:Passwort" app:io.github.jimbambuli.ahl.dev "waitlog:bio negative" wait:6 key:1 wait:1 "waitlog:bio error 10" > $O/bioui.txt 2>&1
+  AHL_SYSTEM_BUS=unix:path=$O/bioui.bus AHL_SYSAPPS=1 AHL_AM_URL=bioprompt,bioafternegative,bioprompt AHL_HWUI_RENDERER=skiagl bash $G/gui.sh $T $O/bioui $B/dev.apk io.github.jimbambuli.ahl.dev 10170 "" "waitlog:done bioprompt" wait:3 \
+    app:$DESK "see:Titel" shot:prompt "click:Passwort" app:io.github.jimbambuli.ahl.dev "waitlog:bio negative" \
+    "waitlog:(?s)bio negative.*bio prompt = shown" app:$DESK "see:Titel" app:io.github.jimbambuli.ahl.dev wait:1 key:1 "waitlog:bio error 10" > $O/bioui.txt 2>&1
   kill $FP; exec 8>&-
   chk $O/bioui/app.log 'bio negative -2' "the dialog's negative button"
   chk $O/bioui/app.log 'bio error 10 ' "Escape: cancelled by the user"

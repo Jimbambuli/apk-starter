@@ -60,7 +60,7 @@ while True: f.write(block); f.flush(); time.sleep(0.1)
 " & MIC=\$!
 parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=\$!
 export AHL_PULSE=$O/xdg/pulse/native
-python3 -I $B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &   # test notification service (desktop stand-in)
+python3 -I $B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 & ND=\$!   # test notification service (desktop stand-in)
 for i in \$(seq 300); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner org.freedesktop.Notifications 2>/dev/null | grep -q true && break; sleep 0.1; done
 if [ "$SYS_NM" != host ]; then
   python3 -I $B/nmfake.py $O/nm.ctl host > $O/nmfake.log 2>&1 & NM=\$!
@@ -94,7 +94,7 @@ if [ "$SYS_NM" != host ]; then
   echo ethernet > $O/nm.ctl; seen 'SYS hold released network back'
 fi
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null ; sleep 1   # in a Flatpak the portal of this test bus ends the sub-sandboxes of the gone broker
-kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
+kill \$REC \$MIC \${NM:-} \$ND \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 AHL_TEST_SESSION=$O nice -n 19 ionice -c3 timeout 120 dbus-run-session --config-file=$O/bus.conf -- bash $O/inner.sh
 # every process of the test session ends with the part (a service the bus started, a daemon of a step): marked by AHL_TEST_SESSION
@@ -114,7 +114,7 @@ for i in range(0, len(a) - r // 10, r // 10):        # 100 ms blocks: dominant f
 print('OUT ' + ' '.join('%dHz*%d' % (f, n) for f, n in seg if n >= 3))
 " > $O/out.txt 2>&1
 { grep -E '^D broker: (net|audio|job|alarm|keystore)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
-  grep -E 'WORK |FATAL' $O/work.log | head -10; grep -h 'not seen\|SYS hold' $O/seen.txt $O/app.log 2>/dev/null; cat $O/notify.log $O/leftover.txt 2>/dev/null; cat $O/aaudio.txt; grep SLES $O/sles.txt; cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
+  grep -E 'WORK |FATAL' $O/work.log | head -10; cat $O/seen.txt 2>/dev/null; cat $O/notify.log $O/leftover.txt 2>/dev/null; cat $O/aaudio.txt; grep SLES $O/sles.txt; cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
 [ "$SYS_NM" = host ] || [ "$SYS_RECORD" = denied ] && exit 0   # variants: looked at by hand
 grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net https https://[^ ]* -> 200 ' $O/app.log \
