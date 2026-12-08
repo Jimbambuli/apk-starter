@@ -332,6 +332,7 @@ final class SystemServices {
             if (ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WEBVIEW))
                 webView = ssm.startService(com.android.server.webkit.WebViewUpdateService.class);
         });
+        steps.put("tombstones", () -> ssm.startService(com.android.server.os.NativeTombstoneManagerService.class));
         steps.put("telephonyregistry", () -> android.os.ServiceManager.addService("telephony.registry",
                 new com.android.server.TelephonyRegistry(ctx, new com.android.server.TelephonyRegistry.ConfigurationProvider())));
         steps.put("accounts", () -> ssm.startService("com.android.server.accounts.AccountManagerService$Lifecycle"));

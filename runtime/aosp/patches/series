@@ -25,6 +25,7 @@ art art-0004-host-zygote-no-boot-classpath-verification.diff
 art art-0005-host-zygote-jit-cache-sealed.diff
 art art-0006-host-sdk-version.diff
 art art-0007-host-nativebridge-visible.diff
+art art-0008-artd-java-proxies-rpc.diff
 system/tools/aidl system-tools-aidl-0001-java-rpc-proxies.diff
 build/soong build-soong-0001-java-aidl-rpc.diff
 system/core system-core-0002-host-ashmem-memfd.diff

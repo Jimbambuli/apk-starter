@@ -31,6 +31,15 @@ mkdir -p ${AHL_RUN%/*}/broker/system; echo "uid 10130 android:record_audio 0" > 
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the machine's system bus (PipeWire's Avahi modules)
 . $B/docguard.sh; doc_guard || exit 2
+# The test bus starts only the portals the broker uses (xdg-desktop-portal, the document portal, the permission store, the
+# Flatpak portal), none of the desktop's other services: a watch on org.freedesktop.Notifications would start the desktop's
+# notification service there, which outlives the test. Notifications go to the test's own service (notifyd.py).
+mkdir -p $O/services
+for n in org.freedesktop.portal.Desktop org.freedesktop.portal.Documents org.freedesktop.impl.portal.PermissionStore org.freedesktop.portal.Flatpak; do
+  for d in /usr/local/share/dbus-1/services /usr/share/dbus-1/services; do
+    [ -f $d/$n.service ] && { grep -v '^SystemdService=' $d/$n.service > $O/services/$n.service; break; }; done
+done
+sed "s#</busconfig>#  <servicedir>$O/services</servicedir>\n</busconfig>#" $T/data/bus.conf > $O/bus.conf
 cat > $O/inner.sh <<IN
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
@@ -51,6 +60,8 @@ while True: f.write(block); f.flush(); time.sleep(0.1)
 " & MIC=\$!
 parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=\$!
 export AHL_PULSE=$O/xdg/pulse/native
+python3 -I $B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 & ND=\$!   # test notification service (desktop stand-in)
+for i in \$(seq 300); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner org.freedesktop.Notifications 2>/dev/null | grep -q true && break; sleep 0.1; done
 if [ "$SYS_NM" != host ]; then
   python3 -I $B/nmfake.py $O/nm.ctl host > $O/nmfake.log 2>&1 & NM=\$!
   for i in \$(seq 50); do grep -q '^bus ' $O/nmfake.log && break; sleep 0.1; done
@@ -59,6 +70,7 @@ fi
 ${AHL_BOX:-bash $B/box.sh} broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving /' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 AL=${AHL_RUN%/*}/log/$P.log
+seen() { for i in \$(seq 300); do grep -q "\$1" \$AL 2>/dev/null && return 0; sleep 0.1; done; echo "not seen in 30 s: \$1" >> $O/seen.txt; return 1; }
 # a device plugged in and out while the app has an AudioDeviceCallback: a USB headset (as the server describes one)
 ( for i in \$(seq 600); do grep -q 'SYS audio devcb registered' \$AL 2>/dev/null && break; sleep 0.1; done
   m=\$(pactl load-module module-null-sink sink_name=plug rate=44100 channels=2 sink_properties="device.bus=usb device.form_factor=headset alsa.card=3 alsa.device=0 device.description=Plug")
@@ -73,12 +85,21 @@ PULSE_SERVER=unix:$O/xdg/pulse/native SDL_AUDIODRIVER=pulseaudio $B/sles_test > 
 # WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.work 1 headless 2> $O/am-work.log
 for i in \$(seq 300); do grep -q 'WORK doWork' ${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.work.log 2>/dev/null && grep -qE 'WORK foreground|FATAL' ${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.work.log && break; sleep 0.1; done
-# network changes through the fake NetworkManager: ethernet -> ethernet and wifi (metered) beside it -> wifi -> no network -> ethernet
-[ "$SYS_NM" != host ] && for s in both wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
+# network changes through the fake NetworkManager: ethernet -> ethernet and wifi (metered) beside it -> wifi -> no network -> ethernet;
+# each change once the app saw the one before (the app's process has work until the network is back: step hold)
+if [ "$SYS_NM" != host ]; then
+  echo both > $O/nm.ctl; seen 'SYS net listen onAvailable .* wifi=true .* all=2'
+  echo wifi-metered > $O/nm.ctl; seen 'SYS net listen onLost .* all=1'
+  echo none > $O/nm.ctl; seen 'SYS net callback onLost'
+  echo ethernet > $O/nm.ctl; seen 'SYS hold released network back'
+fi
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null ; sleep 1   # in a Flatpak the portal of this test bus ends the sub-sandboxes of the gone broker
-kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
+kill \$REC \$MIC \${NM:-} \$ND \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
-nice -n 19 ionice -c3 timeout 120 dbus-run-session -- bash $O/inner.sh
+AHL_TEST_SESSION=$O nice -n 19 ionice -c3 timeout 120 dbus-run-session --config-file=$O/bus.conf -- bash $O/inner.sh
+# every process of the test session ends with the part (a service the bus started, a daemon of a step): marked by AHL_TEST_SESSION
+left=$(grep -lsaxzF "AHL_TEST_SESSION=$O" /proc/[0-9]*/environ | cut -d/ -f3)
+[ -n "$left" ] && { ps -o pid,etime,args -p "$(echo $left | tr ' ' ,)" > $O/leftover.txt; kill -TERM $left 2>/dev/null; sleep 2; kill -KILL $left 2>/dev/null; }
 cp ${AHL_RUN%/*}/log/$P.log $O/app.log 2>/dev/null; cp ${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.work.log $O/work.log 2>/dev/null
 python3 -I -c "
 import numpy as np, sys
@@ -93,7 +114,7 @@ for i in range(0, len(a) - r // 10, r // 10):        # 100 ms blocks: dominant f
 print('OUT ' + ' '.join('%dHz*%d' % (f, n) for f, n in seg if n >= 3))
 " > $O/out.txt 2>&1
 { grep -E '^D broker: (net|audio|job|alarm|keystore)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
-  grep -E 'WORK |FATAL' $O/work.log | head -10; cat $O/aaudio.txt; grep SLES $O/sles.txt; cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
+  grep -E 'WORK |FATAL' $O/work.log | head -10; cat $O/seen.txt 2>/dev/null; cat $O/notify.log $O/leftover.txt 2>/dev/null; cat $O/aaudio.txt; grep SLES $O/sles.txt; cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
 [ "$SYS_NM" = host ] || [ "$SYS_RECORD" = denied ] && exit 0   # variants: looked at by hand
 grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net https https://[^ ]* -> 200 ' $O/app.log \
@@ -138,4 +159,5 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS links allowed true {systest.example.org=0} io.github.jimbambuli.ahl.systest other not found' $O/app.log \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
+  && grep -q 'SYS hold released network back' $O/app.log && grep -q '^NOTIFY [0-9]* Work|Download|' $O/notify.log \
   && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log && grep -q 'WORK notify ok' $O/work.log && grep -q 'WORK foreground ok' $O/work.log

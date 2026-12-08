@@ -19,7 +19,7 @@ for l in "$DV/system /system" "$DV/vendor /vendor" "$DV/apex /apex" "$V/product 
 cp -rs $DV/system/product/. $V/product/; S=${AHL_STARTER_APK:-$T/starter/apk-starter.apk}
 if [ -f $S ]; then mkdir -p $V/product/priv-app/ApkStarter $V/product/etc/permissions; cp $S $V/product/priv-app/ApkStarter/ApkStarter.apk
   cp $B/etc/permissions/privapp-permissions-apkstarter.xml $V/product/etc/permissions/; fi
-mkdir -p $AHL_REG $AHL_APPS $AHL_SYS/system $AHL_SYS/dalvik-cache $AHL_STORE $AHL_LOG $AHL_RUN/sock $AHL_RUN/shell
+mkdir -p $AHL_REG $AHL_APPS $AHL_SYS/system $AHL_SYS/tombstones $AHL_SYS/dalvik-cache $AHL_STORE $AHL_LOG $AHL_RUN/sock $AHL_RUN/shell
 [ -e $AHL_SYS/app ] || ln -s $AHL_REG $AHL_SYS/app; [ -f $AHL_REG/packages.conf ] || : > $AHL_REG/packages.conf
 ln -s $AHL_SYS /data
 # the linker configuration of the world, plus the real path of /data (the world's own real paths are in it already)
@@ -38,7 +38,7 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
 { cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true sys.use_memfd=true ro.ahl.memfd_without_ashmem=true \
     hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false \
-    media.c2.hal.selection=aidl debug.stagefright.c2-poolmask=851968 ro.audio.ihaladaptervendorextension_enabled=true pm.dexopt.install=skip pinner.pin_webview_size=0 ro.input.event_hub_library=libahl_eventhub.so \
+    media.c2.hal.selection=aidl debug.stagefright.c2-poolmask=851968 ro.audio.ihaladaptervendorextension_enabled=true pinner.pin_webview_size=0 ro.input.event_hub_library=libahl_eventhub.so \
     ro.hardware.gralloc=minigbm ro.hardware.egl=angle ro.hardware.vulkan=virtio debug.renderengine.backend=skiaglthreaded \
     vendor.mesa.vn.debug=vtest vendor.mesa.vtest.socket.name=/dev/socket/venus \
     ro.vendor.hwcomposer.mode=noop ro.vendor.hwcomposer.display_finder_mode=noop \
@@ -72,7 +72,8 @@ mkdir -p $V/metadata/aconfig/flags $V/metadata/aconfig/maps $V/metadata/aconfig/
 "${E0[@]}" /system/bin/aconfigd-system platform-init 2>> $AHL_LOG/device.log || log "aconfigd-system platform-init: rc $?"
 "${E0[@]}" /apex/com.android.configinfrastructure/bin/aconfigd-mainline init 2>> $AHL_LOG/device.log || log "aconfigd-mainline init: rc $?"
 CP=(); while read -r k n v; do [ "$k" = export ] && CP+=("$n=$v"); done < $V/classpath.env
-SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
+# init's environment, which its services inherit (box.sh hal)
+printf '%s\n' "${ENV[@]}" "${CP[@]}" > $V/environ
 # every process finds its own service manager socket at the same path: fd 5 (AHL draft 7.1 §5, §18); libbinder 0007 goes on
 # without kernel binder where it exists. The broker is the service manager itself: its fd 5 only marks the path.
 : > $V/marker; ln -s /proc/self/fd/5 /dev/socket/rpc_servicemanager
@@ -92,7 +93,7 @@ NBE=(); for c in bionic:AHL_BIO digitalis:AHL_DGT; do if [ -d $T/${c%:*} ]; then
 . $B/render-server.sh; render_server $V/venus || exit 1; ln -s $V/venus/vtest /dev/socket/venus
 env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product):/apex=$(readlink -f /apex) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) "${NBE[@]}" \
   AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
-  /system/bin/app_process64 -Djava.class.path=$SSCP:$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
+  /system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
 log "the broker ended, ending the sandbox"
 kill -KILL -1 2> /dev/null || true   # every process of this sandbox's pid namespace, not this shell
