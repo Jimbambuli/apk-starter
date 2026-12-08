@@ -6,6 +6,7 @@
 
 #include <C2AllocatorGralloc.h>
 #include <C2PlatformSupport.h>
+#include <Codec2CommonUtils.h>
 #include <SimpleC2Component.h>
 #include <SimpleC2Interface.h>
 #include <aidl/android/hardware/graphics/common/PlaneLayoutComponentType.h>
@@ -28,8 +29,21 @@ constexpr size_t kMinInputBufferSize = 2 * 1024 * 1024;
 constexpr uint32_t kDefaultOutputDelay = 8;
 constexpr uint32_t kMaxOutputDelay = 34;   // as c2.android.avc.decoder: 16 frames as 32 fields, and 2 more
 
+// whether the GPU decodes 10-bit streams of the kind (the helper's mask)
+bool decodes10Bit(const DecoderKind& kind) {
+    return (VaapiControl::get().kinds() >> (AHL_VAAPI_10BIT + kind.kind) & 1u) != 0u;
+}
+
+// the profiles of the kind the GPU decodes
+std::vector<uint32_t> profiles(const DecoderKind& kind) {
+    std::vector<uint32_t> all(kind.profiles.begin(), kind.profiles.end());
+    if (decodes10Bit(kind)) all.insert(all.end(), kind.profiles10.begin(), kind.profiles10.end());
+    return all;
+}
+
 // The parameters of AOSP's software decoder of the type (c2.android.avc.decoder, C2SoftAvcDec.cpp, and its siblings for
-// HEVC, VP9 and AV1), the size up to what VA-API decodes
+// HEVC, VP9 and AV1), the size up to what VA-API decodes; the 10-bit profiles where the GPU decodes them, with the pixel
+// formats of C2SoftGav1Dec (P010 where gralloc has it)
 class Intf : public SimpleInterface<void>::BaseParams {
 public:
     Intf(const std::shared_ptr<C2ReflectorHelper>& helper, const DecoderKind& kind)
@@ -61,8 +75,7 @@ public:
         addParameter(DefineParam(mProfileLevel, C2_PARAMKEY_PROFILE_LEVEL)
                 .withDefault(new C2StreamProfileLevelInfo::input(0u, kind.profiles.front(), kind.levels.front()))
                 // the values as the fields' underlying type
-                .withFields({C2F(mProfileLevel, profile).oneOf(std::vector<uint32_t>(kind.profiles.begin(),
-                                                                                       kind.profiles.end())),
+                .withFields({C2F(mProfileLevel, profile).oneOf(profiles(kind)),
                              C2F(mProfileLevel, level).oneOf(std::vector<uint32_t>(kind.levels.begin(),
                                                                                      kind.levels.end()))})
                 .withSetter(ProfileLevelSetter)
@@ -76,10 +89,19 @@ public:
                 {C2ChromaOffsetStruct::ITU_YUV_420_0()}, 0u, 8u /* bitDepth */, C2Color::YUV_420);
         helper->addStructDescriptors<C2ChromaOffsetStruct>();
         addParameter(DefineParam(mColorInfo, C2_PARAMKEY_CODED_COLOR_INFO).withConstValue(colorInfo).build());
+        std::vector<uint32_t> pixelFormats = {HAL_PIXEL_FORMAT_YCBCR_420_888};
+        if (decodes10Bit(kind) && isHalPixelFormatSupported((AHardwareBuffer_Format)HAL_PIXEL_FORMAT_YCBCR_P010))
+            pixelFormats.push_back(HAL_PIXEL_FORMAT_YCBCR_P010);
+        // as C2SoftGav1Dec: the surface's format, so that a 10-bit stream on a surface gets P010
+        pixelFormats.push_back(HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED);
         addParameter(DefineParam(mPixelFormat, C2_PARAMKEY_PIXEL_FORMAT)
-                .withConstValue(new C2StreamPixelFormatInfo::output(0u, HAL_PIXEL_FORMAT_YCBCR_420_888))
+                .withDefault(new C2StreamPixelFormatInfo::output(0u, HAL_PIXEL_FORMAT_YCBCR_420_888))
+                .withFields({C2F(mPixelFormat, value).oneOf(pixelFormats)})
+                .withSetter((Setter<decltype(*mPixelFormat)>::StrictValueWithNoDeps))
                 .build());
     }
+
+    std::shared_ptr<C2StreamPixelFormatInfo::output> getPixelFormat_l() const { return mPixelFormat; }
 
     static C2R SizeSetter(bool, const C2P<C2StreamPictureSizeInfo::output>& oldMe, C2P<C2StreamPictureSizeInfo::output>& me) {
         C2R res = C2R::Ok();
@@ -116,8 +138,9 @@ private:
     std::shared_ptr<C2StreamPixelFormatInfo::output> mPixelFormat;
 };
 
-// The dma-buf of a graphic block and the plane layout of its gralloc buffer, if it is linear NV12 (what the helper writes)
-bool nv12Layout(const C2GraphicBlock& block, int32_t* fd, uint32_t offset[2], uint32_t pitch[2]) {
+// The dma-buf of a graphic block and the plane layout of its gralloc buffer, if it is linear NV12 or, with p010, P010 (what
+// the helper writes): Y in the first plane, Cb and Cr interleaved in the second
+bool yuvLayout(const C2GraphicBlock& block, bool p010, int32_t* fd, uint32_t offset[2], uint32_t pitch[2]) {
     native_handle_t* raw = UnwrapNativeCodec2GrallocHandle(block.handle());
     if (raw == nullptr) return false;
     buffer_handle_t buffer = nullptr;
@@ -125,13 +148,16 @@ bool nv12Layout(const C2GraphicBlock& block, int32_t* fd, uint32_t offset[2], ui
     bool ok = raw->numFds > 0 && mapper.importBufferNoValidate(raw, &buffer) == OK;
     std::vector<ui::PlaneLayout> planes;
     ok = ok && mapper.getPlaneLayouts(buffer, &planes) == OK && planes.size() == 2u;
-    auto has = [](const ui::PlaneLayout& p, PlaneLayoutComponentType t, int64_t bits) {
+    auto bits = [](const ui::PlaneLayout& p, PlaneLayoutComponentType t) -> int64_t {
         for (const auto& c : p.components)
-            if (c.type.value == static_cast<int64_t>(t) && c.offsetInBits == bits) return true;
-        return false;
+            if (c.type.value == static_cast<int64_t>(t)) return c.offsetInBits;
+        return -1;
     };
-    ok = ok && has(planes[0], PlaneLayoutComponentType::Y, 0) && has(planes[1], PlaneLayoutComponentType::CB, 0) &&
-         has(planes[1], PlaneLayoutComponentType::CR, 8) && planes[1].sampleIncrementInBits == 16;
+    const int64_t sample = p010 ? 16 : 8;   // bits of a sample in memory
+    ok = ok && bits(planes[0], PlaneLayoutComponentType::Y) >= 0 && planes[0].sampleIncrementInBits == sample &&
+         bits(planes[1], PlaneLayoutComponentType::CB) >= 0 &&
+         bits(planes[1], PlaneLayoutComponentType::CR) == bits(planes[1], PlaneLayoutComponentType::CB) + sample &&
+         planes[1].sampleIncrementInBits == 2 * sample;
     if (ok) {
         *fd = raw->data[0];   // minigbm: every plane in this one buffer (the udmabuf backend's single memfd)
         for (uint32_t i = 0; i < 2u; i++) {
@@ -156,6 +182,11 @@ public:
 
 protected:
     c2_status_t onInit() override {
+        {
+            Intf::Lock lock = mIntf->lock();
+            mPixelFormatInfo = mIntf->getPixelFormat_l();
+        }
+        mP010 = isHalPixelFormatSupported((AHardwareBuffer_Format)HAL_PIXEL_FORMAT_YCBCR_P010);
         mSession = std::make_unique<VaapiSession>(mKind.kind);
         return mSession->ok() ? C2_OK : C2_CORRUPTED;
     }
@@ -252,16 +283,32 @@ private:
             }
             if (work) work->worklets.front()->output.configUpdate.push_back(C2Param::Copy(size));
         }
+        // a 10-bit picture as P010 if the client asked for it or for a surface and gralloc has it (C2SoftGav1Dec does so),
+        // else rounded to 8 bit
+        const bool p010 = p.tenBit && mP010 && mPixelFormatInfo->value != HAL_PIXEL_FORMAT_YCBCR_420_888;
+        const uint32_t format = p010 ? HAL_PIXEL_FORMAT_YCBCR_P010 : HAL_PIXEL_FORMAT_YCBCR_420_888;
+        if (format != mHalPixelFormat) {
+            C2StreamPixelFormatInfo::output pixelFormat(0u, format);
+            std::vector<std::unique_ptr<C2SettingResult>> failures;
+            if (mIntf->config({&pixelFormat}, C2_MAY_BLOCK, &failures) != C2_OK) {
+                ALOGE("cannot set the pixel format 0x%x", format);
+                mSession->drop(p);
+                if (work) fail(work, C2_CORRUPTED);
+                return false;
+            }
+            if (work) work->worklets.front()->output.configUpdate.push_back(C2Param::Copy(pixelFormat));
+            mHalPixelFormat = format;
+        }
         std::shared_ptr<C2GraphicBlock> block;
         const C2MemoryUsage usage = {C2MemoryUsage::CPU_READ, C2MemoryUsage::CPU_WRITE};
-        c2_status_t err = pool->fetchGraphicBlock(mWidth, mHeight, HAL_PIXEL_FORMAT_YCBCR_420_888, usage, &block);
+        c2_status_t err = pool->fetchGraphicBlock(mWidth, mHeight, format, usage, &block);
         int32_t fd = -1;
         uint32_t offset[2], pitch[2];
-        if (err == C2_OK && !nv12Layout(*block, &fd, offset, pitch)) {
-            ALOGE("the output block is no linear NV12 buffer");
+        if (err == C2_OK && !yuvLayout(*block, p010, &fd, offset, pitch)) {
+            ALOGE("the output block is no linear %s buffer", p010 ? "P010" : "NV12");
             err = C2_CORRUPTED;
         }
-        if (err == C2_OK && mSession->output(p, fd, offset, pitch) != 0) err = C2_CORRUPTED;
+        if (err == C2_OK && mSession->output(p, fd, offset, pitch, p010) != 0) err = C2_CORRUPTED;
         if (fd >= 0) close(fd);
         if (err != C2_OK) {
             ALOGE("output of picture %u: %d", p.id, err);
@@ -301,6 +348,9 @@ private:
     const DecoderKind& mKind;
     const std::shared_ptr<Intf> mIntf;
     std::unique_ptr<VaapiSession> mSession;
+    std::shared_ptr<C2StreamPixelFormatInfo::output> mPixelFormatInfo;
+    bool mP010 = false;
+    uint32_t mHalPixelFormat = HAL_PIXEL_FORMAT_YCBCR_420_888;
     bool mSignalledError = false;
     uint32_t mWidth = 0, mHeight = 0;
 };
@@ -316,25 +366,25 @@ const std::vector<DecoderKind>& decoderKinds() {
              {C::LEVEL_AVC_5_2, C::LEVEL_AVC_1, C::LEVEL_AVC_1B, C::LEVEL_AVC_1_1, C::LEVEL_AVC_1_2, C::LEVEL_AVC_1_3,
               C::LEVEL_AVC_2, C::LEVEL_AVC_2_1, C::LEVEL_AVC_2_2, C::LEVEL_AVC_3, C::LEVEL_AVC_3_1, C::LEVEL_AVC_3_2,
               C::LEVEL_AVC_4, C::LEVEL_AVC_4_1, C::LEVEL_AVC_4_2, C::LEVEL_AVC_5, C::LEVEL_AVC_5_1},
-             false},
+             {}, false},
             {"c2.ahl.hevc.decoder", MEDIA_MIMETYPE_VIDEO_HEVC, AHL_VAAPI_HEVC,   // C2SoftHevcDec.cpp
              {C::PROFILE_HEVC_MAIN, C::PROFILE_HEVC_MAIN_STILL},
              {C::LEVEL_HEVC_MAIN_5_1, C::LEVEL_HEVC_MAIN_1, C::LEVEL_HEVC_MAIN_2, C::LEVEL_HEVC_MAIN_2_1,
               C::LEVEL_HEVC_MAIN_3, C::LEVEL_HEVC_MAIN_3_1, C::LEVEL_HEVC_MAIN_4, C::LEVEL_HEVC_MAIN_4_1,
               C::LEVEL_HEVC_MAIN_5, C::LEVEL_HEVC_MAIN_5_2, C::LEVEL_HEVC_HIGH_4, C::LEVEL_HEVC_HIGH_4_1,
               C::LEVEL_HEVC_HIGH_5, C::LEVEL_HEVC_HIGH_5_1, C::LEVEL_HEVC_HIGH_5_2},
-             false},
+             {C::PROFILE_HEVC_MAIN_10}, false},
             {"c2.ahl.vp9.decoder", MEDIA_MIMETYPE_VIDEO_VP9, AHL_VAAPI_VP9,   // C2SoftVpxDec.cpp
              {C::PROFILE_VP9_0},
              {C::LEVEL_VP9_5, C::LEVEL_VP9_1, C::LEVEL_VP9_1_1, C::LEVEL_VP9_2, C::LEVEL_VP9_2_1, C::LEVEL_VP9_3,
               C::LEVEL_VP9_3_1, C::LEVEL_VP9_4, C::LEVEL_VP9_4_1},
-             true},
+             {C::PROFILE_VP9_2}, true},
             {"c2.ahl.av1.decoder", MEDIA_MIMETYPE_VIDEO_AV1, AHL_VAAPI_AV1,   // C2SoftGav1Dec.cpp
              {C::PROFILE_AV1_0},
              {C::LEVEL_AV1_2_1, C::LEVEL_AV1_2, C::LEVEL_AV1_2_2, C::LEVEL_AV1_2_3, C::LEVEL_AV1_3, C::LEVEL_AV1_3_1,
               C::LEVEL_AV1_3_2, C::LEVEL_AV1_3_3, C::LEVEL_AV1_4, C::LEVEL_AV1_4_1, C::LEVEL_AV1_4_2,
               C::LEVEL_AV1_4_3, C::LEVEL_AV1_5, C::LEVEL_AV1_5_1, C::LEVEL_AV1_5_2, C::LEVEL_AV1_5_3},
-             true},
+             {}, true},   // AV1 profile 0 has 8 and 10 bit
     };
     return kinds;
 }

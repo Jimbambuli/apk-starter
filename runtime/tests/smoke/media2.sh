@@ -63,14 +63,14 @@ for i in $(seq 300); do grep -q "app audio: uid $U on bus" $O/broker.log && brea
 V=$H/run/device
 parecord -d out.monitor --file-format=wav $O/out.wav & REC=$!
 ( sleep 3; pw-cli ls Node > $O/nodes.txt 2>&1; pw-link -l > $O/links.txt 2>&1 ) & DUMP=$!
-play() {   # play FILE NAME [VIDEO_CODEC]: ahl_mediaplay in a process of the app, its files to $O/NAME, its output to $O/NAME.txt
+play() {   # play FILE NAME [VIDEO_CODEC|- [p010]]: ahl_mediaplay in a process of the app, its files to $O/NAME, its output to $O/NAME.txt
   mkdir -p $O/$2; chmod 777 $O/$2
   [ -n "$U" ] && [ -S $H/run/sock/$U.sock ] && timeout 90 bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL \
     --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DV/apex /apex --ro-bind $V/linkerconfig /linkerconfig \
     --proc /proc --dev /dev --ro-bind $V/props /dev/__properties__ --bind $H/run/sock/$U.sock /dev/socket/rpc_servicemanager \
     --bind-try $V/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --tmpfs /data \
     --ro-bind $DV/test/bin/ahl_mediaplay /data/local/tmp/ahl_mediaplay --ro-bind $1 /data/local/tmp/in.mp4 --bind $O/$2 /data/local/tmp/out \
-    --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_mediaplay /data/local/tmp/in.mp4 /data/local/tmp/out $3 > $O/$2.txt 2>&1
+    --unshare-user --uid $U --gid $U --clearenv --setenv PATH /system/bin /data/local/tmp/ahl_mediaplay /data/local/tmp/in.mp4 /data/local/tmp/out $3 $4 > $O/$2.txt 2>&1
   echo "rc $?" >> $O/$2.txt
 }
 play $O/a.mp4 play; cp $O/play.txt $O/mediaplay.txt
@@ -99,6 +99,28 @@ hwtype 0 avc video/avc b-avc.mp4 c2.android.avc.decoder -c:v libx264 -profile:v 
 hwtype 1 hevc video/hevc b-hevc.mp4 c2.android.hevc.decoder -c:v libx265 -preset ultrafast -x265-params bframes=3:log-level=error -tag:v hvc1
 hwtype 2 vp9 video/x-vnd.on2.vp9 b-vp9.webm c2.android.vp9.decoder -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 4M
 hwtype 3 av1 video/av01 b-av1.mp4 c2.android.av1.decoder -c:v libsvtav1 -preset 10
+# 10 bit (HEVC Main10, VP9 profile 2, AV1 profile 0 with 10 bit) where the driver decodes it: asked for P010
+# (COLOR_FormatYUVP010) the hardware decoder gives the 10-bit samples bit-exact against ffmpeg (yuv420p10le), as AOSP's
+# software decoder by name does (it has no HEVC Main10); asked for nothing (YUV420Flexible) it gives 8 bit, by the
+# video processor rounded (at most 1 off the 10-bit sample / 4, probe MED4 p2): all 60 frames
+hwtype10() {   # hwtype10 BIT TYPE MIME FILE SOFTWARE_DECODER|- FFMPEG_ENCODER_ARGS...
+  local bit=$(( $1 + 4 )) t=$2 mime=$3 f=$O/$4 sw=$5; shift 5
+  if [ -z "$VA" ] || [ $(( 0x$VA >> bit & 1 )) = 0 ]; then echo "1080p $t: not decoded by the machine's VA-API driver" >> $O/hwtypes.txt; return; fi
+  $F -f lavfi -i "testsrc2=s=1920x1080:r=30:d=2" "$@" -pix_fmt yuv420p10le $f
+  local ref=$(ffmpeg -hide_banner -loglevel error -i $f -map 0:v:0 -fps_mode passthrough -f rawvideo -pix_fmt yuv420p10le - | sha256sum | cut -c1-64)
+  play $f hw-$t - p010; play $f hw8-$t
+  local ghw=$(sha256sum < $O/hw-$t/video.i420 2>/dev/null | cut -c1-64) gsw=
+  if [ $sw != - ]; then play $f sw-$t $sw p010; gsw=$(sha256sum < $O/sw-$t/video.i420 2>/dev/null | cut -c1-64); fi
+  rm -f $O/hw-$t/video.i420 $O/hw8-$t/video.i420 $O/sw-$t/video.i420
+  chk "1080p $t: c2.ahl.${t%10}.decoder (VA-API) by type gives all 60 frames as P010, bit-exact against ffmpeg" "grep -q 'mediaplay: c2.ahl.${t%10}.decoder $mime: 60 frames in' $O/hw-$t.txt && grep -q 'color-format: int32(54)' $O/hw-$t.txt && [ -n '$ref' ] && [ '$ghw' = '$ref' ]"
+  chk "1080p $t: c2.ahl.${t%10}.decoder without a color format gives all 60 frames with 8 bit" "grep -q 'mediaplay: c2.ahl.${t%10}.decoder $mime: 60 frames in' $O/hw8-$t.txt"
+  [ $sw != - ] && chk "1080p $t: $sw (software) gives all 60 frames as P010, bit-exact against ffmpeg" "grep -q 'mediaplay: $sw $mime: 60 frames in' $O/sw-$t.txt && [ '$gsw' = '$ref' ]"
+  for c in hw-$t sw-$t; do [ -f $O/$c.txt ] && sed -n 's/.*mediaplay: \(c2[^ ]*\) video\/[^:]*: \([0-9]*\) frames in \([0-9]*\) ms.*/1080p 10 bit \1: \2 frames in \3 ms/p' $O/$c.txt \
+    | awk '{ printf "%s, %.2f ms per frame\n", $0, $8 / ($5 ? $5 : 1) }' >> $O/hwtypes.txt; done
+}
+hwtype10 1 hevc10 video/hevc b-hevc10.mp4 - -c:v libx265 -preset ultrafast -x265-params bframes=3:log-level=error -tag:v hvc1
+hwtype10 2 vp910 video/x-vnd.on2.vp9 b-vp910.webm c2.android.vp9.decoder -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 4M
+hwtype10 3 av110 video/av01 b-av110.mp4 c2.android.av1.decoder -c:v libsvtav1 -preset 10
 python3 -I - $O/out.wav > $O/freq.txt <<'PY'
 import sys, wave, struct, math, cmath
 w = wave.open(sys.argv[1]); r = w.getframerate(); ch = w.getnchannels(); d = w.readframes(w.getnframes())

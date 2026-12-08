@@ -109,7 +109,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/udmabuf.c
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,229 @@
 +/*
 + * Copyright 2026 The Chromium OS Authors. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
@@ -147,7 +147,7 @@ index 0000000..0000000
 +					   DRM_FORMAT_ABGR2101010, DRM_FORMAT_ABGR16161616F };
 +
 +static const uint32_t texture_only_formats[] = { DRM_FORMAT_R8, DRM_FORMAT_NV12, DRM_FORMAT_NV21,
-+						 DRM_FORMAT_YVU420, DRM_FORMAT_YVU420_ANDROID };
++						 DRM_FORMAT_YVU420, DRM_FORMAT_YVU420_ANDROID, DRM_FORMAT_P010 };
 +
 +static int32_t udmabuf_bo_fd(struct bo *bo)
 +{
@@ -182,6 +182,9 @@ index 0000000..0000000
 +			       BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER |
 +				   BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE);
 +	drv_modify_combination(drv, DRM_FORMAT_NV21, &LINEAR_METADATA, BO_USE_HW_VIDEO_ENCODER);
++	/* P010: what Codec2 asks of it (isHalPixelFormatSupported: composer, encoder) and 10-bit video decoders */
++	drv_modify_combination(drv, DRM_FORMAT_P010, &LINEAR_METADATA,
++			       BO_USE_SCANOUT | BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER);
 +
 +	return drv_modify_linear_combinations(drv);
 +}

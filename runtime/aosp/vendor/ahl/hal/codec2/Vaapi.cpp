@@ -133,17 +133,18 @@ int32_t VaapiSession::decode(const uint8_t* data, uint32_t size, uint64_t tag, b
         if (int32_t r = recvMsg(mSock, &m, nullptr); r != 0) return r;
         if (m.type == AHL_VAAPI_DONE) return m.status;
         if (m.type != AHL_VAAPI_FRAME) return -EPROTO;
-        out->push_back({m.id, m.width, m.height, m.tag});
+        out->push_back({m.id, m.width, m.height, m.tag, (m.flags & AHL_VAAPI_FLAG_FRAME_10BIT) != 0u});
     }
 }
 
-int32_t VaapiSession::output(const Picture& p, int32_t fd, const uint32_t offset[2], const uint32_t pitch[2]) {
+int32_t VaapiSession::output(const Picture& p, int32_t fd, const uint32_t offset[2], const uint32_t pitch[2], bool p010) {
     if (mSock < 0) return -EPIPE;
     ahl_vaapi_msg m = {};
     m.type = AHL_VAAPI_OUTPUT;
     m.id = p.id;
     m.width = p.width;
     m.height = p.height;
+    m.flags = p010 ? AHL_VAAPI_FLAG_OUTPUT_P010 : 0u;
     for (uint32_t i = 0; i < 2u; i++) {
         m.offset[i] = offset[i];
         m.pitch[i] = pitch[i];

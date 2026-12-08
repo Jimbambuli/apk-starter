@@ -17,6 +17,7 @@ struct DecoderKind {
     // the profiles and levels of AOSP's software decoder of the type (c2.android.*), the first of each the default
     std::vector<C2Config::profile_t> profiles;
     std::vector<C2Config::level_t> levels;
+    std::vector<C2Config::profile_t> profiles10;   // added where the GPU decodes 10 bit of the type
     bool skipsCodecConfig;   // the codec specific data is no bitstream (VP9's and AV1's): AOSP's decoders skip it
 };
 
