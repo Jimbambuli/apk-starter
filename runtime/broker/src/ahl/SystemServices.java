@@ -372,7 +372,21 @@ final class SystemServices {
             call("android.net.TrafficStats", "init", new Class<?>[] {android.content.Context.class}, ctx);
             networkPolicy = new com.android.server.net.NetworkPolicyManagerService(ctx, ams, networkManagement);
             android.os.ServiceManager.addService(android.content.Context.NETWORK_POLICY_SERVICE, networkPolicy);
+        });
+        steps.put("connectivity", () -> {
+            // ConnectivityService's BPF maps in memory, set in the class loader of its jar before startServiceFromJar
+            // constructs it (the loader of the standalone jar, made in boot as ZygoteInit prefetches it)
+            String jar = "/apex/com.android.tethering/javalib/service-connectivity.jar";
+            java.lang.reflect.Method loader = Class.forName("com.android.internal.os.SystemServerClassLoaderFactory")
+                    .getDeclaredMethod("getOrCreateClassLoader", String.class, ClassLoader.class, boolean.class);
+            loader.setAccessible(true);
+            BpfMapsInMemory.install((ClassLoader) loader.invoke(null, jar, SystemService.class.getClassLoader(), false));
+            ssm.startServiceFromJar("com.android.server.ConnectivityServiceInitializer", jar);
             networkPolicy.bindConnectivityManager();
+        });
+        steps.put("network", () -> {
+            android.os.ServiceManager.addService("network_stack", new NetworkStack());
+            new NetworkAgents(ctx);
         });
         steps.put("notification", () -> ssm.startService(com.android.server.notification.NotificationManagerService.class));
         steps.put("audio", () -> {

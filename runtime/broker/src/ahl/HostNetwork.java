@@ -22,6 +22,8 @@ final class HostNetwork {
         String transport, path, iface, gateway4, gateway6;
         boolean internet, validated, portal, metered, dflt;
         int mtu;
+        int connectivity = -1;   // NetworkManager's NMConnectivityState for it (0 unknown .. 4 full); -1: from the kernel
+        String checkUri;         // NetworkManager's ConnectivityCheckUri
         long metric = Long.MAX_VALUE;   // of its default route (netlink); the order of the networks that are not the default
         final List<String[]> addrs = new ArrayList<>();   // {address, prefix}
         final List<String> dns = new ArrayList<>(), domains = new ArrayList<>();
@@ -84,7 +86,7 @@ final class HostNetwork {
             if (primary != null && !primary.equals("/") && !active.contains(primary)) active.add(0, primary);
             for (Object ac : active) {
                 State s = readActive((String) ac, ac.equals(primary), st, conn, num(nm.get("Metered")));
-                if (s != null) r.add(s);
+                if (s != null) { s.checkUri = str(nm.get("ConnectivityCheckUri")); r.add(s); }
             }
         } catch (Dbus.Error | java.net.UnknownHostException e) { D.log("broker: net: " + e); }   // it changes just now: a signal follows
         return r;
@@ -134,6 +136,7 @@ final class HostNetwork {
         int c = dc > 0 && !primary ? dc : conn;
         s.validated = s.internet && (c == 4 || (c <= 0 && st == 70));
         s.portal = c == 2;
+        s.connectivity = c;
         return s;
     }
 
