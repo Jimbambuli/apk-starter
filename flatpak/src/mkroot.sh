@@ -10,5 +10,5 @@ ln -s $W/webview $R/webview
 ln -s $W/broker/cacerts $W/root/apex/com.android.conscrypt/cacerts
 ln -s $W/art $W/root/apex/com.android.art   # ART at its path in every installation (box.sh A)
 ln -s $W/system/apex/com.android.tethering $W/root/apex/com.android.tethering   # the apps of the APEX (box.sh, broker)
-# the stage is made with links followed (build.sh): the link of components/aosp.sh again, not a second system directory
+# the link of components/aosp.sh, not a second system directory (a tree copied with every link followed has one)
 [ -L $W/art/bin/system ] || { rm -r $W/art/bin/system; ln -s ../../system $W/art/bin/system; }
