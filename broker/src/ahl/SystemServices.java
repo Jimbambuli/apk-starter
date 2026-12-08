@@ -327,6 +327,7 @@ final class SystemServices {
             ssm.startService(com.android.server.usage.UsageStatsService.class);
             ams.setUsageStatsManager(LocalServices.getService(android.app.usage.UsageStatsManagerInternal.class));
         });
+        steps.put("tombstones", () -> ssm.startService(com.android.server.os.NativeTombstoneManagerService.class));
         steps.put("telephonyregistry", () -> android.os.ServiceManager.addService("telephony.registry",
                 new com.android.server.TelephonyRegistry(ctx, new com.android.server.TelephonyRegistry.ConfigurationProvider())));
         steps.put("accounts", () -> ssm.startService("com.android.server.accounts.AccountManagerService$Lifecycle"));
