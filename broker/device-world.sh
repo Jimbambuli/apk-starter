@@ -63,7 +63,7 @@ done >> $V/props1.txt
   [ -n "$(g ro.vendor.boot_security_patch)" ] || echo "ro.vendor.boot_security_patch=$v"; } >> $V/props1.txt
 awk -F= '/^[^#].*=/{k=$1; if(!(k in v)) o[++n]=k; v[k]=$0} END{for(i=1;i<=n;i++) print v[o[i]]}' $V/props1.txt > $V/props.txt
 cd /
-env -i PATH=/system/bin /system/bin/ahl_property_area serve < $V/props.txt 2>> $AHL_LOG/device.log &
+env -i PATH=/system/bin /system/bin/ahl_property_area serve < $V/props.txt 2>> $AHL_LOG/device.log & PS=$!
 for i in $(seq 50); do [ -S /dev/socket/property_service ] && break; sleep 0.1; done
 [ -S /dev/socket/property_service ] || { log "no property service"; exit 1; }
 ln -s property_service /dev/socket/property_service_for_system
@@ -96,7 +96,10 @@ printf '%s\n' "${ENV[@]}" "${CP[@]}" > $V/environ
 env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PRELOAD_ONCE=1 AHL_PATHS=$PATHS:/data/app=$(readlink -f $AHL_REG) HOME=$V/home "${ENV[@]}" "${CP[@]}" \
   PATH=/usr/bin:/system/bin AHL_B=$B AHL_N=$(readlink -f $T/own) \
   /system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D broker $AHL_RUN/sock 5< $V/marker &
-bp=$!; wait $bp || true
+bp=$!; wait -n $bp $PS || true
+# init's shutdown: the property service ends with sys.powerctl (ShutdownThread's last step, `apk-starter stop`); then the
+# broker gets SIGTERM, as init sends its services, and 5 s
+if kill -0 $bp 2> /dev/null; then log "sys.powerctl: the broker ends"; kill -TERM $bp; for i in $(seq 50); do kill -0 $bp 2> /dev/null || break; sleep 0.1; done; fi
 log "the broker ended, ending the sandbox"
 # A portal sub-sandbox with its pid namespace inside this one (flatpak-spawn --expose-pids: an app's, box.sh appzygote)
 # ends by itself now (its spawn is gone: fd 200), and its bwrap reports that to the bwrap outside that waits for it. Killed
