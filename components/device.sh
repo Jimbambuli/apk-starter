@@ -15,7 +15,8 @@ FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.gi
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
-  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c
+  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c \
+    aosp/vendor/ahl/appconfig
 }
 build() {
   # the tree: bau's AOSP queue holds its lock (queue_enter)

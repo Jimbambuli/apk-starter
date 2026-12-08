@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The starter's settings of an app: its provider runs in the system process (ConfigProvider). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.appconfig"
+    android:sharedUserId="android.uid.system">
+    <application android:label="App settings" android:process="system" android:directBootAware="true">
+        <provider android:name=".ConfigProvider" android:authorities="io.github.jimbambuli.apkstarter.config"
+            android:exported="true" android:singleUser="true" />
+    </application>
+</manifest>
