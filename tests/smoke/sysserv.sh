@@ -13,6 +13,9 @@
 #  - the starter app (its stand-in) is a privileged app of /product the PackageManager scanned (broker/device-world.sh);
 #  - the shell's config sets and reads an app's settings through the provider of the system package AhlAppConfig, which
 #    the unchanged ActivityManager installed in the broker (installSystemProviders) and which hands the call to ahl.app_config;
+#  - the stand-ins (data/system-services.txt): installd makes an app's data in the one place its sandbox sees, links it at
+#    the services' path and removes it at uninstall; a method no stand-in implements fails (pm clear: installd's
+#    clearAppData); apexservice names the partition of a vendor APEX as apex-info-list.xml does (com.android.hardware.audio);
 #  - every process ends with the broker.
 # usage: sysserv.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
@@ -49,6 +52,11 @@ grep -rhs 'MOD font' $H/log > $O/fonts.txt
 # the starter's settings of an app (the shell's config: AMS -> AhlAppConfig's provider -> ahl.app_config)
 timeout 120 bash $B/box.sh am cmd config put io.github.jimbambuli.ahl.hello sdk 34 > $O/config.txt 2>&1
 timeout 120 bash $B/box.sh am cmd config get io.github.jimbambuli.ahl.hello >> $O/config.txt 2>&1
+# the stand-ins: installd's app data, a method not implemented, apexservice's partitions
+{ readlink $H/broker/user/0/io.github.jimbambuli.ahl.mod; readlink $H/broker/user_de/0/io.github.jimbambuli.ahl.mod; } > $O/data.txt
+sh package clear io.github.jimbambuli.ahl.mod > $O/clear.txt 2>&1
+sh package uninstall io.github.jimbambuli.ahl.mod > $O/uninstall.txt 2>&1
+ls -d $H/broker/user/0/io.github.jimbambuli.ahl.mod $H/broker/user_de/0/io.github.jimbambuli.ahl.mod $H/apps/io.github.jimbambuli.ahl.mod/ce $H/apps/io.github.jimbambuli.ahl.mod/de >> $O/uninstall.txt 2>/dev/null
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 grep -v '^#' $B/system-services.txt | awk '$1 == "step" {print $2}' > $O/list.txt
 # a failed step or install: the broker's threads (ART's dump on SIGQUIT goes to the log), for the cause
@@ -64,6 +72,11 @@ chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
 chk "fonts: the app opens few fonts, all there through the fallback (FontManagerService's map)" "grep -q 'MOD fonts few glyphs true true true true true serif true mono true cjk true' $O/fonts.txt"
 chk "... the system font map is nobody's to write" "grep -q 'MOD font map refused' $O/fonts.txt"
 chk "an app's settings through the system process' provider (AhlAppConfig, ahl.app_config)" "grep -qx 'sdk=34' $O/config.txt && grep -qx 'label=.*' $O/config.txt"
+chk "installd: an app's data where its sandbox sees it, linked at the services' path" "[ \"\$(cat $O/data.txt)\" = \"$H/apps/io.github.jimbambuli.ahl.mod/ce
+$H/apps/io.github.jimbambuli.ahl.mod/de\" ]"
+chk "... and gone with the app" "grep -q '^Success' $O/uninstall.txt && ! grep -q '^/' $O/uninstall.txt"
+chk "a stand-in's method not implemented fails (installd clearAppData)" "grep -q 'stand-in: installd clearAppData from uid [0-9]*: unsupported' $O/broker.log"
+chk "apexservice: a vendor APEX in the vendor partition" "grep -q 'apexservice with [0-9]* active packages.*, com.android.hardware.audio VENDOR' $O/broker.log"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 grep -o 'stand-in: [^ ]* [^ ]*' $O/broker.log | sort -u > $O/standins.txt

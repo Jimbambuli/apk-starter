@@ -14,6 +14,7 @@ final class ApexService extends IApexService.Stub {
 
     ApexService(String infoList) throws Exception {
         List<ApexInfo> r = new ArrayList<>();
+        StringBuilder other = new StringBuilder();
         org.w3c.dom.NodeList l = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
                 .parse(new java.io.File(infoList)).getElementsByTagName("apex-info");
         for (int i = 0; i < l.getLength(); i++) {
@@ -26,11 +27,12 @@ final class ApexService extends IApexService.Stub {
             a.versionName = e.getAttribute("versionName");
             a.isFactory = Boolean.parseBoolean(e.getAttribute("isFactory"));
             a.isActive = Boolean.parseBoolean(e.getAttribute("isActive"));
-            a.partition = ApexInfo.Partition.SYSTEM;
+            a.partition = ApexInfo.Partition.class.getField(e.getAttribute("partition")).getByte(null);   // SYSTEM, VENDOR, ...
+            if (a.partition != ApexInfo.Partition.SYSTEM) other.append(", ").append(a.moduleName).append(' ').append(e.getAttribute("partition"));
             r.add(a);
         }
         active = r.toArray(new ApexInfo[0]);
-        D.log("system services: apexservice with " + active.length + " active packages");
+        D.log("system services: apexservice with " + active.length + " active packages" + other);
     }
 
     public void submitStagedSession(ApexSessionParams p, ApexInfoList l) {}
