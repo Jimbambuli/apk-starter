@@ -59,7 +59,12 @@ step locksettings       :1999 LockSettingsService
 step devicepolicy       startOtherServices DevicePolicyManagerService
 step deviceidle         :2032 DeviceIdleController
 step netmanagement      :2155-2158 NetworkManagementService
-step netpolicy          :2192-2196, :2269 NetworkPolicyManagerService
+step netpolicy          :2192-2196 NetworkPolicyManagerService
+step connectivity       :2263-2269 ConnectivityService (service-connectivity.jar, libservice-connectivity with
+#                       packages-modules-Connectivity-0001), its 8 BPF maps in memory (ahl.BpfMapsInMemory), bindConnectivityManager
+step network            the network_stack counterpart (named exception, draft 7.2 §7 c: each network's monitor reports
+#                       NetworkManager's result; SystemServer starts NetworkStackClient at :3483-3490) and NetworkManager's
+#                       networks as NetworkAgents (ahl.NetworkAgents, the desktop side over the desktop bridge)
 step notification       :2342 NotificationManagerService
 step audio              :2440-2442 AudioService (the app buses of AHL's audio HAL with it: ahl.AppAudio)
 step jobscheduler       :2548 JobSchedulerService
@@ -79,7 +84,8 @@ standin android.system.suspend.ISystemSuspend/default android.system.suspend.ISy
 standin suspend_control android.system.suspend.ISuspendControlService   as above
 standin suspend_control_internal android.system.suspend.internal.ISuspendControlServiceInternal   as above (PowerManagerService's
 #                       enableAutoSuspend waits for it without a time limit, holding its lock)
-standin connectivity android.net.IConnectivityManager                ConnectivityService aborts without BPF (gate C1, package 4 step 2)
+standin dnsresolver android.net.IDnsResolver                       ConnectivityService's DnsManager hands it the DNS servers; the app
+#                       processes' netd client resolves itself (libahl_netd, AHL_RUN/net/networks)
 standin netd android.net.INetd                                     netd as a minimal answer from NetworkManager (draft 7.1 §4), not built yet
 standin netstats android.net.INetworkStatsService                  NetworkStatsService lives in service-connectivity (C1); StandIns.Netstats
 standin android.service.gatekeeper.IGateKeeperService android.service.gatekeeper.IGateKeeperService   no credential of user 0 (gate Keystore)

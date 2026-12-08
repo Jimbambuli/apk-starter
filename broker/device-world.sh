@@ -77,13 +77,14 @@ SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
 # (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, the session bus, the language) and AHL_*; on top the device's init environment; no glibc
 # loader variables (the bionic linker reads LD_PRELOAD and LD_LIBRARY_PATH too). Preloaded: thread priorities without rights
 # (libahl_d_prio, AHL draft 7.1 §5; it takes LD_PRELOAD out of the broker's environment again), and /data with /data/app (the
-# registry) and /product (the starter's partition above) as the mount points they are on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in them stays under them;
-# StorageManager.getUuidForPath compares canonical paths with /data: PackageInstallerService's sessions). PATH: the broker starts glibc
+# registry), /product (the starter's partition above) and /apex as the mount points they are on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in them stays under them;
+# StorageManager.getUuidForPath compares canonical paths with /data: PackageInstallerService's sessions; the PackageManager scans the
+# APEXes' apps from canonical partition paths, and ConnectivityService takes its resources app only from /apex/com.android.tethering/). PATH: the broker starts glibc
 # helpers (box.sh roles: app sandboxes, HALs, dexopt), which use the host's or runtime's /usr/bin
 # the GPU of system_server's own windows (hwui's RenderThread, as in group graphics on a device): a render server of its own
 # (render-server.sh), at /dev/socket/venus
 . $B/render-server.sh; render_server $V/venus || exit 1; ln -s $V/venus/vtest /dev/socket/venus
-env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
+env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product):/apex=$(readlink -f /apex) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
   AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
   /system/bin/app_process64 -Djava.class.path=$SSCP:$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
