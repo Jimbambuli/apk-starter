@@ -27,7 +27,7 @@ setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$
 for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 export AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS
-L=$O/logcat.txt
+L="$H/log/$P.log $O/logcat.txt"   # the app's System.err: its log file (box.sh appzygote) and logd
 waitfor() { for i in $(seq $(( $2 * 10 ))); do grep -qE "$1" $L && return 0; sleep 0.1; done; return 1; }
 sh package install -S $(stat -c %s $B/st.apk) < $B/st.apk > $O/install.txt 2>&1
 timeout 60 bash $B/box.sh am cmd dumpsys launcherapps > $O/launcherapps.txt 2>&1
@@ -36,16 +36,17 @@ waitfor 'ST pin result' 30
 sh shortcut get-shortcuts --flags 4 $P > $O/pinned.txt 2>&1   # ShortcutManager.FLAG_MATCH_PINNED
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
+mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; L="$O/log/$P.log $O/logcat.txt"
 chk() { if grep -qE -- "$2" $3 2>/dev/null; then echo "ok   $1"; else echo "FAIL $1   ($2)"; fi >> $O/summary.txt; }
 no() { if grep -qE -- "$2" $3 2>/dev/null; then echo "FAIL $1   ($(grep -E -- "$2" $3 | head -1 | cut -c1-200))"; else echo "ok   $1"; fi >> $O/summary.txt; }
 chk "the shell installs the app through PackageManagerService" '^Success' $O/install.txt
 no "LauncherAppsService is there" "Can't find service" $O/launcherapps.txt
 chk "requestPinShortcut: supported, requested" 'ST pin supported true requested true' $L
-chk "... the default launcher (the starter) gets the request and accepts it" 'ST pin shortcut pinned Pinned one valid true accepted true' $L
+chk "... the default launcher (the starter) gets the request and accepts it" 'ST pin shortcut pinned Pinned one valid true accepted true' "$O/log/io.github.jimbambuli.apkstarter.log $O/logcat.txt"
 chk "... the app gets its result intent, one pinned shortcut" 'ST pin result 1' $L
 chk "ShortcutService lists it as pinned" 'id=pinned' $O/pinned.txt
 no "no step of the list failed" 'system services: step [a-z_]* FAILED' $O/broker.log
 no "no linker refusal" 'not accessible for the namespace' $O/broker.log
 if pgrep -s $BW > /dev/null; then echo "FAIL every process ended with the broker" >> $O/summary.txt; else echo "ok   every process ended with the broker" >> $O/summary.txt; fi
-mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
+findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 cat $O/summary.txt; ! grep -q '^FAIL' $O/summary.txt

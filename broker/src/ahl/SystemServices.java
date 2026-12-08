@@ -216,6 +216,7 @@ final class SystemServices {
             AppAudio.start(ctx, ams);   // AHL: each app's sound on a bus of the audio HAL of its own (AppAudio)
         });
         steps.put("jobscheduler", () -> ssm.startService("com.android.server.job.JobSchedulerService"));
+        steps.put("trust", () -> ssm.startService("com.android.server.trust.TrustManagerService"));
         steps.put("mediasession", () -> ssm.startService(com.android.server.media.MediaSessionService.class));
         steps.put("mediarouter", () -> {
             mediaRouter = new com.android.server.media.MediaRouterService(ctx);
@@ -242,9 +243,10 @@ final class SystemServices {
         });
         steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
         steps.put("sensitivecontent", () -> {
-            ClassLoader l = SystemService.class.getClassLoader();   // the flags' classes: of the system server's class path
-            if ((Boolean) Class.forName("android.permission.flags.Flags", true, l).getMethod("sensitiveNotificationAppProtection").invoke(null)
-                    || (Boolean) Class.forName("android.view.flags.Flags", true, l).getMethod("sensitiveContentAppProtection").invoke(null))
+            // SystemServer's condition (permission || view); the view flag first: its class is in the boot class path (ViewRootImpl
+            // asks it), the permission flags' class is not found from the broker's class loaders (ClassNotFoundException)
+            if ((Boolean) call("android.view.flags.Flags", "sensitiveContentAppProtection", new Class<?>[0])
+                    || (Boolean) call("android.permission.flags.Flags", "sensitiveNotificationAppProtection", new Class<?>[0]))
                 ssm.startService("com.android.server.SensitiveContentProtectionManagerService");
         });
         steps.put("ready", () -> {

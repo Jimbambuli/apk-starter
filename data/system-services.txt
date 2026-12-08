@@ -81,6 +81,7 @@ step network            the network_stack counterpart (named exception, draft 7.
 step notification       :2342 NotificationManagerService
 step audio              :2440-2442 AudioService (the app buses of AHL's audio HAL with it: ahl.AppAudio)
 step jobscheduler       :2548 JobSchedulerService
+step trust              :2555-2556 TrustManagerService (KeyguardManager: MediaProjectionManagerService's stop controller listens to it)
 step mediasession       startOtherServices MediaSessionService
 step mediarouter        :2744-2751 MediaRouterService (MediaProjectionManagerService's constructor registers with it), its systemRunning at "ready" (:3538-3542)
 step shortcut           :2837-2842 ShortcutService, LauncherAppsService (an app's shortcuts; the default launcher confirms a pin request)

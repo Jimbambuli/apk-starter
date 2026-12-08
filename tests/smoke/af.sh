@@ -32,7 +32,7 @@ setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$
 for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 export AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS
-L=$O/logcat.txt
+L="$H/log/$AF.log $O/logcat.txt"   # the app's System.err: its log file (box.sh appzygote) and logd
 waitfor() { for i in $(seq $(( $2 * 10 ))); do grep -qE "$1" $L && return 0; sleep 0.1; done; return 1; }
 sh package install -S $(stat -c %s $B/af.apk) < $B/af.apk > $O/install.txt 2>&1
 timeout 60 bash $B/box.sh am cmd dumpsys autofill > $O/autofill.txt 2>&1
@@ -43,11 +43,12 @@ sh activity start-activity -W -n $AF/.Login --es url enabled,fill > $O/start-fil
 waitfor 'AF service fill request' 30 && waitfor 'AF done' 10; sleep 2
 timeout 60 bash $B/box.sh am cmd dumpsys window windows > $O/windows.txt 2>&1
 # cred: a second form
-n=$(grep -c 'AF done' $L)
+n=$(cat $L 2>/dev/null | grep -c 'AF done')
 sh activity start-activity -W -n $AF/.Login --es url cred > $O/start-cred.txt 2>&1
-for i in $(seq 300); do [ $(grep -c 'AF done' $L) -gt $n ] && break; sleep 0.1; done
+for i in $(seq 300); do [ $(cat $L 2>/dev/null | grep -c 'AF done') -gt $n ] && break; sleep 0.1; done
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
+mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; L="$O/log/$AF.log $O/logcat.txt"
 chk() { if grep -qE -- "$2" $3 2>/dev/null; then echo "ok   $1"; else echo "FAIL $1   ($2)"; fi >> $O/summary.txt; }
 no() { if grep -qE -- "$2" $3 2>/dev/null; then echo "FAIL $1   ($(grep -E -- "$2" $3 | head -1 | cut -c1-200))"; else echo "ok   $1"; fi >> $O/summary.txt; }
 chk "the shell installs the app through PackageManagerService" '^Success' $O/install.txt
@@ -64,5 +65,5 @@ no "the services run without unimplemented calls" 'UNIMPLEMENTED' $O/broker.log
 no "no step of the list failed" 'system services: step [a-z_]* FAILED' $O/broker.log
 no "no linker refusal" 'not accessible for the namespace' $O/broker.log
 if pgrep -s $BW > /dev/null; then echo "FAIL every process ended with the broker" >> $O/summary.txt; else echo "ok   every process ended with the broker" >> $O/summary.txt; fi
-mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
+findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 cat $O/summary.txt; ! grep -q '^FAIL' $O/summary.txt
