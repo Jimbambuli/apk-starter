@@ -335,6 +335,8 @@ fi
 # am instrument: UiAutomation's screenshots, the cursors of the shell's `content query` (ahl.Instrument)
 [[ $role = am && " ${ARGS[*]} " = *" instrument "* ]] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture,android.database.CursorWindow
 [ "$role" = zygote ] && ulimit -Sn 32768 2>/dev/null   # as init gives apps: surfaces and buffers are descriptors
+# and system_server: the broker has the sessions of all its processes (RPC binder: 2 x RpcSession::kConnections descriptors each)
+[ "$role" = broker ] && ulimit -Sn 32768 2>/dev/null
 # the WebView provider's APK, not copied into the registry (apk-starter seed)
 [ -n "$AHL_WV" ] && wv=(--ro-bind $AHL_WV /system/webview --setenv AHL_WV /system/webview) || wv=()
 # the VM command line of every role (CP, args, NBO: per role)

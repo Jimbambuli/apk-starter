@@ -198,6 +198,7 @@ final class Hals {
     /** init's Service::Reap for a service whose process p exited */
     private static synchronized void reaped(Rc s, Process p) {
         if (s.process != p) return;
+        s.process = null;
         boolean commanded = s.restart;
         s.restart = false;
         if (s.oneshot && !commanded) { D.log("hals: " + s.name + " exited"); return; }
@@ -217,12 +218,18 @@ final class Hals {
 
     /** init's command "restart NAME" (Service::Restart): a running service is killed and starts again as one that exited
      *  (its sandbox ends with its launcher, as init kills the service's process group); one about to restart is left to
-     *  that; a name that is no service started here (another device's HAL in AOSP's rc files) is none of this world */
+     *  that; a name that is no service started here (another device's HAL in AOSP's rc files) is none of this world.
+     *  As init, which waits for the killed process group's end and reaps it before it starts any service again: the
+     *  service has exited and its own onrestart commands have run when this returns, so they find the service that
+     *  restarts it about to restart, not its next process. */
     private static void restart(String name) {
         Rc s = STARTED.get(name);
-        if (s == null || s.process == null || !s.process.isAlive()) return;
+        Process p = s == null ? null : s.process;
+        if (p == null || !p.isAlive()) return;
         s.restart = true;
-        s.process.destroyForcibly();
+        p.destroyForcibly();
+        try { p.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+        reaped(s, p);
     }
 
     private static void launch(Rc s) throws java.io.IOException {

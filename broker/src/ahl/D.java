@@ -197,9 +197,9 @@ public final class D {
     /** Exit status of a shell command whose broker ended meanwhile (sysexits' EX_UNAVAILABLE; apk-starter). */
     static final int GONE = 69;
     static android.os.IServiceManager brokerSm;
-    static void connect() throws Throwable {
+    static void connect(boolean threadPool) throws Throwable {
         long tc = System.nanoTime();
-        IBinder root = Rpc.connect(SOCK, Process.SYSTEM_UID);
+        IBinder root = Rpc.connect(SOCK, Process.SYSTEM_UID, threadPool);
         log("connected in " + (System.nanoTime() - tc) / 1000 + " us, root " + root.getInterfaceDescriptor()
                 + ", Process.myUid " + Process.myUid() + " myPid " + Process.myPid());
         brokerSm = android.os.IServiceManager.Stub.asInterface(root);
@@ -269,7 +269,7 @@ public final class D {
             ui.getMethod("setup").invoke(null);
             Local.uiLocal = ui.getMethod("local", String.class);
         }
-        connect();
+        connect(true);
         if (Zygote.seal) Zygote.nSeal();   // an isolated process: from here on confined (before any foreign code)
         Zygote.attachDebugger();
         if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
@@ -359,7 +359,7 @@ public final class D {
             await();
             int rc = 1;
             try {
-                connect();   // the broker calls back (install/uninstall results)
+                connect(true);   // the broker calls back (install/uninstall results)
                 if (!a[2].equals("shutdown")) brokerSm.asBinder().linkToDeath(() -> System.exit(GONE), 0);   // it ended while this waits for it
                 rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
             } catch (Throwable t) {
@@ -371,7 +371,7 @@ public final class D {
         String pkg = a[1];
         int loops = Integer.parseInt(a[2]);
         init(true);
-        connect();
+        connect(false);   // nothing calls this process: no threads that would keep the VM alive after main
         Context c = systemContext();
         PackageManager pm = c.getPackageManager();
         PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS | PackageManager.GET_ACTIVITIES);

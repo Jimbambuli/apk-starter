@@ -6,9 +6,10 @@ final class Rpc {
      * Connects to the broker socket; returns the broker's root object (its IServiceManager) as BinderProxy. Calls from
      * the broker (e.g. IApplicationThread) arrive with Binder.getCallingUid() == peerUid. The session has the connections
      * of a process of the kernel's binder in both directions (libbinder RpcSession::kConnections, patch frameworks/native
-     * 0023): no process names a number of its own.
+     * 0023): no process names a number of its own. threadPool false: a process the broker never calls, without threads for
+     * calls into it (as one that does not start ProcessState's thread pool); it gets no death notices either.
      */
-    static native android.os.IBinder connect(String socketPath, int peerUid);
+    static native android.os.IBinder connect(String socketPath, int peerUid, boolean threadPool);
     /**
      * Serves root (a Java Binder) on the socket, each session with the connections its client makes (connect); listens when it returns (false:
      * it cannot). Every caller on this socket has Binder.getCallingUid() == uid and Binder.getCallingPid() == its pid as

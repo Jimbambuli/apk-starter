@@ -1,8 +1,9 @@
 // JNI_OnLoad of libahl_d_rt: AndroidRuntime start like libahl_a3_rt's loader (callback ahl.D.setSystemProperties()),
 // plus ahl.Rpc natives:
-//   IBinder connect(String socketPath, int peerUid)
+//   IBinder connect(String socketPath, int peerUid, boolean threadPool)
 //       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive
 //       with Binder.getCallingUid() == peerUid; the session's connections: RpcSession::kConnections in both directions
+//       (threadPool false: none for calls into this process)
 //   boolean serve(String socketPath, IBinder root, int uid, int sandbox)
 //       RpcServer::setupUnixDomainServer, root = Java Binder; listens when it returns. Every session of this socket gets the
 //       caller identity (SO_PEERCRED pid as this process sees it, uid): the socket is bound into one app sandbox only,
@@ -88,11 +89,12 @@ int32_t raiseByBroker(pid_t tid, int32_t prio) {
     return reply.readInt32(&r) == OK ? r : EACCES;
 }
 
-jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid) {
+jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jboolean threadPool) {
     const char* p = env->GetStringUTFChars(path, nullptr);
     sp<RpcSession> session = RpcSession::make();
-    // the connections of a process of the kernel's binder, in both directions (RpcSession::kConnections)
-    session->setMaxIncomingThreads(RpcSession::kConnections);
+    // the connections of a process of the kernel's binder, in both directions (RpcSession::kConnections); a process
+    // that takes no calls has no threads for them, as one that never starts ProcessState's thread pool
+    session->setMaxIncomingThreads(threadPool ? RpcSession::kConnections : 0);
     session->setMaxOutgoingConnections(RpcSession::kConnections);
     session->setFileDescriptorTransportMode(RpcSession::FileDescriptorTransportMode::UNIX); // fds as SCM_RIGHTS
     status_t st = session->setupUnixDomainClient(p);
@@ -471,7 +473,7 @@ void rpcEndSessions(JNIEnv* env, jclass, jstring path, jint pid) {
 }
 
 const JNINativeMethod gRpc[] = {
-        {"connect", "(Ljava/lang/String;I)Landroid/os/IBinder;", (void*)rpcConnect},
+        {"connect", "(Ljava/lang/String;IZ)Landroid/os/IBinder;", (void*)rpcConnect},
         {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
         {"endSessions", "(Ljava/lang/String;I)V", (void*)rpcEndSessions},
