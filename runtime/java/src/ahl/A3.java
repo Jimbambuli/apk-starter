@@ -1,21 +1,14 @@
 package ahl;
 
-import android.content.Context;
-import android.content.res.Resources;
-import android.os.Build;
-import android.os.Looper;
-import android.content.Intent;
 import android.view.View;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * Process start of the AHL runtime (the class name is fixed by libahl_a3_rt): unchanged AOSP 16 framework.jar on
- * the AOSP 16 host ART with the host libandroid_runtime (hwui + Skia CPU); system services as in-process stand-ins
- * (until the Vermittler, step 4); windows through the window layer (WindowLayer, native/wlwin.c); the app's
- * activities through the unchanged ActivityThread (Apps).
- * args: outdir apk package activity   (mode "nb": native bridge test instead, args: outdir nb libpath)
+ * Helpers of the app process on the host ART (the class name is fixed by libahl_a3_rt and libahl_d_rt): logging,
+ * system properties, the app-local stand-ins of the system services (StandIn) and the local input devices. The process
+ * start itself is AppUi.
  */
 public final class A3 {
     static final long T0 = System.nanoTime();
@@ -362,126 +355,9 @@ public final class A3 {
                 + " shift+'a'=" + (char) kcm.get(android.view.KeyEvent.KEYCODE_A, android.view.KeyEvent.META_SHIFT_ON));
     }
 
-    static double pct(long[] v, int n, double q) {
-        long[] c = java.util.Arrays.copyOf(v, n); java.util.Arrays.sort(c);
-        return n == 0 ? 0 : c[Math.min(n - 1, (int) (q * n))] / 1e6;
-    }
-
-    static String stats(String name, long[] v, int n) {
-        return String.format("%s n=%d median=%.2f p5=%.2f p95=%.2f max=%.2f ms", name, n, pct(v, n, .5), pct(v, n, .05), pct(v, n, .95), pct(v, n, 1));
-    }
-
     static void rss() throws java.io.IOException {
         for (String l : Files.readAllLines(Paths.get("/proc/self/status")))
             if (l.startsWith("VmRSS") || l.startsWith("VmHWM") || l.startsWith("Threads")) log("RSS " + l.replaceAll("\\s+", " "));
-    }
-
-    public static void main(String[] a) throws Throwable {
-        String out = a[0]; OUT = out;
-        if ("nb".equals(a[1])) { Nb.run(a[2]); Runtime.getRuntime().halt(0); }
-        String apk = a[1], pkg = a[2], activity = a[3];
-        String[] jni = (System.getProperty("core_native_classes") + "," + System.getProperty("graphics_native_classes")).split(",");
-        for (String n : jni) try { Class.forName(n, false, A3.class.getClassLoader()); } catch (Throwable e) { log("LOAD " + n + ": " + e); }
-        System.loadLibrary("android_runtime");   // with -Duse_base_native_hostruntime=false: registers nothing yet
-        System.loadLibrary("ahl_a3_rt");       // AndroidRuntime start: JNI registration, setSystemProperties(), ICU
-        System.loadLibrary("wlwin");             // window layer + DisplayEventReceiver natives (before any Choreographer)
-        Natives.install();                       // SurfaceControl, BLASTBufferQueue, InputChannel, ... (before their <clinit>)
-        for (String n : jni) try { Class.forName(n, true, A3.class.getClassLoader()); }
-            catch (Throwable e) { log("INIT " + n + ": " + e + (e.getCause() != null ? " / cause " + e.getCause() : "")); }
-        log("libandroid_runtime loaded, sdk=" + Build.VERSION.SDK_INT + " " + Build.ID);
-        Looper.prepareMainLooper();
-        WindowLayer.open();                      // Wayland connection: output size/scale (display), keymap
-        services();
-        inputDevices();
-        Win.loadKeyLayout("/system/usr/keylayout/Generic.kl");
-        java.lang.reflect.Constructor<?> atk = android.app.ActivityThread.class.getDeclaredConstructor(); atk.setAccessible(true);
-        android.app.ActivityThread at = (android.app.ActivityThread) atk.newInstance();
-        java.lang.reflect.Field cur = android.app.ActivityThread.class.getDeclaredField("sCurrentActivityThread"); cur.setAccessible(true); cur.set(null, at);
-        java.lang.reflect.Method csc = Class.forName("android.app.ContextImpl").getDeclaredMethod("createSystemContext", android.app.ActivityThread.class);
-        csc.setAccessible(true);
-        Context sys = (Context) csc.invoke(null, at);
-        java.lang.reflect.Field sc = android.app.ActivityThread.class.getDeclaredField("mSystemContext"); sc.setAccessible(true); sc.set(at, sys);
-        java.lang.reflect.Method lf = android.graphics.Typeface.class.getDeclaredMethod("loadPreinstalledSystemFontMap");
-        lf.setAccessible(true); lf.invoke(null);
-        android.content.pm.SystemFeaturesCache.setInstance(new android.content.pm.SystemFeaturesCache(new android.util.ArrayMap<>()));
-        // global configuration: density of the output scale (tasks override it with their fractional scale)
-        android.content.res.Configuration g = new android.content.res.Configuration(sys.getResources().getConfiguration());
-        g.densityDpi = WindowLayer.globalDensity();
-        android.app.ResourcesManager.getInstance().applyConfigurationToResources(g, null);
-        // as ActivityThread.attach: the ConfigurationController holding the process-global configuration
-        java.lang.reflect.Field fcc = android.app.ActivityThread.class.getDeclaredField("mConfigurationController"); fcc.setAccessible(true);
-        Object ccl = fcc.get(at);
-        if (ccl == null) {
-            Class<?> ccc = Class.forName("android.app.ConfigurationController");
-            java.lang.reflect.Constructor<?> cck = ccc.getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal")); cck.setAccessible(true);
-            ccl = cck.newInstance(at); fcc.set(at, ccl);
-        }
-        java.lang.reflect.Method sgc = ccl.getClass().getDeclaredMethod("setConfiguration", android.content.res.Configuration.class);
-        sgc.setAccessible(true); sgc.invoke(ccl, g);
-        java.lang.reflect.Method scc = ccl.getClass().getDeclaredMethod("setCompatConfiguration", android.content.res.Configuration.class);
-        scc.setAccessible(true); scc.invoke(ccl, g);   // as handleBindApplication (compat = global without compat scaling)
-        // as handleBindApplication: the profiler record (ActivityThread.Idler reads it)
-        Class<?> prc = Class.forName("android.app.ActivityThread$Profiler");
-        java.lang.reflect.Constructor<?> prk = prc.getDeclaredConstructor(); prk.setAccessible(true);
-        java.lang.reflect.Field mpr = android.app.ActivityThread.class.getDeclaredField("mProfiler"); mpr.setAccessible(true);
-        mpr.set(at, prk.newInstance());
-        android.app.Application app = Apps.init(at, apk, pkg);
-        java.lang.reflect.Field ia = android.app.ActivityThread.class.getDeclaredField("mInitialApplication"); ia.setAccessible(true); ia.set(at, app);
-        // the bound application (Application.getProcessName())
-        Class<?> abd = Class.forName("android.app.ActivityThread$AppBindData");
-        java.lang.reflect.Constructor<?> abk = abd.getDeclaredConstructor(); abk.setAccessible(true);
-        Object bd = abk.newInstance();
-        java.lang.reflect.Field pn = abd.getDeclaredField("processName"); pn.setAccessible(true); pn.set(bd, pkg);
-        java.lang.reflect.Field bai = abd.getDeclaredField("appInfo"); bai.setAccessible(true); bai.set(bd, Apps.app);
-        java.lang.reflect.Field mb = android.app.ActivityThread.class.getDeclaredField("mBoundApplication"); mb.setAccessible(true); mb.set(at, bd);
-        log(String.format("TIME runtime_ready_ms=%.0f", (System.nanoTime() - T0) / 1e6));
-
-        // frame statistics of the first window (smoke test): interval between presented frames once N frames are in
-        final int N = 4096; final long[] gap = new long[N]; final int[] n = {0}; final long[] last = {0};
-        WindowLayer.frameListener = (w, avail, copy) -> {
-            if (w.id != 1) return;
-            if (w.frames == 1) {
-                log(String.format("TIME first_frame_ms=%.0f process_age_ms=%.0f", (System.nanoTime() - T0) / 1e6, processAgeMsSafe()));
-                touch(out, "ready");
-            }
-            if (last[0] != 0 && n[0] < N) gap[n[0]++] = avail - last[0];
-            last[0] = avail;
-        };
-        // debug hook: OUTDIR/stack -> Java stack of the main thread into the log (also when the main thread is busy)
-        final Thread mainThread = Thread.currentThread();
-        Thread wd = new Thread(() -> {
-            while (true) {
-                try { Thread.sleep(200); } catch (InterruptedException e) { return; }
-                if (!Files.exists(Paths.get(out, "stack"))) continue;
-                try { Files.delete(Paths.get(out, "stack")); } catch (java.io.IOException e) { }
-                StringBuilder sb = new StringBuilder("STACK main\n");
-                for (StackTraceElement e : mainThread.getStackTrace()) sb.append("    at ").append(e).append('\n');
-                System.err.print(sb);
-            }
-        }, "ahl-watchdog");
-        wd.setDaemon(true); wd.start();
-        Apps.start(new Intent().setComponent(new android.content.ComponentName(pkg, activity)));
-        android.os.Handler hd = new android.os.Handler(Looper.getMainLooper());
-        Runnable poll = new Runnable() { public void run() {
-            if (Files.exists(Paths.get(out, "dump"))) {
-                try { Files.delete(Paths.get(out, "dump")); Files.write(Paths.get(out, "views.tmp"), WindowLayer.dump().getBytes());
-                      Files.move(Paths.get(out, "views.tmp"), Paths.get(out, "views.txt"), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
-                catch (java.io.IOException e) { log("DUMP " + e); }
-            }
-            if (Files.exists(Paths.get(out, "quit"))) {
-                int[] st = Win.nStats();
-                WindowLayer.Wnd w1 = WindowLayer.byId.get(1);
-                log(String.format("FRAMES window1 presented=%d ui_draws=%d vsyncs=%d presentation_feedback=%d unpaced=%d refresh_mHz=%d",
-                        n[0] + 1, w1 != null ? w1.uiDraws : -1, st[0], st[1], st[2], st[3]));
-                log(stats("FRAMEGAP window1 present-to-present", gap, n[0]));
-                log("END windows=" + WindowLayer.byId.size() + " activities=" + Apps.records.size());
-                try { rss(); } catch (java.io.IOException e) { }
-                System.out.flush(); Runtime.getRuntime().halt(0);
-            }
-            hd.postDelayed(this, 50);
-        }};
-        hd.post(poll);
-        Looper.loop();
     }
 
     static double processAgeMsSafe() { try { return processAgeMs(); } catch (java.io.IOException e) { return -1; } }
