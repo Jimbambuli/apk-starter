@@ -291,7 +291,9 @@ IN
 
 call() {
   run call mm "$TEL $P.READ_CALL_LOG=granted $P.ANSWER_PHONE_CALLS=granted" "" <<'IN'
-sleep 2; ${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer io.github.jimbambuli.ahl.dev > $D/dialer.txt 2>&1
+# the SIM's PhoneAccount, as TelephonyConnectionService registers it once the modem is there: waited for, not timed
+has 30 'New phone account registered: .*com.android.services.telephony.TelephonyConnectionService' $BL; sleep 0.5
+${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer io.github.jimbambuli.ahl.dev > $D/dialer.txt 2>&1
 am "" tcpstn,telwatch; has 10 'done telwatch' $L
 am "" telcall; has 10 'Call Start' $F; has 10 'incall (added|state) 1 tel:' $L
 c far answer; has 10 'incall state 4 tel:' $L; am "" tcdtmf,tcstate; has 10 'Call SendDtmf' $F; has 10 'tc state' $L

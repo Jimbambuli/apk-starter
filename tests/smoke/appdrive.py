@@ -151,8 +151,9 @@ def main():
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
             step(a, os.path.exists(LOG))
-        elif kind == "click":
-            p = target(arg)
+        elif kind == "click":   # the view may be in the dump before its window is laid out on screen: up to 10 s
+            p, until = target(arg, False), time.time() + 10
+            while p is None and time.time() < until: time.sleep(0.2); p = target(arg, time.time() >= until)
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
         elif kind == "clickcolor":   # the middle of what shows RRGGBB in a screenshot (within 5 s)
