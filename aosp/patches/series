@@ -37,6 +37,7 @@ frameworks/native frameworks-native-0021-memory-proxy-rpc.diff
 frameworks/native frameworks-native-0022-surfaceflinger-task-id-to-composer.diff
 frameworks/native frameworks-native-0023-rpc-connections-as-kernel-binder.diff
 frameworks/native frameworks-native-0024-unique-ids-across-pid-namespaces.diff
+frameworks/native frameworks-native-0025-libgui-producer-proxies-rpc.diff
 device/generic/goldfish device-generic-goldfish-0001-hwc3-wayland-frame-composer.diff
 external/selinux external-selinux-0001-userspace-policy.diff
 packages/modules/Connectivity packages-modules-Connectivity-0001-no-clat-without-bpf-filesystem.diff
