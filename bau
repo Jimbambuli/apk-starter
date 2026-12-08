@@ -500,10 +500,10 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
     for g in $(seq $SGROUPS); do ( AHL_SMOKE_GROUP=$g; smoke_parts ) > $LOGD/smoke-group$g.out 2>&1 & GP+=($!); done
     stall_guard "smoke groups" "${GP[@]}" & GG=$!
     wait "${GP[@]}" || true   # these only: a bare wait would wait for the lock helpers too
-    kill $GG 2> /dev/null; wait $GG 2> /dev/null || true
+    kill $GG 2> /dev/null || true; wait $GG 2> /dev/null || true
     ( AHL_SMOKE_GROUP=0; smoke_parts ) > $LOGD/smoke-group0.out 2>&1 & G0=$!
     stall_guard "smoke group 0" $G0 & GG=$!
-    wait $G0 || true; kill $GG 2> /dev/null; wait $GG 2> /dev/null || true
+    wait $G0 || true; kill $GG 2> /dev/null || true; wait $GG 2> /dev/null || true
     [ ! -e $LOGD/stalled ] || { for g in 0 $(seq $SGROUPS); do cat $LOGD/smoke-group$g.out; done; echo "smoke    STALLED ($LOGD/stalled)"; exit 1; }
     for g in 0 $(seq $SGROUPS); do cat $LOGD/smoke-group$g.out; done; echo "smoke    $SGROUPS groups in $(( $(date +%s)-T0 )) s"
     [ -s $LOGD/failed-parts ] && mapfile -t FAILED_PARTS < $LOGD/failed-parts
