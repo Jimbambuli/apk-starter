@@ -52,6 +52,7 @@ step accounts           :1636-1638 AccountManagerService
 step content            startOtherServices ContentService
 step providers          startOtherServices installSystemProviders (SettingsProvider)
 step dropbox            startCoreServices DropBoxManagerService (after providers: its settings)
+step ecm                :1659-1663 EnhancedConfirmationService (service-permission.jar; PermissionController's dialog asks it)
 step role               :1671-1678 RoleServicePlatformHelper, RoleService, SupervisionService
 step alarm              :1704 AlarmManagerService
 step input              :1709 InputManagerService
@@ -85,7 +86,7 @@ step colordisplay       startOtherServices ColorDisplayService
 step grammatical        startOtherServices GrammaticalInflectionService
 step stats              :2950 StatsCompanion (service-statsd.jar)
 step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.jar)
-step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, systemReady of the services
+step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, SafetyCenterService (:3278), systemReady of the services
 step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
 #
 # Stand-ins (named gaps, draft 7.2 §4): NAME DESCRIPTOR zero:METHODS, then why. The methods of zero: (comma-separated, * for

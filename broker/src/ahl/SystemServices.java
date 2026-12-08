@@ -150,6 +150,10 @@ final class SystemServices {
         steps.put("content", () -> ssm.startService("com.android.server.content.ContentService$Lifecycle"));
         steps.put("providers", () -> ams.getContentProviderHelper().installSystemProviders());
         steps.put("dropbox", () -> ssm.startService(com.android.server.DropBoxManagerService.class));
+        steps.put("ecm", () -> {
+            // the flag's class is not among the classes this is compiled against
+            if ((Boolean) call("android.permission.flags.Flags", "enhancedConfirmationModeApisEnabled", new Class<?>[0])) ssm.startService("com.android.ecm.EnhancedConfirmationService");
+        });
         steps.put("role", () -> {
             com.android.server.LocalManagerRegistry.addManager(com.android.server.role.RoleServicePlatformHelper.class,
                     new com.android.server.policy.role.RoleServicePlatformHelperImpl(ctx));
@@ -230,6 +234,7 @@ final class SystemServices {
             pms.systemReady();
             display.systemReady(false);
             ssm.startBootPhase(trace, SystemService.PHASE_DEVICE_SPECIFIC_SERVICES_READY);
+            ssm.startService("com.android.safetycenter.SafetyCenterService");   // :3278-3280
             ams.systemReady(() -> {
                 ssm.startBootPhase(trace, SystemService.PHASE_ACTIVITY_MANAGER_READY);
                 // :3360-3372, the WebView provider's preparation (relro files) on the init thread pool, done before :3471
