@@ -82,6 +82,7 @@ step notification       :2342 NotificationManagerService
 step audio              :2440-2442 AudioService (the app buses of AHL's audio HAL with it: ahl.AppAudio)
 step jobscheduler       :2548 JobSchedulerService
 step mediasession       startOtherServices MediaSessionService
+step mediarouter        :2744-2751 MediaRouterService (MediaProjectionManagerService's constructor registers with it), its systemRunning at "ready" (:3538-3542)
 step shortcut           :2837-2842 ShortcutService, LauncherAppsService (an app's shortcuts; the default launcher confirms a pin request)
 step mediaprojection    :2865-2866 MediaProjectionManagerService (an app's screen capture; the consent dialog is SystemUI's
 #                       config_mediaProjectionPermissionDialogComponent, not in the device world)
@@ -92,7 +93,8 @@ step autofill           :3049-3053 AutofillManagerService (FEATURE_AUTOFILL: the
 step credential         :3055-3065 CredentialManagerService (FEATURE_CREDENTIALS: the product's android.software.credentials.xml)
 step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.jar)
 step sensitivecontent   :3311-3316 SensitiveContentProtectionManagerService (a window with sensitive content during a screen capture)
-step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, systemReady of the services
+step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, SafetyCenterService after phase 520
+#                       (:3278-3280; AccessibilityManagerService asks it at phase 600), systemReady of the services
 step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
 #
 # Stand-ins (named gaps, draft 7.2 §4): NAME DESCRIPTOR zero:METHODS, then why. The methods of zero: (comma-separated, * for

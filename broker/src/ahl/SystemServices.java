@@ -26,6 +26,7 @@ final class SystemServices {
     private static com.android.server.net.NetworkManagementService networkManagement;
     private static com.android.server.net.NetworkPolicyManagerService networkPolicy;
     private static com.android.server.webkit.WebViewUpdateService webView;
+    private static com.android.server.media.MediaRouterService mediaRouter;
 
     interface Step { void run() throws Throwable; }
 
@@ -216,6 +217,10 @@ final class SystemServices {
         });
         steps.put("jobscheduler", () -> ssm.startService("com.android.server.job.JobSchedulerService"));
         steps.put("mediasession", () -> ssm.startService(com.android.server.media.MediaSessionService.class));
+        steps.put("mediarouter", () -> {
+            mediaRouter = new com.android.server.media.MediaRouterService(ctx);
+            android.os.ServiceManager.addService(android.content.Context.MEDIA_ROUTER_SERVICE, mediaRouter);
+        });
         steps.put("shortcut", () -> {   // LauncherAppsService uses ShortcutService
             ssm.startService("com.android.server.pm.ShortcutService$Lifecycle");
             ssm.startService("com.android.server.pm.LauncherAppsService");
@@ -237,8 +242,9 @@ final class SystemServices {
         });
         steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
         steps.put("sensitivecontent", () -> {
-            if ((Boolean) call("android.permission.flags.Flags", "sensitiveNotificationAppProtection", new Class<?>[0])
-                    || (Boolean) call("android.view.flags.Flags", "sensitiveContentAppProtection", new Class<?>[0]))
+            ClassLoader l = SystemService.class.getClassLoader();   // the flags' classes: of the system server's class path
+            if ((Boolean) Class.forName("android.permission.flags.Flags", true, l).getMethod("sensitiveNotificationAppProtection").invoke(null)
+                    || (Boolean) Class.forName("android.view.flags.Flags", true, l).getMethod("sensitiveContentAppProtection").invoke(null))
                 ssm.startService("com.android.server.SensitiveContentProtectionManagerService");
         });
         steps.put("ready", () -> {
@@ -251,6 +257,7 @@ final class SystemServices {
             pms.systemReady();
             display.systemReady(false);
             ssm.startBootPhase(trace, SystemService.PHASE_DEVICE_SPECIFIC_SERVICES_READY);
+            ssm.startService("com.android.safetycenter.SafetyCenterService");   // :3278-3280
             ams.systemReady(() -> {
                 ssm.startBootPhase(trace, SystemService.PHASE_ACTIVITY_MANAGER_READY);
                 // :3360-3372, the WebView provider's preparation (relro files) on the init thread pool, done before :3471
@@ -263,6 +270,7 @@ final class SystemServices {
                 } catch (Throwable e) { D.log("system services: network services ready: " + android.util.Log.getStackTraceString(e)); }
                 if (webViewPrep != null) com.android.internal.util.ConcurrentUtils.waitForFutureNoInterrupt(webViewPrep, "WebViewFactoryPreparation");
                 ssm.startBootPhase(trace, SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
+                if (mediaRouter != null) mediaRouter.systemRunning();   // :3538-3542
             }, trace);
             // the synthetic password of unsecured users (first boot: user 0), before the user can be unlocked
             Class<?> lsc = Class.forName("com.android.server.locksettings.LockSettingsInternal");
