@@ -16,7 +16,8 @@
 #          8 built for an old Android version, not confirmed
 #        apk-starter install [--allow-old-target] FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
-#        (the broker ends by itself when nothing is left to do, ahl.DeviceLife)
+#        (the broker ends by itself when nothing is left to do, ahl.DeviceLife; while an app's alarm or job has to come back
+#        after the session's end, the session starts it: an autostart entry, ahl.Autostart)
 #        apk-starter list | uninstall PACKAGE | clear PACKAGE (its data) | stop (end the broker and its apps) | debug [PACKAGE]
 #        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
 #        apk-starter boot                the broker, without a window
@@ -51,16 +52,16 @@ start_broker() { short_enough; exec 8> $W/start.lock; flock 8; start_broker_lock
 started() { [ -z "$WAITER" ] || wait $WAITER || exit 1; }   # the broker came up
 start_broker_locked() {
   exec 9> $W/run/cmd.lock; flock -s 9   # held until this command ends: the broker stays; one that is ending ends first
-  for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && { current && return 0; break; }; sleep 0.1; done   # starting, or ending
+  for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && { current && return 0; continue; }; sleep 0.1; done   # starting, ending, or replaced
   rm -f $W/run/sock/shell.sock $W/run/shell/broker.sock $W/run/shell/failed   # of a broker that was killed
   : > $AHL_LOG/broker.log
   local bp; launch
   export AHL_WAIT=1
   ( serving_or_failed $bp ) & WAITER=$!   # holds the locks
 }
-# bp: the process whose end is the broker's end (natively), the instance's (in a Flatpak)
+# launch [broker-next]: bp: the process whose end is the broker's end (natively), the instance's (in a Flatpak)
 launch() {
-  local fs v
+  local fs v what=${1:-broker}
   if [ -f /.flatpak-info ]; then
     # the new instance has the rights of this one (the portal gives no others), but not every variable of this command:
     # what the session, Flatpak and the graphics drivers need
@@ -71,8 +72,8 @@ launch() {
       HOME|PATH|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_*|TZ|WAYLAND_DISPLAY|XDG_*|HOST_XDG_*|FLATPAK_*|DBUS_*|PULSE_SERVER|LD_LIBRARY_PATH|container) ;;
       ALSA_*|GST_*|GI_*|PYTHONUSERBASE|MESA_*|LIBGL_*|GALLIUM_*|LIBVA_*|VK_*|DRI_PRIME|__EGL_*|__GL*|__NV*|__VK_*) ;;
       *) fs+=("--unset-env=$v");; esac; done
-    setsid flatpak-spawn "${fs[@]}" bash $AHL_B/apk-starter broker "$(readlink /proc/self/ns/pid)" > /dev/null 2>> $AHL_LOG/broker.log < /dev/null 8>&- 9>&- &
-  else env -u XDG_ACTIVATION_TOKEN setsid bash $AHL_B/apk-starter broker > /dev/null 2>> $AHL_LOG/broker.log < /dev/null 8>&- 9>&- &
+    setsid flatpak-spawn "${fs[@]}" bash $AHL_B/apk-starter $what "$(readlink /proc/self/ns/pid)" > /dev/null 2>> $AHL_LOG/broker.log < /dev/null 8>&- 9>&- &
+  else env -u XDG_ACTIVATION_TOKEN setsid bash $AHL_B/apk-starter $what > /dev/null 2>> $AHL_LOG/broker.log < /dev/null 8>&- 9>&- &
   fi
   bp=$!; disown
 }
@@ -93,13 +94,17 @@ serving_or_failed() {
   no_broker "the Android services did not answer within 30 s, see $AHL_LOG/broker.log"
 }
 
-# The running broker is of this version. One from before an update ends now if no app has work, else with the last one
-# (false: it is gone).
+# The running broker is of this version. One from before an update ends now if no app has work (ahl.DeviceLife: run/update),
+# else with the last one; the broker of this version takes over then at once (broker-next: a boot for the apps, which set
+# their alarms again). False: it is gone, start this one.
 current() {
   [ "$(cat $W/run/version 2>/dev/null)" = "$(version)" ] && return 0
-  if cmd shutdown idle > /dev/null; then
+  if flock -n $W/run/next.lock true; then   # no broker of this version waits yet
+    version > $W/run/update
     exec 9>&-; for i in $(seq 150); do running || break; sleep 0.1; done; exec 9> $W/run/cmd.lock; flock -s 9
     running || return 1
+    launch broker-next   # in a Flatpak its instance outlives this one once it waits (next.lock), see serving_or_failed
+    [ ! -f /.flatpak-info ] || { for i in $(seq 100); do flock -n $W/run/next.lock true || break; sleep 0.1; done; kill -9 $bp 2> /dev/null || true; }
   fi
   echo "apk-starter: APK Starter was updated; until all apps are closed (or: apk-starter stop) the previous version goes on" >&2
 }
@@ -110,8 +115,11 @@ run_broker() {
   [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export AHL_PIPEWIRE=${AHL_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
   if [ -f /.flatpak-info ]; then v=portal; else v=$D; fi
   export AHL_DESKTOP_DATA=${AHL_DESKTOP_DATA-$v} AHL_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
-  for v in AHL_PIPEWIRE AHL_DESKTOP_DATA; do [ -z "${!v}" ] && unset $v; done
-  version > $W/run/version
+  # the session's autostart (ahl.Autostart): natively the XDG autostart directory, in a Flatpak the Background portal
+  if [ -f /.flatpak-info ]; then v=portal; else v=${XDG_CONFIG_HOME:-$HOME/.config}/autostart; fi
+  export AHL_AUTOSTART=${AHL_AUTOSTART-$v}
+  for v in AHL_PIPEWIRE AHL_DESKTOP_DATA AHL_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
+  version > $W/run/version; rm -f $W/run/update
   # the broker in the device world (AHL draft 7.2 §4, §18): in a Flatpak in this sandbox, natively in one of
   # its own like it (world_sandbox)
   if [ -f /.flatpak-info ]; then bash $AHL_B/device-world.sh || true   # waited for: its sandbox ends with this process
@@ -129,6 +137,7 @@ world_sandbox() {
     --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc
     --bind /sys /sys)
   for d in /home /run /var /tmp /opt /srv /mnt /media; do sb+=(--bind-try $d $d); done
+  [ "${AHL_AUTOSTART#/}" = "$AHL_AUTOSTART" ] || { mkdir -p "$AHL_AUTOSTART" && sb+=(--bind "$AHL_AUTOSTART" "$AHL_AUTOSTART"); }
   for d in /dev/dri /dev/input /dev/snd /dev/udmabuf /dev/net/tun; do sb+=(--dev-bind-try $d $d); done
   for e in $T/*; do r=$(readlink -f $e); sb+=(--ro-bind $r /app/ahl/${e##*/}); [ -L $e ] && sb+=(--ro-bind $r $r); done
   "${sb[@]}" --setenv AHL_TREE /app/ahl --setenv AHL_HOME $W bash /app/ahl/broker/device-world.sh
@@ -257,6 +266,13 @@ case $1 in
     run_broker
     # whatever the broker left (sub-sandboxes it lost track of) ends with it: everything in this pid namespace
     if own_instance "$2"; then kill -9 -1; fi;;
+  broker-next)   # internal: the broker of an update, once the previous one has ended (current); one waits
+    exec 6> $W/run/next.lock; flock -n 6 || exit 0
+    exec 7> $W/broker.lock; flock 7; exec 6>&-
+    [ "$(cat $W/run/update 2>/dev/null)" = "$(version)" ] || exit 0   # stopped meanwhile, or another version is newer
+    : > $AHL_LOG/broker.log; run_broker
+    # whatever the broker left (sub-sandboxes it lost track of) ends with it: everything in this pid namespace
+    if own_instance "$2"; then kill -9 -1; fi;;
   boot) AHL_BOOT=1 start_broker; started;;
   ""|start) TELL=1; export AHL_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
   install) shift; [ "$1" != --allow-old-target ] || { ALLOW_OLD=1; shift; }; start_broker; install_files install "$@";;
@@ -266,8 +282,9 @@ case $1 in
   list) start_broker; cmd list;;
   stop)
     exec 8> $W/start.lock; flock 8   # not while one starts
+    rm -f $W/run/update   # no new version takes over
     if running; then cmd shutdown > /dev/null & c=$!   # its apps end with it (box.sh)
-      for i in $(seq 100); do running || break; [ $i != 50 ] || kill_broker; sleep 0.1; done
+      for i in $(seq 250); do running || break; [ $i != 200 ] || kill_broker; sleep 0.1; done   # AOSP's ShutdownThread first (its broadcast: up to 10 s)
       kill $c 2> /dev/null || true; fi
     running && { echo "apk-starter: the broker still runs" >&2; exit 1; } || echo "stopped";;
   debug)
