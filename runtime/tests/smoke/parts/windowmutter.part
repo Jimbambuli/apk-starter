@@ -1,0 +1,11 @@
+# smoke part windowmutter: the part window (window.sh) in a test session of GNOME's compositor (AHL_TEST_COMPOSITOR=mutter,
+# mutter --headless with a virtual monitor): windows, names, the home task and the activation of windows by token (§9).
+# bau sources it in its group in the order of `order`; part() runs it under guard (limit: its bound in s, default 300)
+group=1
+order=266
+files="appdrive.py mutterseat.py window.sh windowshot.py"
+part() {
+  T0=$(date +%s); O=$LOGD/smoke-windowmutter
+  if ! command -v mutter > /dev/null; then echo "windowmutter FAILED (no mutter on this machine)"; failed windowmutter; return; fi
+  if guard $O env AHL_TEST_COMPOSITOR=mutter bash $TREE/broker/window.sh $TREE $O > $O.txt 2>&1; then echo "windowmutter ok $(( $(date +%s)-T0 )) s ($O)"; else echo "windowmutter FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed windowmutter; fi
+}

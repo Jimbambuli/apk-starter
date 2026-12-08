@@ -1,6 +1,7 @@
 #define LOG_TAG "AHAL_StreamPipeWire"
 #include <android-base/logging.h>
 #include <dlfcn.h>
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -27,6 +28,8 @@ struct PipeWire {
     ahl_pw_open_fn open = nullptr;
     ahl_pw_transfer_fn transfer = nullptr;
     ahl_pw_delay_fn delay = nullptr;
+    ahl_pw_period_fn period = nullptr;
+    ahl_pw_position_fn position = nullptr;
     ahl_pw_set_active_fn setActive = nullptr;
     ahl_pw_flush_fn flush = nullptr;
     ahl_pw_close_fn close = nullptr;
@@ -36,10 +39,12 @@ struct PipeWire {
         open = reinterpret_cast<ahl_pw_open_fn>(dlsym(l, "ahl_pw_open"));
         transfer = reinterpret_cast<ahl_pw_transfer_fn>(dlsym(l, "ahl_pw_transfer"));
         delay = reinterpret_cast<ahl_pw_delay_fn>(dlsym(l, "ahl_pw_delay"));
+        period = reinterpret_cast<ahl_pw_period_fn>(dlsym(l, "ahl_pw_period"));
+        position = reinterpret_cast<ahl_pw_position_fn>(dlsym(l, "ahl_pw_position"));
         setActive = reinterpret_cast<ahl_pw_set_active_fn>(dlsym(l, "ahl_pw_set_active"));
         flush = reinterpret_cast<ahl_pw_flush_fn>(dlsym(l, "ahl_pw_flush"));
         close = reinterpret_cast<ahl_pw_close_fn>(dlsym(l, "ahl_pw_close"));
-        if (!open || !transfer || !delay || !setActive || !flush || !close) { LOG(ERROR) << "libahl_pipewire incomplete"; open = nullptr; }
+        if (!open || !transfer || !delay || !period || !position || !setActive || !flush || !close) { LOG(ERROR) << "libahl_pipewire incomplete"; open = nullptr; }
     }
 };
 const PipeWire& pw() {
@@ -63,6 +68,12 @@ uint32_t bytesPerSample(uint32_t format) {
     return format == AHL_PW_S16 ? 2 : format == AHL_PW_S24_PACKED ? 3 : 4;
 }
 }  // namespace
+
+int32_t soundServerPeriodFrames(int32_t sampleRateHz) {
+    uint32_t frames = 0;
+    if (pw().open == nullptr || sampleRateHz <= 0 || pw().period(static_cast<uint32_t>(sampleRateHz), &frames) != 0) return 0;
+    return static_cast<int32_t>(frames);
+}
 
 void setInputMuted(bool muted) {
     gInputMuted.store(muted);
@@ -135,6 +146,17 @@ StreamPipeWire::~StreamPipeWire() {
     *actualFrameCount = static_cast<size_t>(n);
     if (mIsInput && gInputMuted.load()) memset(buffer, 0, static_cast<size_t>(n) * getContext().getFrameSize());
     *latencyMs = static_cast<int32_t>(pw().delay(mStream) * 1000 / mSampleRate);
+    return ::android::OK;
+}
+
+// as StreamAlsa's: the position at the device (playback: presented, capture: captured) and its time, from the sound server's
+// clock (its graph's last cycle and its delay to the device) instead of the frames transferred at the time of the reply
+::android::status_t StreamPipeWire::refinePosition(StreamDescriptor::Position* position) {
+    if (mStream == nullptr) return ::android::NO_INIT;
+    int64_t pending = 0, nowNs = 0;
+    if (pw().position(mStream, &pending, &nowNs) != 0) return ::android::INVALID_OPERATION;
+    position->frames = mIsInput ? position->frames + pending : std::max<int64_t>(position->frames - pending, 0);
+    position->timeNs = nowNs;
     return ::android::OK;
 }
 

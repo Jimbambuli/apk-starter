@@ -11,8 +11,11 @@
 #    sink, the recording of the sink's monitor has the tone;
 #  - closed on the desktop: the task goes; then the world ends and every process of the run with it (world, KWin, PipeWire,
 #    fake NetworkManager), nothing of it is left (its temporary directory, mounts).
+# env AHL_TEST_COMPOSITOR=kwin (default) | mutter: the test session's compositor; Mutter's seat gets its keyboard from a
+#   remote desktop session (mutterseat.py); the click and closing the window are KWin's part (its scripting).
 # usage: e2e.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$T/broker; P=io.github.jimbambuli.ahl.systest
+C=${AHL_TEST_COMPOSITOR:-kwin}; case $C in kwin|mutter) ;; *) echo "e2e.sh: AHL_TEST_COMPOSITOR kwin or mutter" >&2; exit 2;; esac
 if [ -z "$AHL_E2E_SESSION" ]; then   # the test session's bus (no service activation: nothing outlives it)
   rm -rf $O/xdg $O/home $O/cfg; mkdir -p $O/xdg $O/home $O/cfg/wireplumber/wireplumber.conf.d; chmod 700 $O/xdg
   export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg XDG_DATA_HOME=$O/home/.local/share XDG_CACHE_HOME=$O/home/.cache
@@ -24,7 +27,11 @@ fi
 [ "$XDG_RUNTIME_DIR" = $O/xdg ] || exit 2   # never the desktop's own session
 ok=0; : > $O/summary.txt; rm -f $O/done $O/shot-*.png
 H=$(mktemp -d /tmp/ahl-e2e.XXXXXX)   # short: its sockets' paths have at most 108 bytes
-KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahle2e --width 1600 --height 1400 > $O/kwin.log 2>&1 & KP=$!
+if [ $C = kwin ]; then
+  QT_LOGGING_RULES="kwin_core.debug=true" KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahle2e --width 1600 --height 1400 > $O/kwin.log 2>&1 & KP=$!
+else
+  MUTTER_DEBUG=focus,startup mutter --headless --wayland --no-x11 --wayland-display ahle2e --virtual-monitor 1600x1400 > $O/kwin.log 2>&1 & KP=$!
+fi
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
   monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-ahl.conf
 pipewire > $O/pipewire.log 2>&1 & PW1=$!
@@ -54,6 +61,10 @@ sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE
 L=$O/logcat.txt
 waitfor() { for i in $(seq $(( $2 * 10 ))); do [ $(grep -cE "$1" $L) -ge ${3:-1} ] && return 0; sleep 0.1; done; return 1; }
 drive() { python3 -I $B/appdrive.py $O $L $O $T/own/bin/fakein $P "$@"; }   # KWin script steps on the app's window
+if [ $C = mutter ]; then   # the seat's keyboard: a remote desktop session of Mutter (as KWin's fake input)
+  mkfifo $O/seat.in; python3 -I $B/mutterseat.py < $O/seat.in > $O/seat.txt 2>&1 & MS=$!; exec 7> $O/seat.in
+  for i in $(seq 50); do grep -q '^ready' $O/seat.txt && break; sleep 0.1; done
+fi
 sh package install -S $(stat -c %s $B/systest.apk) < $B/systest.apk > $O/install.txt 2>&1
 parecord -d out.monitor --file-format=wav $O/out.wav & REC=$!
 ( while [ ! -e $O/done ] && [ ! -e $O/sound-done ]; do pw-cli ls Node >> $O/nodes.txt 2>&1; pw-link -l >> $O/links.txt 2>&1; sleep 0.3; done ) & DUMP=$!
@@ -62,9 +73,13 @@ sh activity start-activity -W -n $P/.Main --es io.github.jimbambuli.ahl.steps ne
 waitfor "hwc3-wayland: task [0-9]+: app $P " 30
 TK=$(grep -oE "hwc3-wayland: task [0-9]+: app $P " $L | head -1 | awk '{print $3}' | tr -d :)   # the app's (not the home task's)
 waitfor "hwc3-wayland: -> broker: shown $TK( |\$)" 30
-sleep 1; spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1
-drive "tapxy:80,80=>SYS touch ACTION_UP task $TK" > $O/drive.txt 2>&1
-$T/own/bin/fakein key 30 1 sleep 40 key 30 0 sleep 300 > $O/input.txt 2>&1
+if [ $C = kwin ]; then
+  sleep 1; spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1
+  drive "tapxy:80,80=>SYS touch ACTION_UP task $TK" > $O/drive.txt 2>&1
+  $T/own/bin/fakein key 30 1 sleep 40 key 30 0 sleep 300 > $O/input.txt 2>&1
+else
+  waitfor "hwc3-wayland: keyboard focus on task $TK\$" 30; printf 'key 30 1\nsleep 40\nkey 30 0\nsleep 300\n' >&7
+fi
 waitfor 'SYS key up KEYCODE_A' 5
 waitfor 'SYS done' 120
 touch $O/sound-done; wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
@@ -81,22 +96,25 @@ for k in range(0, len(s) - h + 1, h):   # RMS and the strongest of 200..2000 Hz 
     print('half', k // h, 'rms', int(rms), 'peak frequency', best if rms > 20 else '-')
 PY
 # closed on the desktop: the task goes; then the world ends
-drive "close:=>hwc3-wayland: -> broker: gone $TK" >> $O/drive.txt 2>&1
+[ $C = kwin ] && drive "close:=>hwc3-wayland: -> broker: gone $TK" >> $O/drive.txt 2>&1
+[ $C = mutter ] && { exec 7>&-; wait $MS 2>/dev/null; }
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
 kill $KP $PW3 $PW2 $PW1 $NM 2>/dev/null; wait $KP $PW3 $PW2 $PW1 $NM 2>/dev/null
 mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 { sed -n 's/.* System\.\(out\|err\): \(SYS .*\)$/\2/p' $L; cat $O/log/$P.log 2>/dev/null; } > $O/app.log
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
+kchk() { if [ $C = kwin ]; then chk "$@"; else echo "skip $1 (KWin's part: its scripting)" >> $O/summary.txt; fi; }
+echo "compositor $C" >> $O/summary.txt
 chk "the app is installed through PackageManagerService and started through ActivityManagerService" "grep -q '^Success' $O/install.txt && [ -n '$U' ] && grep -q 'system zygote: $P uid $U seq [0-9]* forked' $O/broker.log"
 chk "the app is a window of the desktop: an xdg_toplevel of the Wayland bridge, named as the app, shown" "[ -n '$TK' ] && grep -q 'hwc3-wayland: task $TK: xdg_toplevel \"Systest\" app id $P ' $L && grep -q 'hwc3-wayland: -> broker: shown $TK' $L"
-chk "a click of the desktop's pointer on the window arrives in the app's activity" "grep -q 'PASS tapxy' $O/drive.txt && grep -q 'SYS touch ACTION_DOWN task $TK' $O/app.log && grep -q 'SYS touch ACTION_UP task $TK' $O/app.log"
+kchk "a click of the desktop's pointer on the window arrives in the app's activity" "grep -q 'PASS tapxy' $O/drive.txt && grep -q 'SYS touch ACTION_DOWN task $TK' $O/app.log && grep -q 'SYS touch ACTION_UP task $TK' $O/app.log"
 chk "a key of the desktop's keyboard arrives in the app's activity" "grep -q 'SYS key down KEYCODE_A task $TK' $O/app.log && grep -q 'SYS key up KEYCODE_A task $TK' $O/app.log"
 chk "the app fetches https://example.org/ with 200 (NetworkManager's network, DnsResolver)" "grep -q 'SYS net https https://example.org/ -> 200 ' $O/app.log"
 chk "the app's AudioTrack plays: its own PipeWire node android.app.$U, named after the package" "grep -q 'SYS audio track wrote 72000 ' $O/app.log && grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$P\"' $O/nodes.txt"
 chk "... linked to the private sink" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
 chk "the recording of the sink has the tone: 440 Hz in at least two half seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 2 ]"
-chk "closing the window on the desktop removes the task" "grep -q 'desktop tasks: task $TK removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $TK' $L"
+kchk "closing the window on the desktop removes the task" "grep -q 'desktop tasks: task $TK removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $TK' $L"
 chk "a clean end: every process of the run ended (world, KWin, PipeWire, fake NetworkManager), nothing of it left" "! pgrep -s $BW > /dev/null && ! kill -0 $KP $PW1 $PW2 $PW3 $NM 2>/dev/null && [ ! -e $H ]"
 python3 -I - $L >> $O/summary.txt 2>/dev/null <<'PY'
 import re, sys

@@ -349,8 +349,20 @@ final class Shell {
             if (!put.isEmpty()) config("put", pkg, put);
             if (!once.isEmpty()) config("once", pkg, once);
         } catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
-        android.app.WaitResult w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
-                launch.getType(), null, null, 0, 0, null, null, 0);   // its type, as am start passes it
+        // the desktop launcher's activation token (xdg-activation-v1): its window may take the focus (DesktopTasks)
+        String token = System.getenv("AHL_START_ACTIVATION");
+        android.os.Bundle activation = new android.os.Bundle();
+        if (token != null && !token.isEmpty()) {
+            activation.putString("token", token);
+            config("activation", pkg, activation);
+        }
+        android.app.WaitResult w;
+        try {
+            w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
+                    launch.getType(), null, null, 0, 0, null, null, 0);   // its type, as am start passes it
+        } finally {
+            if (!activation.isEmpty()) config("activation", pkg, new android.os.Bundle());   // used or not: once
+        }
         if (w.result < 0) { log("Error: startActivity " + w.result); return 1; }
         if (w.result == android.app.ActivityManager.START_TASK_TO_FRONT) log("Warning: Activity not started, its current task has been brought to the front");
         if (w.result == android.app.ActivityManager.START_DELIVERED_TO_TOP) log("Warning: Activity not started, intent has been delivered to currently running top-most instance.");

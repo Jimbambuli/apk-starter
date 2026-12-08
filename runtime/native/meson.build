@@ -9,6 +9,7 @@ wlp = dependency('wayland-protocols', native: true).get_variable('pkgdatadir')
 proto = {}
 foreach p : [['xdg-shell', wlp / 'stable/xdg-shell/xdg-shell.xml'],
              ['input-method-unstable-v1', wlp / 'unstable/input-method/input-method-unstable-v1.xml'],
+             ['xdg-activation-v1', wlp / 'staging/xdg-activation/xdg-activation-v1.xml'],
              ['fake-input', files('fake-input.xml')]]
   proto += {p[0]: [
     custom_target(p[0] + '-h', input: p[1], output: p[0] + '-client-protocol.h', command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@']),
@@ -34,6 +35,9 @@ executable('testim', 'testim.c', proto['input-method-unstable-v1'], dependencies
 gio = dependency('gio-unix-2.0', required: false)   # testdnd --ft (FileTransfer portal)
 executable('testdnd', 'testdnd.c', proto['xdg-shell'], dependencies: gio.found() ? [wl, gio] : wl,
            c_args: gio.found() ? ['-DWITH_GIO'] : [], install: true)   # W10: a drag source (and target) of the test
+
+# W4: a launcher of the desktop that hands out an activation token (xdg-activation-v1), as a menu or dock does
+executable('testlaunch', 'testlaunch.c', proto['xdg-shell'], proto['xdg-activation-v1'], dependencies: wl, install: true)
 
 # the VA-API helper of the Codec2 HAL (aosp/vendor/ahl/hal/codec2, protocol ahl_vaapi.h): FFmpeg's decoders on VA-API of the
 # machine; not built without them

@@ -299,6 +299,8 @@ final class SystemServices {
             m.setAccessible(true);
             m.invoke(ams);
         });
+        // AHL: Android's display follows the desktop session (idle, screen saver, locked), PowerManagerService's goToSleep and wakeUp
+        steps.put("desktopidle", () -> DesktopIdle.start(ctx));
         return steps;
     }
 

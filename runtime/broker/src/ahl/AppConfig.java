@@ -25,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   put PACKAGE {KEY: VALUE, null removes}    once PACKAGE {sdk, debug}: the next start only, the app is stopped
  *   session {id} -> package, label, version, installer of a session that waits for the user's answer
  *   menu PACKAGE {on: boolean}   makes or removes the desktop entry
+ *   activation PACKAGE {token}   the desktop launcher's activation token of the next start of PACKAGE by the shell (none:
+ *   no more), for its window (DesktopTasks)
  *   file PACKAGE {fd, name} -> uri, type: an open file of the desktop for PACKAGE: a document of AhlDesktopFiles' provider
  *   (DESKTOP_FILES), which PACKAGE may read (a Uri grant of the provider's owner, as UriGrantsManagerService has it)
  * For AhlDesktopFiles' provider only: document ID -> name, type, size;  open ID -> fd (read only)
@@ -205,6 +207,9 @@ final class AppConfig {
                         try { am.getClass().getMethod("forceStopPackage", String.class, int.class).invoke(am, pkg, 0); }
                         catch (ReflectiveOperationException e) { throw new IllegalStateException("forceStopPackage: " + e, e); }
                     }
+                    return null;
+                case "activation":
+                    DesktopTasks.launcherToken(pkg, x == null ? null : x.getString("token"));
                     return null;
                 case "menu": {
                     boolean on = x != null && x.getBoolean("on");

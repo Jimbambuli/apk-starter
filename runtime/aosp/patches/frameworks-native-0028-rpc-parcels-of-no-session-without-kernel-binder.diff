@@ -1,0 +1,248 @@
+libbinder: Parcels of no session in a process without the kernel's binder
+
+A process that has no kernel binder can send a Parcel only over an RPC session. Where it has no default session (a
+process with many sessions), its Parcels are in the RPC format for no session: they hold the binders written to them,
+are read back and appended like Parcels of the kernel's format, and the session that sends one sends a copy with its
+own addresses (RpcState::craftParcel; same sizes, so lengths written into the Parcel stay right). Proxies that fill a
+Parcel without naming the target (written by hand, Java's Parcel.obtain()) need no line of their own.
+
+diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
+index a0df188..1af156e 100644
+--- a/libs/binder/Parcel.cpp
++++ b/libs/binder/Parcel.cpp
+@@ -30,6 +30,7 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <algorithm>
++#include <atomic>
+ #include <mutex>
+ 
+ #include <binder/Binder.h>
+@@ -218,9 +219,7 @@ static int toRawFd(const std::variant<unique_fd, borrowed_fd>& v) {
+     return std::visit([](const auto& fd) { return fd.get(); }, v);
+ }
+ 
+-Parcel::RpcFields::RpcFields(const sp<RpcSession>& session) : mSession(session) {
+-    LOG_ALWAYS_FATAL_IF(mSession == nullptr);
+-}
++Parcel::RpcFields::RpcFields(const sp<RpcSession>& session) : mSession(session) {}
+ 
+ status_t Parcel::finishFlattenBinder(const sp<IBinder>& binder)
+ {
+@@ -255,6 +254,27 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
+     if (binder) local = binder->localBinder();
+     if (local) local->setParceled();
+ 
++    if (auto* rpcFields = maybeRpcFields(); rpcFields != nullptr && rpcFields->mSession == nullptr) {
++        // No session yet: the Parcel holds the binder itself. The address is that of the object in this process (the
++        // same binder has the same bytes, as in the kernel's format); the session that sends the Parcel writes its
++        // own into the copy it sends (RpcState::craftParcel).
++        const size_t dataPos = mDataPos;
++        if (binder == nullptr) {
++            if (status_t status = writeInt32(RpcFields::TYPE_BINDER_NULL); status != OK) return status;
++            return finishFlattenBinder(nullptr);
++        }
++        if (dataPos > UINT32_MAX) return NO_MEMORY;
++        if (status_t status = writeInt32(RpcFields::TYPE_BINDER); status != OK) return status;
++        if (status_t status = writeUint64(reinterpret_cast<uintptr_t>(binder.get())); status != OK) {
++            return status;
++        }
++        rpcFields->mObjectPositions.insert(std::upper_bound(rpcFields->mObjectPositions.begin(),
++                                                            rpcFields->mObjectPositions.end(), dataPos),
++                                           dataPos);
++        rpcFields->maybeMakeImpl().mAcquiredEnteringBinders[dataPos] = binder;
++        return finishFlattenBinder(binder);
++    }
++
+     if (auto* rpcFields = maybeRpcFields()) {
+         // a binder of another session: its forwarder (RpcSession::setForwardForeignBinders)
+         const sp<IBinder> sent = RpcState::binderForSession(rpcFields->mSession, binder);
+@@ -407,8 +427,9 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
+         sp<IBinder> binder;
+ 
+         if (isPresent & 1) {
+-            const bool bindersInObjectPositions = rpcFields->mSession->getProtocolVersion() >=
+-                    RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
++            const bool bindersInObjectPositions = rpcFields->mSession == nullptr ||
++                    rpcFields->mSession->getProtocolVersion() >=
++                            RPC_WIRE_PROTOCOL_VERSION_RPC_HEADER_INCLUDES_BINDER_POSITIONS;
+             if (bindersInObjectPositions &&
+                 !std::binary_search(rpcFields->mObjectPositions.begin(),
+                                     rpcFields->mObjectPositions.end(), objectPos)) {
+@@ -427,6 +448,10 @@ status_t Parcel::unflattenBinder(sp<IBinder>* out) const
+             uint64_t addr = 0;
+             if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
+ 
++            if (binder == nullptr && rpcFields->mSession == nullptr) {
++                ALOGE("No binder held for position %zu of a Parcel without session", objectPos);
++                return BAD_VALUE;
++            }
+             if (binder == nullptr) {
+                 if (rpcFields->mSendState == RpcFields::RpcSendState::RECEIVED) {
+                     if (status_t status =
+@@ -623,9 +648,11 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+         return BAD_TYPE;
+     }
+     if (isForRpc()) {
+-        if (!dataOnly && maybeRpcFields()->mSession != parcel->maybeRpcFields()->mSession) {
+-            // a parcel of another session (a process forwarding calls between sessions): data
+-            // copied, objects written again for this session (binders: flattenBinder, fds: dup)
++        if (!dataOnly && (maybeRpcFields()->mSession != parcel->maybeRpcFields()->mSession ||
++                          maybeRpcFields()->mSession == nullptr)) {
++            // a parcel of another session (a process forwarding calls between sessions), or one of
++            // the two without session: data copied, objects written again for this Parcel
++            // (binders: flattenBinder, fds: dup)
+             if (maybeRpcFields()->mSendState != RpcFields::RpcSendState::NOT_SENT) return BAD_TYPE;
+             if (len > INT32_MAX || offset > parcel->mDataSize || len > parcel->mDataSize - offset) {
+                 return BAD_VALUE;
+@@ -1067,8 +1094,16 @@ status_t Parcel::hasBindersInRange(size_t offset, size_t len, bool* result) cons
+         (void)kernelFields;
+         return INVALID_OPERATION;
+ #endif // BINDER_WITH_KERNEL_IPC
+-    } else if (maybeRpcFields()) {
+-        return INVALID_OPERATION;
++    } else if (const auto* rpcFields = maybeRpcFields()) {
++        for (uint32_t pos : rpcFields->mObjectPositions) {
++            if (offset <= pos && pos + getRpcObjectSize(RpcFields::TYPE_BINDER) <= limit) {
++                const auto* type = reinterpret_cast<const RpcFields::ObjectType*>(mData + pos);
++                if (*type == RpcFields::TYPE_BINDER) {
++                    *result = true;
++                    break;
++                }
++            }
++        }
+     }
+     return NO_ERROR;
+ }
+@@ -1147,6 +1182,14 @@ static sp<RpcSession>& defaultRpcSession() {
+     return *s;
+ }
+ 
++// A process without the kernel's binder (ProcessState found no driver) can send a Parcel only over an RPC session:
++// its Parcels are in the RPC format from the start, without session where the process has no default one.
++static std::atomic<bool> gKernelBinderAbsent = false;
++
++void Parcel::kernelBinderAbsent() {
++    gKernelBinderAbsent.store(true, std::memory_order_relaxed);
++}
++
+ void Parcel::setDefaultRpcSession(const sp<RpcSession>& session) {
+     std::lock_guard<std::mutex> _l(defaultRpcSessionMutex());
+     defaultRpcSession() = session;
+@@ -1820,7 +1863,9 @@ status_t Parcel::writeFileDescriptor(int fd, bool takeOwnership) {
+                   "the FileDescriptorTransportMode and agree on the support.");
+             return FDS_NOT_ALLOWED;
+         }
+-        switch (rpcFields->mSession->getFileDescriptorTransportMode()) {
++        // without session: whether fds can go is known when a session sends the Parcel
++        switch (rpcFields->mSession != nullptr ? rpcFields->mSession->getFileDescriptorTransportMode()
++                                               : RpcSession::FileDescriptorTransportMode::UNIX) {
+             case RpcSession::FileDescriptorTransportMode::NONE: {
+                 ALOGE("FDs are not allowed in this RpcSession. Both the service and the client "
+                       "must set "
+@@ -3073,6 +3118,22 @@ void Parcel::makeDangerousViewOf(Parcel* p) {
+                 fds.push_back(binder::borrowed_fd(toRawFd(fd)));
+             }
+         }
++        if (rf->mSession == nullptr) {
++            // without session: no session has the binders, the view holds those of p as p does
++            freeData();
++            auto& view = mVariantFields.emplace<RpcFields>(nullptr);
++            mData = p->mData;
++            mDataSize = mDataCapacity = p->mDataSize;
++            mOwner = do_nothing_release_func;
++            view.mSendState = RpcFields::RpcSendState::RECEIVED;
++            view.mObjectPositions = rf->mObjectPositions;
++            if (rf->mImpl != nullptr) {
++                view.maybeMakeImpl();
++                view.mImpl->mFds = std::move(fds);
++                view.mImpl->mAcquiredEnteringBinders = rf->mImpl->mAcquiredEnteringBinders;
++            }
++            return;
++        }
+         status_t result =
+                 rpcSetDataReference(rf->mSession, p->mData, p->mDataSize,
+                                     rf->mObjectPositions.data(), rf->mObjectPositions.size(),
+@@ -3716,6 +3777,12 @@ status_t Parcel::truncateRpcObjects(size_t newObjectsSize) {
+     switch (rpcFields->mSendState) {
+         case RpcFields::RpcSendState::NOT_SENT: {
+             for (size_t i = newObjectsSize; i < rpcFields->mObjectPositions.size(); i++) {
++                if (rpcFields->mSession == nullptr) { // no session counted the binder: only this Parcel holds it
++                    if (rpcFields->mImpl != nullptr) {
++                        rpcFields->mImpl->mAcquiredEnteringBinders.erase(rpcFields->mObjectPositions[i]);
++                    }
++                    continue;
++                }
+                 // this is only called during shutdown, position will be cleared
+                 mDataPos = rpcFields->mObjectPositions[i];
+ 
+@@ -3790,6 +3857,8 @@ void Parcel::initState()
+         std::lock_guard<std::mutex> _l(defaultRpcSessionMutex());
+         if (defaultRpcSession() != nullptr) {
+             mVariantFields.emplace<RpcFields>(defaultRpcSession());
++        } else if (gKernelBinderAbsent.load(std::memory_order_relaxed)) {
++            mVariantFields.emplace<RpcFields>(nullptr);
+         } else {
+             mVariantFields.emplace<KernelFields>();
+         }
+diff --git a/libs/binder/ProcessState.cpp b/libs/binder/ProcessState.cpp
+index 876a7d7..aa692f6 100644
+--- a/libs/binder/ProcessState.cpp
++++ b/libs/binder/ProcessState.cpp
+@@ -23,6 +23,7 @@
+ #include <binder/Functional.h>
+ #include <binder/IPCThreadState.h>
+ #include <binder/IServiceManager.h>
++#include <binder/Parcel.h>
+ #include <binder/Stability.h>
+ #include <cutils/sockets.h>
+ #include <utils/AndroidThreads.h>
+@@ -645,6 +646,8 @@ ProcessState::ProcessState(const char* driver)
+ 
+     if (opened.ok()) {
+         mDriverFD = opened.release();
++    } else {
++        Parcel::kernelBinderAbsent();
+     }
+ #ifdef BINDER_WITH_OBSERVERS
+     mBinderObserver = std::make_unique<BinderObserver>();
+diff --git a/libs/binder/include/binder/Parcel.h b/libs/binder/include/binder/Parcel.h
+index 3068ea7..c76b31c 100644
+--- a/libs/binder/include/binder/Parcel.h
++++ b/libs/binder/include/binder/Parcel.h
+@@ -136,9 +136,16 @@ public:
+ 
+     // AHL (no kernel binder, one RPC session per process): Parcels created or recycled afterwards are crafted for
+     // this session (as if markForRpc had been called), so that code obtaining Parcels without a target binder
+-    // (AIDL proxies compiled into apps: Parcel.obtain()) can transact over RPC binder. nullptr: kernel format again.
++    // (AIDL proxies compiled into apps: Parcel.obtain()) can transact over RPC binder. nullptr: no default session again.
+     LIBBINDER_EXPORTED static void setDefaultRpcSession(const sp<RpcSession>& session);
+ 
++    // AHL: this process has no kernel binder (told by ProcessState, which found no driver). Its Parcels are in the RPC
++    // format from then on, also where it has no default session: such a Parcel belongs to no session, holds the
++    // binders written to it itself and can be read back, appended and sent like one of the kernel's format. The
++    // session that sends it sends a copy with its own addresses for the binders (same sizes: lengths written into
++    // the Parcel stay right), so it can be sent more than once and to any session.
++    static void kernelBinderAbsent();
++
+     // Writes the IPC/RPC header.
+     LIBBINDER_EXPORTED status_t writeInterfaceToken(const String16& interface);
+     LIBBINDER_EXPORTED status_t writeInterfaceToken(const char16_t* str, size_t len);
+@@ -1397,7 +1404,7 @@ private:
+     struct RpcFields {
+         RpcFields(const sp<RpcSession>& session);
+ 
+-        // Should always be non-null.
++        // Null: the Parcel belongs to no session (Parcel::kernelBinderAbsent); it is never sent itself.
+         sp<RpcSession> mSession;
+ 
+         enum ObjectType : int32_t {
+@@ -1427,6 +1434,8 @@ private:
+             // In either case, the first time a binder object is read, it is acquired
+             // into this list, and after that point, it is pulled from this list.
+             //
++            // A Parcel without session holds the binders written to it here.
++            //
+             // object position -> binder
+             mutable std::map<uint32_t, sp<IBinder>> mAcquiredEnteringBinders;
+         };
