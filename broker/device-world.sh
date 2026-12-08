@@ -9,7 +9,7 @@
 set -e
 T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
 . $B/layout.sh; ahl_layout ${AHL_HOME:?}
-V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V
+V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket/desktop $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V
 log() { echo "device-world: $*" >&2; }
 # Each of them is a directory (a mount point) on a device: the broker's AHL_PATHS (below, jni/ahlpath.c) names them all
 PATHS=

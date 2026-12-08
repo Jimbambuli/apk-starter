@@ -26,10 +26,11 @@ PRODUCT_NO_BIONIC_PAGE_SIZE_MACRO := true
 # (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106); graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf;
 # Mesa finds them through its gralloc0 module), GLES over ANGLE, Vulkan from Mesa's Venus over vtest to the process's own
 # render server at /dev/socket/venus (Mesa reads VN_DEBUG and VTEST_SOCKET_NAME from vendor.mesa.*, os_misc.c; broker/box.sh
-# hal), composer3 (ranchu) with its no-op display (720x1280; the Wayland bridge is ro.vendor.hwcomposer.mode=wayland, F1);
-# the input reader on AHL's event source (vendor/ahl/input); Codec2 through AIDL, its linear blocks from gralloc as BLOB
-# buffers (debug.stagefright.c2-poolmask: ION, BUFFERQUEUE and BLOB, C2PlatformSupport.h), not from a DMA-BUF heap, which
-# the sandboxes do not have; the audio HAL's vendor extension (AHL's audio HAL, as cuttlefish).
+# hal), composer3 (ranchu) with the Wayland bridge as its frame composer (AHL draft 7.2 §8: every task a window of the desktop) on
+# the no-op display finder's display (720x1280); the bridge's sockets to the broker in /dev/socket/desktop: the seat's input to
+# the input reader on AHL's event source (vendor/ahl/input, §9) and the desktop's actions on a task (ahl.DesktopTasks);
+# Codec2 through AIDL, its linear blocks from gralloc as BLOB buffers (debug.stagefright.c2-poolmask: ION, BUFFERQUEUE and
+# BLOB, C2PlatformSupport.h), not from a DMA-BUF heap, which the sandboxes do not have; the audio HAL's vendor extension (AHL's audio HAL, as cuttlefish).
 PRODUCT_VENDOR_PROPERTIES += \
     sys.use_memfd=true \
     ro.ahl.memfd_without_ashmem=true \
@@ -42,9 +43,11 @@ PRODUCT_VENDOR_PROPERTIES += \
     debug.renderengine.backend=skiaglthreaded \
     vendor.mesa.vn.debug=vtest \
     vendor.mesa.vtest.socket.name=/dev/socket/venus \
-    ro.vendor.hwcomposer.mode=noop \
+    ro.vendor.hwcomposer.mode=wayland \
     ro.vendor.hwcomposer.display_finder_mode=noop \
+    ro.vendor.hwcomposer.wayland.tasks=/dev/socket/desktop/tasks \
     ro.input.event_hub_library=libahl_eventhub.so \
+    ro.input.event_hub_socket=/dev/socket/desktop/input \
     media.c2.hal.selection=aidl \
     debug.stagefright.c2-poolmask=851968 \
     ro.audio.ihaladaptervendorextension_enabled=true

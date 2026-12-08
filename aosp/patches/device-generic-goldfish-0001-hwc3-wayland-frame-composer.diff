@@ -1,5 +1,5 @@
 diff --git a/hals/hwc3/Android.bp b/hals/hwc3/Android.bp
-index f956d5a..323a195 100644
+index f956d5a..14a54d5 100644
 --- a/hals/hwc3/Android.bp
 +++ b/hals/hwc3/Android.bp
 @@ -53,6 +53,9 @@ cc_binary {
@@ -47,3 +47,55 @@ index 2f03f6a..f8b227c 100644
              DEBUG_LOG("%s: using NoOpFrameComposer", __FUNCTION__);
              mComposer = std::make_unique<NoOpFrameComposer>();
          } else if (IsInClientCompositionMode()) {
+diff --git a/hals/hwc3/Layer.cpp b/hals/hwc3/Layer.cpp
+index d391f2b..3399c00 100644
+--- a/hals/hwc3/Layer.cpp
++++ b/hals/hwc3/Layer.cpp
+@@ -17,6 +17,7 @@
+ #include "Layer.h"
+ 
+ #include <android-base/unique_fd.h>
++#include <string.h>
+ #include <sync/sync.h>
+ 
+ #include <atomic>
+@@ -310,9 +311,16 @@ float Layer::getBrightness() const {
+ }
+ 
+ HWC3::Error Layer::setPerFrameMetadataBlobs(
+-    const std::vector<std::optional<PerFrameMetadataBlob>>& /*perFrameMetadata*/) {
++    const std::vector<std::optional<PerFrameMetadataBlob>>& perFrameMetadata) {
+     DEBUG_LOG("%s: layer:%" PRId64, __FUNCTION__, mId);
+ 
++    // the task id SurfaceFlinger sends as a blob of its own key (frameworks-native-0022); other blobs: not used
++    constexpr int32_t kTaskIdBlobKey = 0x41484c01;
++    for (const auto& blob : perFrameMetadata) {
++        if (blob && static_cast<int32_t>(blob->key) == kTaskIdBlobKey && blob->blob.size() == sizeof(mTaskId)) {
++            memcpy(&mTaskId, blob->blob.data(), sizeof(mTaskId));
++        }
++    }
+     return HWC3::Error::None;
+ }
+ 
+diff --git a/hals/hwc3/Layer.h b/hals/hwc3/Layer.h
+index 22ac4e9..d6dc310 100644
+--- a/hals/hwc3/Layer.h
++++ b/hals/hwc3/Layer.h
+@@ -90,6 +90,9 @@ class Layer {
+ 
+     HWC3::Error setPerFrameMetadataBlobs(
+         const std::vector<std::optional<PerFrameMetadataBlob>>& perFrameMetadata);
++    // the task the layer belongs to (SurfaceFlinger's generic layer metadata org.chromium.arc.V1_0.TaskId, sent as a
++    // per-frame metadata blob, frameworks-native-0022); 0: none
++    int32_t getTaskId() const { return mTaskId; }
+ 
+     HWC3::Error setLuts(const Luts& luts);
+     bool hasLuts() const;
+@@ -120,6 +123,7 @@ class Layer {
+     std::optional<std::array<float, 16>> mColorTransform;
+     float mBrightness = 1.0f;
+     bool mHasLuts = false;
++    int32_t mTaskId = 0;
+ };
+ 
+ }  // namespace aidl::android::hardware::graphics::composer3::impl

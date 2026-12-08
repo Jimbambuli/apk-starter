@@ -40,9 +40,12 @@ final class Hals {
         boolean gpu;       // "group ... graphics": the GPU's group on a device (ueventd: /dev/dri); here a render server of its own (box.sh hal)
         boolean net;       // "group ... inet": sockets of the internet on a device (paranoid networking); here the network (box.sh hal)
         String sockets = "";   // "socket NAME ...": init's sockets of the service, made by it at /dev/socket/NAME (box.sh hal)
+        boolean display;   // the composer: the display hardware a device gives it (/dev/dri) is the desktop here (box.sh hal: Wayland)
         Process process;
         Rc(String name, List<String> argv, int uid) { this.name = name; this.argv = argv; this.uid = uid; }
     }
+    /** the device build's composer3 service (device/generic/goldfish hals/hwc3/hwc3.rc): AHL's Wayland bridge (AHL draft 7.2 §8) */
+    private static final String COMPOSER = "vendor.hwcomposer-3";
     private static Set<String> declared;
     private static Set<String> frameworkDeclared;
     private static List<Rc> services;
@@ -191,6 +194,7 @@ final class Hals {
         if (s.gpu) pb.environment().put("AHL_HAL_GPU", "1");            // box.sh hal: Vulkan over its own render server
         if (s.net) pb.environment().put("AHL_HAL_NET", "1");            // box.sh hal: the network
         if (!s.sockets.isEmpty()) pb.environment().put("AHL_HAL_SOCKETS", s.sockets.trim());   // box.sh hal: its /dev/socket in the world's
+        if (s.display) pb.environment().put("AHL_HAL_DISPLAY", "1");    // box.sh hal: the desktop's Wayland socket and the broker's desktop sockets
         s.process = pb.start();
         D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
     }
@@ -275,7 +279,11 @@ final class Hals {
     }
     private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData, boolean chown, boolean gpu, boolean net, String sockets) {
         Integer uid = AID.get(user);
-        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; s.chown = chown; s.gpu = gpu; s.net = net; s.sockets = sockets; return s; }
+        if (uid != null) {
+            Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; s.chown = chown; s.gpu = gpu; s.net = net; s.sockets = sockets;
+            s.display = name.equals(COMPOSER);
+            return s;
+        }
         D.log("hals: " + name + " not started: its user " + user + " has no uid here");
         return null;
     }
