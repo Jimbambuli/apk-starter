@@ -67,12 +67,12 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     case "encode": encode(DIR + "enc.mp4"); break;
                     case "insurface":
                         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
-                            for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && i.getSupportedTypes()[0].equals(t))
+                            for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && !i.isAlias() && i.getSupportedTypes()[0].equals(t))
                                 inputSurface(i.getName(), t, DIR + "in-" + (t.equals("video/avc") ? "" : "hevc-") + (i.isHardwareAccelerated() ? "hw" : "sw") + ".mp4");
                         break;
                     case "noeos":
                         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
-                            for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && i.getSupportedTypes()[0].equals(t))
+                            for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && !i.isAlias() && i.getSupportedTypes()[0].equals(t))
                                 for (int interval = 0; interval < 2; interval++)
                                     for (int k = 0; k < 4; k++) noEos(i.getName(), t, interval, DIR + "noeos-" + i.getName() + "-" + interval + k + ".bin");
                         break;
@@ -409,8 +409,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             while (out < 5 && SystemClock.elapsedRealtime() < end) {
                 int i = in < 8 ? c.dequeueInputBuffer(1000) : -1;
                 if (i >= 0) {
-                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) frame[y * w + x] = (byte) (16 + (x + in * 8) % 220);
-                    c.getInputBuffer(i).put(frame);
+                    // YUV420Flexible: the planes as the codec lays them out (its input Image)
+                    android.media.Image im = c.getInputImage(i);
+                    android.media.Image.Plane[] pl = im.getPlanes();
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+                        pl[0].getBuffer().put(y * pl[0].getRowStride() + x * pl[0].getPixelStride(), (byte) (16 + (x + in * 8) % 220));
+                    for (int q = 1; q < 3; q++) for (int y = 0; y < h / 2; y++) for (int x = 0; x < w / 2; x++)
+                        pl[q].getBuffer().put(y * pl[q].getRowStride() + x * pl[q].getPixelStride(), (byte) 128);
                     c.queueInputBuffer(i, 0, frame.length, in++ * 33333L, 0);
                 }
                 int k = c.dequeueOutputBuffer(bi, 1000);
