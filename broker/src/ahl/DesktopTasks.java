@@ -53,16 +53,16 @@ final class DesktopTasks {
                 D.log("desktop tasks: " + line);
                 long token = Binder.clearCallingIdentity();
                 try {
-                    switch (w[0]) {
-                        case "task" -> {
-                            String app = app(atm, ctx, id);
-                            if (app != null) out.write(("app " + id + " " + app + "\n").getBytes(StandardCharsets.UTF_8));
-                        }
-                        case "close" -> D.log("desktop tasks: task " + id + " removed: " + atm.removeTask(id));
-                        case "focus" -> atm.setFocusedTask(id);
+                    if (w[0].equals("task")) {
+                        String app = app(atm, ctx, id);
+                        if (app != null) out.write(("app " + id + " " + app + "\n").getBytes(StandardCharsets.UTF_8));
+                    } else if (w[0].equals("close")) {
+                        D.log("desktop tasks: task " + id + " removed: " + atm.removeTask(id));
+                    } else if (w[0].equals("focus")) {
+                        atm.setFocusedTask(id);
+                    } else if (w[0].equals("refused") && w.length > 2 && w[2].matches("[1-9][0-9]*")) {
                         // the desktop did not activate the task Android brought to the front: the active window keeps the focus
-                        case "refused" -> { if (w.length > 2 && w[2].matches("[1-9][0-9]*")) atm.setFocusedTask(Integer.parseInt(w[2])); }
-                        default -> { }
+                        atm.setFocusedTask(Integer.parseInt(w[2]));
                     }
                 } catch (RuntimeException e) {
                     D.log("desktop tasks: " + line + ": " + e);
