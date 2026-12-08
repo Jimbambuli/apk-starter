@@ -45,6 +45,7 @@ for a in hello work; do
   p=${PK[$a]}; t0=$(date +%s%N)
   sh package install -S $(stat -c %s $B/$a.apk) < $B/$a.apk > $O/install-$a.txt 2>&1
   echo "$a install $(( ($(date +%s%N) - t0) / 1000000 )) ms" >> $O/times.txt
+  sh package list packages $p > $O/packages-$a.txt 2>&1
   sh package art dump $p > $O/status-$a.txt 2>&1
   find $AHL_REG -path "*/$p-*/oat/*" -type f -printf '%P %s\n' 2>/dev/null | sort > $O/oat-$a.txt
   sh activity start-activity -W -n $p/.Main > $O/start-$a.txt 2>&1
@@ -53,13 +54,12 @@ for a in hello work; do
   sh activity force-stop $p > /dev/null 2>&1   # one app at a time
 done
 grep -a 'ActivityTaskManager: Displayed' $O/logcat.txt | sed 's/.*Displayed //' >> $O/times.txt
-sh package list packages > $O/packages.txt 2>&1
 maps broker
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 chk "the broker serves in the device ART" "grep -q 'broker: serving /' $O/broker.log"
 chk "pm.dexopt.install is the device build's" "[ \"\$(sed -n 's/^pm.dexopt.install=//p' $AHL_RUN/device/props.txt)\" = \"\$(sed -n 's/^pm.dexopt.install=//p' $T/device/system/build.prop | tail -1)\" ] && grep -qx 'pm.dexopt.install=speed-profile' $AHL_RUN/device/props.txt"
 for a in hello work; do p=${PK[$a]}
-  chk "$a: installed through PackageManagerService" "grep -q '^Success' $O/install-$a.txt && grep -qx 'package:$p' $O/packages.txt"
+  chk "$a: installed through PackageManagerService" "grep -q '^Success' $O/install-$a.txt && grep -qx 'package:$p' $O/packages-$a.txt"
   chk "$a: its code next to the APK (oat/x86_64/base.odex, base.vdex)" "grep -q '/oat/x86_64/base.odex [1-9]' $O/oat-$a.txt && grep -q '/oat/x86_64/base.vdex [1-9]' $O/oat-$a.txt"
   chk "$a: ART Service reports the code of the install (speed-profile or verify)" "grep -qE 'base.apk' $O/status-$a.txt && grep -qE '\\[status=(speed-profile|verify)\\] \\[reason=install' $O/status-$a.txt"
   chk "$a: started through ActivityManagerService" "grep -q '^Status: ok' $O/start-$a.txt"
