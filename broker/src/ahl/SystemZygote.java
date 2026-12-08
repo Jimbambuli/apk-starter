@@ -9,10 +9,8 @@ import java.util.List;
  * <li>/dev/socket/zygote (ZygoteProcess' protocol): the ABI list, boot completed and the other settings answered; a process
  * start of an app is handed on to the app's own zygote: AOSP's, unchanged, in the device ART, in the app's sandbox (AppZygote,
  * box.sh appzygote, AHL draft 7.2 §3), with the package as the unchanged PackageManagerService installed it; the answer is
- * the pid as this process sees it. A start of a process without its own APK
- * (the system's persistent processes) is refused (pid -1, AMS: "Failure starting process"); of the system's apps only the
- * WebView provider (its own process: the provider's services every WebView asks) and the required installer (AOSP's
- * PackageInstaller: its dialog confirms an installation) start.</li>
+ * the pid as this process sees it. A package of the system's partitions starts the same way, as on a device (the
+ * WebView provider's own process, AOSP's PackageInstaller and PermissionController with their dialogs ...).</li>
  * <li>the WebView zygote (WebViewZygote: ZygoteProcess.startChildZygote, a child zygote with its own socket, a filesystem
  * socket of the world here (aosp/patches frameworks-base-0017, startChild),
  * uids of the isolated range): AOSP forks the WebView's renderers from it (isolated services of the provider
@@ -115,14 +113,13 @@ final class SystemZygote {
             }
             android.content.pm.ApplicationInfo ai = SystemServices.ctx.getPackageManager().getApplicationInfo(pkg, 0);
             boolean installed = ai.sourceDir != null && ai.sourceDir.startsWith("/data/app/");
-            // the starter app is a privileged app of /product (device-world.sh) with a sandbox of its own, as an installed app;
-            // so is AhlDesktopFiles (the documents provider of the desktop's files, a package of its own as the owner of their grants)
-            // and the system's installer (AOSP's PackageInstaller, a privileged app of /system with a uid of its own: its
-            // dialog confirms an installation, as on a device)
-            if (!installed && !pkg.equals(webViewProvider()) && !pkg.equals(AppConfig.STARTER) && !pkg.equals(AppConfig.DESKTOP_FILES)
-                    && !(android.os.Process.isApplicationUid(ai.uid) && pkg.equals(installer()))) {
-                if (nice != null && nice.startsWith("WebViewLoader-")) relroRefused(nice);
-                D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: no app of its own (" + ai.sourceDir + ")");
+            // A package of the system's partitions (/system, /product, an APEX: the starter app, the WebView provider,
+            // AOSP's PackageInstaller and PermissionController ...) starts as an installed app does, in a sandbox of its
+            // own under its uid: every app's sandbox shows the partitions (box.sh appzygote). Not started: the WebView
+            // provider's relro file creator (relroRefused).
+            if (nice != null && nice.startsWith("WebViewLoader-")) {
+                relroRefused(nice);
+                D.log("system zygote: start of " + nice + " (uid " + uid + ") refused: no relro file here");
                 return -1;
             }
             // the code as PackageManagerService installed it (/data/app/~~X/PKG-Y), or none of the app's own: the provider's
@@ -131,7 +128,11 @@ final class SystemZygote {
             final String p = pkg; final int u = ai.uid; final boolean n = inet || child != null && appInet(pkg);
             // the app's zygote dies with the thread that started it (its sandbox's parent-death signal): one that lives as
             // long as the broker, not this connection's
-            AppZygote z = LAUNCHER.submit(() -> AppZygote.of(p, u, code, n)).get();
+            // a privileged or platform-signed app reads what a session staged by its path (AOSP's PackageInstaller:
+            // SessionInfo.getResolvedBaseApkPath; on a device SELinux gives priv_app and platform_app the staging
+            // directories, apk_tmp_file, and seInfo names those domains): its sandbox shows /data/app read only
+            final boolean staged = ai.seInfo != null && (ai.seInfo.startsWith("platform") || ai.seInfo.contains(":privapp"));
+            AppZygote z = LAUNCHER.submit(() -> AppZygote.of(p, u, code, n, staged)).get();
             if (child != null) Broker.serveAt(z.isolated + "/" + uid, uid, u);   // the isolated process' way to the broker
             // the request as ActivityManagerService made it, without what the app's sandbox does instead: the shared storage
             // (MountEmulatedStorage bind-mounts /mnt/user/N; box.sh gives the app its storage view)
@@ -172,13 +173,6 @@ final class SystemZygote {
                 D.log("system zygote: " + nice + " not started, the WebView provider loads without a relro file");
             } catch (android.os.RemoteException e) { D.log("system zygote: " + nice + ": " + e); }
         });
-    }
-
-    /** the package PackageManagerService holds as the required installer (CONFIRM_INSTALL goes to it), or null */
-    private static String installer() {
-        String[] n = com.android.server.LocalServices.getService(android.content.pm.PackageManagerInternal.class)
-                .getKnownPackageNames(com.android.server.pm.KnownPackages.PACKAGE_INSTALLER, android.os.UserHandle.USER_SYSTEM);
-        return n.length == 0 ? null : n[0];
     }
 
     /** the package of the WebView provider WebViewUpdateService names, or null */
@@ -261,8 +255,8 @@ final class SystemZygote {
         android.net.LocalSocket exits;   // the zygote's reports of its children's ends (reportExits)
 
         /** inet: the app's processes are in init's group inet (ActivityManagerService's --setgroups has AID_INET for an app
-         *  with INTERNET): the network in its sandbox (box.sh appzygote) */
-        static synchronized AppZygote of(String pkg, int uid, String code, boolean inet) throws Exception {
+         *  with INTERNET): the network in its sandbox (box.sh appzygote); staged: it shows /data/app read only */
+        static synchronized AppZygote of(String pkg, int uid, String code, boolean inet, boolean staged) throws Exception {
             AppZygote z = BY_UID.get(uid);
             // the Android version is the zygote's (Build.VERSION, preloaded there): another one needs another zygote
             if (z != null && z.process.isAlive() && java.util.Objects.equals(z.sdk, AppConfig.get(pkg, "sdk"))) return z;
@@ -278,6 +272,7 @@ final class SystemZygote {
                     Broker.sockDir + "/" + uid + ".sock");
             if (code != null) pb.environment().put("AHL_APP_CODE", code); else pb.environment().remove("AHL_APP_CODE");
             if (inet) pb.environment().put("AHL_APP_NET", "1"); else pb.environment().remove("AHL_APP_NET");
+            if (staged) pb.environment().put("AHL_APP_STAGED", "1"); else pb.environment().remove("AHL_APP_STAGED");
             if (z.sdk != null) { pb.environment().put("AHL_SDK", z.sdk); pb.environment().put("AHL_RELEASE", AppConfig.release(Integer.parseInt(z.sdk))); }
             else { pb.environment().remove("AHL_SDK"); pb.environment().remove("AHL_RELEASE"); }
             pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(D.logFile(pkg)));

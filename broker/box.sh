@@ -138,6 +138,9 @@ fi
 # the sandbox refuses of the zygote's specialization, init's sockets, and an isolated process' confinement.
 # /data/system holds the broker's socket unsolzygotesocket (ahl.SystemZygote reportExits: the zygote's reports of its
 # children's ends), read only for the app natively.
+# A privileged or platform-signed app (AHL_APP_STAGED=1 from ahl.SystemZygote) sees /data/app read only, the sessions' staging
+# directories in it: on a device SELinux gives them to priv_app and platform_app (AOSP's PackageInstaller reads a session's APK
+# by its path).
 # The network only for an app of init's group inet (INTERNET, AHL_APP_NET=1 from ahl.SystemZygote), as on a device: the
 # machine's network and the resolver of bionic's processes, DnsResolver's /dev/socket/dnsproxyd (ahl_resolv; netd.rc
 # makes it for group inet only).
@@ -175,7 +178,8 @@ if [ "$role" = appzygote ]; then
     fs=(--sandbox --watch-bus --expose-pids --forward-fd=200 --sandbox-expose-path=$S --sandbox-expose-path=$d
         --sandbox-expose-path-ro=$DW/props --sandbox-expose-path-ro=$DW/linkerconfig --sandbox-expose-path-ro=$DW/product --sandbox-expose-path-ro=$DW/classpath.env)
     rm -rf $S; mkdir -p $S; ln $sock $S/rpc_servicemanager; ln $DW/venus/app-$uid/vtest $S/venus; [ -S $DW/socket/logdw ] && ln -L $DW/socket/logdw $S/logdw
-    if [ -n "$AHL_APP_CODE" ]; then mkdir -p $d/root/app/${AHL_APP_CODE%/*}; ln -sfn $AHL_REG/$AHL_APP_CODE $d/root/app/$AHL_APP_CODE; fs+=(--sandbox-expose-path-ro=$AHL_REG/$AHL_APP_CODE); fi
+    if [ "$AHL_APP_STAGED" = 1 ]; then rm -rf $d/root/app; ln -sfn $AHL_REG $d/root/app; fs+=(--sandbox-expose-path-ro=$AHL_REG)
+    elif [ -n "$AHL_APP_CODE" ]; then mkdir -p $d/root/app/${AHL_APP_CODE%/*}; ln -sfn $AHL_REG/$AHL_APP_CODE $d/root/app/$AHL_APP_CODE; fs+=(--sandbox-expose-path-ro=$AHL_REG/$AHL_APP_CODE); fi
     if [ -d ${sock%.sock}.iso ]; then ln -s ${sock%.sock}.iso $S/isolated; fs+=(--sandbox-expose-path=${sock%.sock}.iso); fi
     if [ "$AHL_APP_NET" = 1 ]; then [ -S $DW/socket/dnsproxyd ] && ln -L $DW/socket/dnsproxyd $S/dnsproxyd; else fs+=(--no-network); fi
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
@@ -184,6 +188,7 @@ if [ "$role" = appzygote ]; then
   mkdir -p $d/root/user/0/$pkg $d/root/user_de/0/$pkg
   net=() dns=(); [ "$AHL_APP_NET" = 1 ] && net=(--share-net) dns=(--bind-try $DW/socket/dnsproxyd /dev/socket/dnsproxyd)
   code=(); [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
+  [ "$AHL_APP_STAGED" = 1 ] && code=(--ro-bind $AHL_REG /data/app)
   iso=(); [ -d ${sock%.sock}.iso ] && iso=(--bind ${sock%.sock}.iso /dev/socket/isolated)
   NE=(); for v in "${ENV[@]}"; do NE+=(--setenv "${v%%=*}" "${v#*=}"); done
   exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid "${net[@]}" \
