@@ -1,0 +1,77 @@
+#!/bin/bash
+# devcase.sh OUTDIR CASE: a case of the device-ART path in the installed Flatpak (FP_REF, default io.github.Jimbambuli.ApkStarter//test099),
+#   with the manifest's permissions, on the caller's (private) session bus with its own flatpak-portal: the broker as apk-starter
+#   starts it (broker/device-world.sh, AHL_HOME a short /tmp dir: socket paths), then devcase-in.sh's steps of CASE (AHL draft 7.2 §13, §18):
+#   zyg    hello installed through PackageManagerService, started through ActivityManagerService: AOSP's zygote in the app's portal
+#          sub-sandbox (box.sh appzygote) forks it, onResume, its window has a buffer in SurfaceFlinger (Venus render servers)
+#   net    systest's step net on a fake NetworkManager (tests/smoke/nmfake.py) as the system bus: DnsResolver in ahl_resolv, https
+#   web    the WebView test app: AOSP's WebView provider, its renderer an isolated process of the app
+#   dex    hello's install dexopt by artd (dex2oat), its odex/vdex
+#   audio  audioserver, AudioService and the audio HAL on a private PipeWire (AHL_PIPEWIRE), an app's bus
+#   Results OUTDIR/summary.txt; exit 0 if all checks hold. Every process of the Flatpak must have ended afterwards.
+O=$(mkdir -p $1 && readlink -f $1); C=$2; F=$(cd $(dirname $0) && pwd -P); S=$F/../tests/smoke
+REF=${FP_REF:-io.github.Jimbambuli.ApkStarter//test099}; ID=${REF%//*} BR=${REF#*//}
+cp $F/devcase-in.sh $O/in.sh; HT=$(mktemp -d /tmp/ahl-dev.XXXXXX)
+t0=$(date +%s)
+timeout -k 5 ${FMAX:-400} dbus-run-session -- bash -c '
+  if [ '$C' = net ]; then   # a fake NetworkManager on a test system bus (sysnet.sh), which Flatpak proxies as the system bus
+    python3 -I '$S'/nmfake.py '$O'/nm.ctl host > '$O'/nmfake.log 2>&1 &
+    for i in $(seq 50); do grep -q "^bus " '$O'/nmfake.log && break; sleep 0.1; done
+    export DBUS_SYSTEM_BUS_ADDRESS=$(sed -n "s/^bus //p" '$O'/nmfake.log); fi
+  if [ '$C' = audio ]; then   # a private PipeWire (devaudio.sh) in the private runtime dir, named to the Flatpak (AHL_PIPEWIRE)
+    export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR XDG_CONFIG_HOME='$O'/cfg PULSE_RUNTIME_PATH=$XDG_RUNTIME_DIR/pulse; mkdir -p '$O'/cfg
+    pipewire > '$O'/pipewire.log 2>&1 & for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done
+    wireplumber > '$O'/wireplumber.log 2>&1 & pipewire-pulse > '$O'/pipewire-pulse.log 2>&1 & sleep 1
+    export AHL_PIPEWIRE=$XDG_RUNTIME_DIR/pipewire-0; FS=--filesystem=$XDG_RUNTIME_DIR/pipewire-0
+    ( for i in $(seq 1200); do [ -e '$O'/audio-now ] && break; sleep 0.25; done; pw-dump > '$O'/pwdump.json 2>/dev/null ) & fi   # while the app runs (in.sh)
+  /usr/libexec/flatpak-portal > '$O'/portal.log 2>&1 &
+  for i in $(seq 50); do dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.portal.Flatpak 2>/dev/null | grep -q "boolean true" && break; sleep 0.1; done
+  flatpak run --user --die-with-parent --branch='$BR' --filesystem='$HT' --filesystem='$O' $FS --command=bash '$ID' '$O'/in.sh '$O' '$HT' '$C'
+  kill $(jobs -p) 2>/dev/null; true' > $O/run.txt 2>&1
+echo "flatpak run rc=$? $(( $(date +%s)-t0 )) s" >> $O/run.txt; sleep 6   # sub-sandboxes end with their spawn (box.sh, render-server.sh)
+L=$(for p in $(pgrep -u $(id -u)); do grep -qs "name=$ID" /proc/$p/root/.flatpak-info && grep -qs "branch=$BR" /proc/$p/root/.flatpak-info && echo "$p $(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-120)"; done)
+echo "$L" | grep . > $O/left.txt; cp -r $HT/log $O/home-log 2>/dev/null
+findmnt -rn -o TARGET | grep -q "^$HT" || rm -rf $HT
+echo "leftover processes $(grep -c . $O/left.txt)" >> $O/run.txt
+ok=0; : > $O/summary.txt
+chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
+chk "the broker serves in the device ART (Flatpak main sandbox)" "grep -q 'broker: serving /' $O/broker.log"
+case $C in
+  zyg)
+    chk "the shell installs hello through PackageManagerService" "grep -q '^Success' $O/install.txt"
+    chk "AMS starts its process through AHL's zygote socket, AOSP's zygote in a portal sub-sandbox forks it" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked by AOSP.s zygote' $O/broker.log"
+    chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
+    chk "the app's window has a buffer in SurfaceFlinger" "grep -A1 -E 'Layer \\[[0-9]+\\] .*io.github.jimbambuli.ahl.hello/io.github.jimbambuli.ahl.hello.Main#' $O/sf.txt | grep -qE '^ *visible reason=.*buffer=[0-9]+ frame=[1-9]'";;
+  net)
+    chk "the shell installs the app through PackageManagerService, ActivityManagerService starts it (AOSP's zygote)" "grep -q '^Success' $O/install.txt && grep -q 'system zygote: io.github.jimbambuli.ahl.systest uid [0-9]* seq [0-9]* forked' $O/broker.log"
+    chk "NetworkManager's network is an agent, validated by its result" "grep -q 'broker: net: agent up: [0-9]* ethernet fake-eth0 default' $O/broker.log"
+    chk "DnsResolver runs unchanged in ahl_resolv: no stand-in dnsresolver" "grep -q 'ahl_resolv: DnsResolver up' $O/logcat.txt && ! grep -q 'stand-in: dnsresolver ' $O/broker.log"
+    chk "the app's active network: ethernet, internet, validated" "grep -q 'SYS net active [0-9]* wifi=false ethernet=true internet=true validated=true' $O/app.txt"
+    chk "the app resolves names (InetAddress, the network's, DnsResolver)" "grep -q 'SYS net dns example.org -> [1-9][0-9]* addresses' $O/app.txt && grep -q 'SYS net dns via network [1-9][0-9]* addresses' $O/app.txt"
+    chk "the app fetches https://example.org/ with 200" "grep -q 'SYS net https https://example.org/ -> 200 ' $O/app.txt";;
+  audio)
+    U=$(grep -o 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]*' $O/broker.log | head -1 | awk '{print $NF}')
+    chk "audioserver starts as a native service of the list (uid audioserver)" "grep -q 'hals: started audioserver (/system/bin/audioserver) as uid 1041' $O/broker.log"
+    chk "AudioService runs as the list's step audio, no stand-in audio" "grep -q 'system services: step audio ok' $O/broker.log && ! grep -q 'stand-in: audio ' $O/broker.log"
+    chk "audioserver reaches the audio HAL on the private PipeWire (its modules)" "grep -q 'hals: started vendor.audio-hal-ahl' $O/broker.log && grep -q 'IModule/default added by uid 1041' $O/broker.log"
+    chk "the audio HAL is a client of the private PipeWire" "grep -q 'ahl_audio_hal' $O/pwdump.json"
+    chk "an app's uid gets a bus of the HAL (AOSP's dynamic audio policy, ahl.AppAudio)" "grep -q 'app audio: uid [0-9]* on bus[0-9]*' $O/broker.log && grep -q 'setVendorParameters: bus[0-9]* is app uid' $O/log/vendor.audio-hal-ahl.log";;
+  web)
+    chk "the provider is AOSP's WebView of /product" "grep -qx 'package:/product/app/webview/webview.apk=com.android.webview' $O/provider.txt"
+    chk "the shell installs the app through PackageManagerService" "grep -q '^Success' $O/install.txt"
+    chk "the app's WebView uses the provider" "grep -q 'WEB new WebView .* provider com.android.webview' $O/web.txt"
+    chk "the local page loads (onPageFinished, its title)" "grep -q 'WEB page_finished file:///android_asset/test.html title=WebView test page' $O/web.txt"
+    chk "the page is drawn (its background colour)" "grep -q 'WEB pixels .* background #e0f2f1' $O/web.txt"
+    chk "the renderer is an isolated process of the app, forked by its zygote for the WebView zygote" "grep -q 'system zygote: com.android.webview:sandboxed_process0:[^ ]* isolated uid 99[0-9]* of io.github' $O/broker.log"
+    chk "the provider's own process runs (its services)" "grep -q 'system zygote: com.android.webview:webview_service uid [0-9]* seq [0-9]* forked by AOSP.s zygote' $O/broker.log";;
+  dex)
+    chk "hello: installed through PackageManagerService" "grep -q '^Success' $O/install-hello.txt"
+    chk "hello: its code next to the APK (oat/x86_64/base.odex, base.vdex)" "grep -q '/oat/x86_64/base.odex [1-9]' $O/oat-hello.txt && grep -q '/oat/x86_64/base.vdex [1-9]' $O/oat-hello.txt"
+    chk "hello: ART Service reports the code of the install" "grep -qE '\\[status=(speed-profile|verify)\\] \\[reason=install' $O/status-hello.txt"
+    chk "hello: started through ActivityManagerService" "grep -q '^Status: ok' $O/start-hello.txt"
+    chk "artd started on its first lookup, dex2oat run by it" "grep -q 'hals: started artd' $O/broker.log && grep -aq 'artd *: Running dex2oat' $O/logcat.txt"
+    chk "no dexopt failed" "! grep -aqE 'ArtService: (Unexpected package-level exception|Failed to dexopt)' $O/logcat.txt";;
+esac
+chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $O/logcat.txt"
+chk "every process ended with the sandbox" "[ ! -s $O/left.txt ]"
+cat $O/summary.txt; exit $ok
