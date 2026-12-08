@@ -1,0 +1,17 @@
+diff --git a/core/jni/android_os_VintfObject.cpp b/core/jni/android_os_VintfObject.cpp
+--- a/core/jni/android_os_VintfObject.cpp
++++ b/core/jni/android_os_VintfObject.cpp
+@@ -147,10 +147,12 @@
+     std::string error;
+     // Use temporary VintfObject, not the shared instance, to release memory
+     // after check.
++    // AHL: without the runtime info, the kernel's: the device runs on the desktop's Linux kernel, which has no SELinux
++    // policy of Android's (kernel sepolicy version 0, or the desktop's own); manifests and matrices are checked as before.
+     int32_t status =
+             VintfObject::Builder()
+                     .build()
+-                    ->checkCompatibility(&error, ENABLE_ALL_CHECKS.disableAvb().disableKernel());
++                    ->checkCompatibility(&error, DISABLE_RUNTIME_INFO);
+     if (status)
+         LOG(WARNING) << "VintfObject.verifyBuildAtBoot() returns " << status << ": " << error;
+     return status;
