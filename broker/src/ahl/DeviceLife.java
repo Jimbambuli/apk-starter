@@ -110,13 +110,14 @@ final class DeviceLife {
                 && !pm.queryBroadcastReceivers(new Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(pkg), PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE).isEmpty();
     }
 
-    /** the system itself ("android") or a persistent system app: they run as long as the system does */
+    /** the system itself: "android", a package of the system's uid (SettingsProvider) or a persistent system app; they run as
+     *  long as the system does */
     private static boolean system(String pkg, Map<String, Boolean> known) {
         return known.computeIfAbsent(pkg, p -> {
             try {
                 ApplicationInfo a = SystemServices.ctx.getPackageManager().getApplicationInfo(p, PackageManager.MATCH_ANY_USER);
                 int both = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_PERSISTENT;
-                return (a.flags & both) == both;
+                return (a.flags & both) == both || a.uid == android.os.Process.SYSTEM_UID;
             } catch (PackageManager.NameNotFoundException e) { return true; }   // gone: its alarms and jobs with it
         });
     }

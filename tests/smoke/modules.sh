@@ -19,8 +19,9 @@ KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --
 for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/ahlmod ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=ahlmod
 
-# has REGEX S FILE: a line within S seconds
-has() { for i in $(seq $(( $2 * 10 ))); do grep -qaE "$1" $3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: $1" >> $O/out.txt; return 1; }
+# has REGEX S FILE: a line within S seconds. Waiting is progress for bau's guard (alive: touched each second)
+TOP=$O; alive() { touch $TOP/alive; }
+has() { for i in $(seq $(( $2 * 10 ))); do [ $(( i % 10 )) = 0 ] && alive; grep -qaE "$1" $3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: $1" >> $O/out.txt; return 1; }
 
 # apk-starter with a data directory of its own (in /tmp: its sockets' paths), as a desktop session runs it
 cli_init() {   # NAME
@@ -33,7 +34,7 @@ cli_init() {   # NAME
 cli() { timeout 120 bash $B/apk-starter "$@"; }
 runs() { ! flock -n $W/broker.lock true; }
 gen() { stat -c %.9Y $W/run/device/props.txt 2>/dev/null; }   # which broker: its world's properties are made anew at each start
-ended() { local t=$(date +%s); while runs && [ $(( $(date +%s) - t )) -lt $1 ]; do sleep 0.5; done; echo $(( $(date +%s) - t )); }
+ended() { local t=$(date +%s); while runs && [ $(( $(date +%s) - t )) -lt $1 ]; do alive; sleep 0.5; done; echo $(( $(date +%s) - t )); }
 cli_end() {
   runs && cli stop > /dev/null 2>&1
   cp -r $W/log $O/log 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$W" || rm -rf $W
@@ -77,14 +78,14 @@ ready() {
   cli shell config put $S background 2 > /dev/null 2>&1; echo "wrong value rc $?" >> $O/out.txt
   cli shell config put $P background 1 > /dev/null 2>&1; echo "another package rc $?" >> $O/out.txt
   cli shell config put $S background 1 > /dev/null 2>&1; for i in $(seq 100); do [ -f $E ] && break; sleep 0.1; done
-  echo "on: entry $(grep -c 'apk-starter.* boot' $E 2>/dev/null)" >> $O/out.txt; sleep 40; echo "on: runs $(runs && echo yes || echo no)" >> $O/out.txt
+  echo "on: entry $(grep -c 'apk-starter.* boot' $E 2>/dev/null)" >> $O/out.txt; for i in $(seq 40); do alive; sleep 1; done; echo "on: runs $(runs && echo yes || echo no)" >> $O/out.txt
   local g=$(gen); echo another > $W/run/version; cli list > /dev/null 2> $O/list1.err
   [ "$g" != "$(gen)" ] && runs && echo "replaced idle: entry $(ls $E 2>/dev/null | wc -l)" >> $O/out.txt
   cli $P > $O/start.txt 2>&1; has "MOD $P pid" 20 $A
   g=$(gen); echo another > $W/run/version; cli list > /dev/null 2> $O/list2.err
   [ "$g" = "$(gen)" ] && grep -q 'was updated' $O/list2.err && echo "busy: the previous version goes on" >> $O/out.txt
   cli shell cmd activity force-stop $P > /dev/null 2>&1
-  for i in $(seq 300); do [ "$g" != "$(gen)" ] && [ -S $W/run/sock/shell.sock ] && break; sleep 0.1; done
+  for i in $(seq 300); do [ "$g" != "$(gen)" ] && [ -S $W/run/sock/shell.sock ] && break; [ $(( i % 10 )) = 0 ] && alive; sleep 0.1; done
   [ "$g" != "$(gen)" ] && runs && echo "replaced after the last app" >> $O/out.txt
   cli shell config put $S background > /dev/null 2>&1; for i in $(seq 100); do [ -f $E ] || break; sleep 0.1; done
   echo "off: entry $(ls $E 2>/dev/null | wc -l)" >> $O/out.txt; echo "off: ended after $(ended 70) s" >> $O/out.txt
