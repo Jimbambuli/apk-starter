@@ -83,8 +83,9 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # artd and the dex2oat it runs read BOOTCLASSPATH and DEX2OATBOOTCLASSPATH from it
   ie=(); [ $role = hal ] && [ -n "$DW" ] && mapfile -t ie < $DW/environ
   # thread priorities without rights as in the broker (jni/prio_device.c, AHL draft 7.2 §5); with "capabilities CHOWN" (ahl.Hals)
-  # also a change of owner the sandbox cannot represent succeeds without effect (jni/owner_device.c)
-  [ $role = hal ] && [ -n "$DW" ] && ie+=(LD_PRELOAD=/system/lib64/libahl_d_prio.so${AHL_HAL_CHOWN:+:/system/lib64/libahl_d_owner.so})
+  # also a change of owner the sandbox cannot represent succeeds without effect (jni/owner_device.c). System programs only: a
+  # vendor process' linker namespace does not reach /system/lib64
+  [ $role = hal ] && [ -n "$DW" ] && [ "${1#/vendor/}" = "$1" ] && ie+=(LD_PRELOAD=/system/lib64/libahl_d_prio.so${AHL_HAL_CHOWN:+:/system/lib64/libahl_d_owner.so})
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
