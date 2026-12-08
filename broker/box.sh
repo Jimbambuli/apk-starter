@@ -329,7 +329,9 @@ case $role in
     # the code path: AHL's registry, or on the device-ART path the one AOSP's PackageManagerService installed to
     # (/data/app/~~X/PKG-Y, AHL_APP_CODE: ahl.SystemZygote), at the same path
     code=(--ro-bind $AHL_REG/$pkg /data/app/$pkg)
-    [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
+    # (a system app, AHL_APP_CODE=system: the WebView provider, its code is on its partition, AHL_WV_APP below)
+    if [ "$AHL_APP_CODE" = system ]; then code=()
+    elif [ -n "$AHL_APP_CODE" ]; then mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); fi
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data "${code[@]}"
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --symlink /proc/self/fd/5 /run/ahl/broker.sock
         "${SV[@]}" --chdir /)   # the shared storage: all of it or the own directories (above); the working directory / as on Android
@@ -358,6 +360,13 @@ case $role in
       [ -d $AHL_SYS/app-lib/$WV ] && ex+=(--ro-bind $AHL_SYS/app-lib/$WV /data/app-lib/$WV)
       # Chromium's GPU thread in the app process needs EGL/GLES (Mesa) also in software draw mode
       [ "$AHL_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind /dev/dri /dev/dri --ro-bind ${AHL_REALSYS:-/sys} /sys)
+    fi
+    # on the device-ART path the WebView provider WebViewUpdateService names (AHL_WV_APP "NAME CODEDIR LIBDIR", ahl.SystemZygote;
+    # AOSP's prebuilt in /product/app/webview), readable by every app at its path, as system APKs on Android: its files, and its
+    # libraries the broker extracted (AHL_SYS/app-lib/NAME/ISA) as its native library directory
+    if [ -n "$AHL_WV_APP" ]; then read -r wvn wvc wvl <<< "$AHL_WV_APP"
+      for f in $(readlink -f $wvc)/*; do [ "${f##*/}" = lib ] || ex+=(--ro-bind $f $wvc/${f##*/}); done
+      [ -d $AHL_SYS/app-lib/$wvn/${wvl##*/} ] && ex+=(--ro-bind $AHL_SYS/app-lib/$wvn/${wvl##*/} $wvl)
     fi
     args=(zygote $pkg $uid); NBO+=(-Xzygote)
     # getuid() of isolated processes (ahl_set_uid; the app's own uid is the one of the user namespace)

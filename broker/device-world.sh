@@ -78,8 +78,11 @@ SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
 # (libahl_d_prio, AHL draft 7.1 §5; it takes LD_PRELOAD out of the broker's environment again), and /data with /data/app (the
 # registry) and /product (the starter's partition above) as the mount points they are on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in them stays under them;
 # StorageManager.getUuidForPath compares canonical paths with /data: PackageInstallerService's sessions). PATH: the broker starts glibc
-# helpers (box.sh roles: app sandboxes, HALs, dexopt), which use the host's or runtime's /usr/bin
-env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
+# helpers (box.sh roles: app sandboxes, HALs, dexopt), which use the host's or runtime's /usr/bin. The apps' native code
+# (bionic, x86_64 or arm64; the WebView provider's too) through the native bridge of today's app process, as apk-starter
+# names it for the host-ART broker (AHL_BIO, AHL_DGT: box.sh NB)
+NBE=(); for c in bionic:AHL_BIO digitalis:AHL_DGT; do if [ -d $T/${c%:*} ]; then NBE+=(${c#*:}=$(readlink -f $T/${c%:*})); fi; done
+env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) "${NBE[@]}" \
   AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
   /system/bin/app_process64 -Djava.class.path=$SSCP:$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true

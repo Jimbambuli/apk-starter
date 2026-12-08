@@ -287,7 +287,8 @@ JNIEXPORT jint JNICALL Java_ahl_Zygote_nFork(JNIEnv* env, jclass c, jint wait, j
     snprintf(apk, sizeof apk, "/data/app/%s", cp); snprintf(lib, sizeof lib, "/data/app-lib/%s", cp);
     (*env)->ReleaseStringUTFChars(env, codePkg, cp);
     // /data/resource-cache: the idmaps and fabricated overlays every app's resources load (on a device readable for all apps)
-    const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", "/data/resource-cache", apk, lib, getenv("AHL_A"), getenv("AHL_B"),
+    // /product: the system's app partition (on the device-ART path the WebView provider's APK, box.sh zygote)
+    const char* ro[] = {"/usr", "/etc", "/app", "/system", "/product", "/apex", "/proc", "/sys/devices/system/cpu", "/data/resource-cache", apk, lib, getenv("AHL_A"), getenv("AHL_B"),
                         getenv("AHL_S"), getenv("AHL_N"), getenv("AHL_J"), getenv("AHL_BIO"), getenv("AHL_DGT")};
     if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0], NULL) != 0) die("landlock");
     return 0;
