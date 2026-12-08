@@ -16,8 +16,10 @@ u = socket.socket(socket.AF_UNIX); u.bind("\0ahl-iso-host"); u.listen(8)
 print(t.getsockname()[1], flush=True); time.sleep(150)' > $O/hostsrv.txt 2>&1 &
 HS=$!; for i in $(seq 50); do [ -s $O/hostsrv.txt ] && break; sleep 0.1; done
 owner_uid() { case $1 in $UA) echo $A;; $UB) echo $B;; *) echo broker;; esac; }
-owner_cmd() {   # owner of a process by its command line
-  case "$1" in *ahl-iso-host*) echo host;; *$B*) echo $B;; *$A*) echo $A;; *"ahl.D broker"*|*box.sh\ broker*) echo broker;; *ahl*|*bwrap*|*flatpak*|*xdg-dbus-proxy*) echo system;; *) echo host;; esac; }
+owner_cmd() {   # owner of a process by its command line; the broker and the processes of this run's instance (its AHL_HOME):
+  # another instance's (another test's, a user's) are processes of the host to the apps here, as any other (FLAT3)
+  case "$1" in *ahl-iso-host*) echo host;; *$B*) echo $B;; *$A*) echo $A;; *"$H"*) case "$1" in *"ahl.D broker"*|*box.sh\ broker*) echo broker;; *) echo system;; esac;;
+    *"ahl.D broker"*|*box.sh\ broker*) echo host;; *ahl*|*bwrap*|*flatpak*|*xdg-dbus-proxy*) echo system;; *) echo host;; esac; }
 {
   echo "tcp host 127.0.0.1:$(head -1 $O/hostsrv.txt)"; echo "abstract host ahl-iso-host"
   case $DBUS_SESSION_BUS_ADDRESS in unix:path=*) p=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; echo "sock host ${p%%,*}";;

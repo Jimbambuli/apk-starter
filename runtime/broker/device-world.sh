@@ -11,7 +11,8 @@ T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
 # init.rc's "setrlimit nofile 32768 32768" (within the hard limit), which every process of the world inherits: a desktop
 # session's soft limit is 1024, which system_server passes at boot (~800 descriptors in the Flatpak); at the limit the
 # bionic linker answers EMFILE with "library ... not found" (hwui's RenderThread: "couldn't load system EGL wrapper
-# libraries", the broker aborts; FLAT2 f3)
+# libraries", the broker aborts; FLAT2 f3); the broker also has the sessions of all of them (RPC binder:
+# 2 x RpcSession::kConnections descriptors per process)
 ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)
 . $B/layout.sh; ahl_layout ${AHL_HOME:?}
 V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket/desktop $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V

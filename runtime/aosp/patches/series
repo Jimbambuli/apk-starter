@@ -69,3 +69,4 @@ packages/modules/Connectivity packages-modules-Connectivity-0002-dns-helper-with
 system/core system-core-0006-no-process-group-without-cgroup-v2.diff
 external/mesa3d external-mesa3d-0001-venus-vtest-dmabuf-import-fence-export.diff
 hardware/interfaces hardware-interfaces-0003-bufferpool2-connection-id-pid-namespace.diff
+frameworks/native frameworks-native-0023-rpc-connections-as-kernel-binder.diff

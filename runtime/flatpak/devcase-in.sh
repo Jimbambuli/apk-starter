@@ -35,7 +35,8 @@ case $C in
     sh package list packages -f com.android.webview > $O/provider.txt 2>&1
     app $A/web.apk io.github.jimbambuli.ahl.web
     for i in $(seq 600); do grep -qs 'WEB pixels' $O/logcat.txt && break; sleep 0.1; done
-    grep -h 'WEB ' $O/logcat.txt > $O/web.txt;;
+    grep -h 'WEB ' $O/logcat.txt > $O/web.txt
+    ls /dev/socket/zygote_child > $O/zygote-child.txt 2>&1; grep -o '@com.android.internal.os.WebViewZygoteInit/[^ ]*' /proc/net/unix > $O/abstract.txt;;
   starter) sleep 10;;   # the system services' steps (broker.log), the roles (logcat)
   dex)
     for a in hello; do p=io.github.jimbambuli.ahl.$a

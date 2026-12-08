@@ -10,7 +10,11 @@
 #    host/ part: the runtime's libc, libahlprio.so for thread priorities, the PipeWire socket the launcher names
 #    (AHL_PIPEWIRE: a private PipeWire here, never the user's), no bionic preload and none of the device world's environment;
 #    it adds IModule/default, IModule/r_submix, IConfig/default and IHalAdapterVendorExtension/default as uid audioserver;
-#  - the shell (uid 2000) finds every instance; every HAL ends with the broker.
+#  - the shell (uid 2000) finds every instance; every HAL ends with the broker;
+#  - the HALs' transport, RPC binder in the place of the kernel's (device/test/bin/ahl_rpcbinder, a program of its own with the
+#    world's host libbinder and its sessions' connections, patch frameworks/native 0023): a call with a reply is answered while
+#    the far side handles a oneway call (the audio HAL's calls come through the broker's connections, which carry audioserver's
+#    oneway callbacks to AudioService too), and a process takes further calls while a thread of it is in a callback that calls back.
 # The sound itself through the audio HAL into PipeWire needs a client of IModule (audioserver: AHL draft 7.1 §4, Einschaltliste).
 # usage: devhal.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
@@ -70,6 +74,10 @@ chk "audio HAL: a glibc process of the world's host/ part (the runtime's libc, n
   "grep -q '/host/bin/ahl_audio_hal' $O/audio-hal.cmdline && grep -q '/libc.so.6' $O/audio-hal.maps && ! grep -q '/bionic/libc.so' $O/audio-hal.maps"
 chk "... thread priorities through libahlprio.so, the launcher's PipeWire, nothing of the device world's environment" \
   "grep -q '/libahlprio.so' $O/audio-hal.maps && grep -qx 'PIPEWIRE_REMOTE=$O/xdg/pipewire-0' $O/audio-hal.env && ! grep -qE '^(ANDROID_|BOOTCLASSPATH|AHL_)' $O/audio-hal.env"
+DV=$(readlink -f $T/device); LD_LIBRARY_PATH=$DV/host/lib64 timeout 60 $DV/test/bin/ahl_rpcbinder > $O/rpcbinder.txt 2>&1; echo "rc $?" >> $O/rpcbinder.txt
+chk "RPC binder: calls with a reply are answered while a oneway call is handled, the oneway calls arrive in order" "grep -q '^rpcbinder oneway: .* (held throughout: yes); 64 of 64 notes, in order' $O/rpcbinder.txt"
+chk "RPC binder: a process takes further calls while a thread of it is in a callback that calls back (one incoming thread would not)" \
+  "grep -q '^rpcbinder nested: 20 incoming .*: further calls taken at once' $O/rpcbinder.txt && grep -q '^rpcbinder nested: 1 incoming .*waiting there.*: further calls not taken' $O/rpcbinder.txt && grep -qx 'rc 0' $O/rpcbinder.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 # the HAL processes: their launchers (bwrap, spawn) name their socket (the world's /dev/socket/hal-NAME.sock), and what runs under those
 tree() { local p; for p in "$@"; do echo $p; tree $(pgrep -P $p); done; }
@@ -80,4 +88,4 @@ alive() { local p; for p in "$@"; do kill -0 $p 2>/dev/null && return 0; done; r
 chk "every HAL ended with the broker" "[ -n '$HP' ] && ! pgrep -s $BW > /dev/null && ! alive $HP"
 kill $PW 2>/dev/null; wait $PW 2>/dev/null
 cp -r $H/log $O/log 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
-cat $O/summary.txt; exit $ok
+cat $O/summary.txt $O/rpcbinder.txt; exit $ok
