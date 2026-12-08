@@ -29,7 +29,9 @@ timeout -k 5 ${FMAX:-400} dbus-run-session -- bash -c '
   flatpak run --user --die-with-parent --branch='$BR' --filesystem='$HT' --filesystem='$O' $FS --command=bash '$ID' '$O'/in.sh '$O' '$HT' '$C'
   kill $(jobs -p) 2>/dev/null; true' > $O/run.txt 2>&1
 echo "flatpak run rc=$? $(( $(date +%s)-t0 )) s" >> $O/run.txt; sleep 6   # sub-sandboxes end with their spawn (box.sh, render-server.sh)
-L=$(for p in $(pgrep -u $(id -u)); do grep -qs "name=$ID" /proc/$p/root/.flatpak-info && grep -qs "branch=$BR" /proc/$p/root/.flatpak-info && echo "$p $(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-120)"; done)
+# the Flatpak's processes of this branch, and every process naming the case's data dir (portal sub-sandboxes)
+L=$(for p in $(pgrep -u $(id -u)); do { grep -qs "name=$ID" /proc/$p/root/.flatpak-info && grep -qs "branch=$BR" /proc/$p/root/.flatpak-info; } \
+  || tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q "$HT" && echo "$p $(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-120)"; done)
 echo "$L" | grep . > $O/left.txt; cp -r $HT/log $O/home-log 2>/dev/null
 findmnt -rn -o TARGET | grep -q "^$HT" || rm -rf $HT
 echo "leftover processes $(grep -c . $O/left.txt)" >> $O/run.txt

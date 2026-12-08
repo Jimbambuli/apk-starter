@@ -174,7 +174,9 @@ if [ "$role" = appzygote ]; then
     $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ENV[@]}" LD_PRELOAD=/system/lib64/libahl_d_appzygote.so AHL_ZYGOTE_SOCKETS=1 \
       AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- & h=$!
     read -r -u 200 & r=$!   # it ends with the broker (box.sh hal)
-    wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
+    # then the app's processes as well: forked by the zygote, they would keep the sub-sandbox (its bwrap) alive; this
+    # sandbox's pid namespace is the app's alone
+    wait -n; e=$?; kill -KILL $h $r 2> /dev/null; kill -KILL -1 2> /dev/null; exit $e
   fi
   mkdir -p $d/root/app $d/root/user/0 $d/root/user_de/0 $d/root/dalvik-cache $d/root/misc $d/ce $d/de
   . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
