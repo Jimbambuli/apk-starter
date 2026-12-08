@@ -110,7 +110,12 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --forward-fd=200); [ -n "${hn[*]}" ] || fs+=(--no-network); [ -n "$sd" ] && fs+=(--sandbox-expose-path=$sd)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
+    # /dev/udmabuf (natively bound into each service): a portal sub-sandbox has no device but /dev/dri's with share-gpu, so
+    # its descriptor, opened here (--device=dri gives the main sandbox the device), at /dev/udmabuf there (minigbm's buffers)
+    [ $role = hal ] && [ -c /dev/udmabuf ] && exec 7<>/dev/udmabuf && fs+=(--forward-fd=7)
     [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig --sandbox-expose-path-ro=$DW/environ)
+    # logd's socket: a hard link in a directory of its own (the world's /dev/socket has the init sockets of every service)
+    [ -n "$DW" ] && [ -S $DW/socket/logdw ] && mkdir -p $DW/logdw && { [ -S $DW/logdw/logdw ] || ln -L $DW/socket/logdw $DW/logdw/logdw; } && fs+=(--sandbox-expose-path=$DW/logdw)
     [ -n "$VS" ] && fs+=(--sandbox-expose-path=$VS)
     for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
     for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
@@ -130,7 +135,8 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # signal takes the HAL along then.
   [ -n "$sd" ] && ln -sfn $sd /dev/socket   # its sockets (above)
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
-  [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
+  [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder && { [ -S $DW/logdw/logdw ] && ln -sfn $DW/logdw/logdw /dev/socket/logdw; }   # as above (no HIDL services); logd
+  [ -e /proc/self/fd/7 ] && ln -sfn /proc/self/fd/7 /dev/udmabuf   # its descriptor (above)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
   $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
@@ -176,10 +182,10 @@ if [ "$role" = appzygote ]; then
     for l in user/0 user_de/0; do t=$d/ce; [ $l = user_de/0 ] && t=$d/de; [ -d $d/root/$l/$pkg ] && [ ! -L $d/root/$l/$pkg ] && rmdir $d/root/$l/$pkg; ln -sfn $t $d/root/$l/$pkg; done
     fs=(--sandbox --watch-bus --expose-pids --forward-fd=200 --sandbox-expose-path=$S --sandbox-expose-path=$d
         --sandbox-expose-path-ro=$DW/props --sandbox-expose-path-ro=$DW/linkerconfig --sandbox-expose-path-ro=$DW/classpath.env)
-    rm -rf $S; mkdir -p $S; ln $sock $S/rpc_servicemanager; ln $DW/venus/app-$uid/vtest $S/venus; [ -S $DW/socket/logdw ] && ln $DW/socket/logdw $S/logdw
+    rm -rf $S; mkdir -p $S; ln $sock $S/rpc_servicemanager; ln $DW/venus/app-$uid/vtest $S/venus; [ -S $DW/socket/logdw ] && ln -L $DW/socket/logdw $S/logdw
     if [ -n "$AHL_APP_CODE" ]; then mkdir -p $d/root/app/${AHL_APP_CODE%/*}; ln -sfn $AHL_REG/$AHL_APP_CODE $d/root/app/$AHL_APP_CODE; fs+=(--sandbox-expose-path-ro=$AHL_REG/$AHL_APP_CODE); fi
     if [ -d ${sock%.sock}.iso ]; then ln -s ${sock%.sock}.iso $S/isolated; fs+=(--sandbox-expose-path=${sock%.sock}.iso); fi
-    if [ "$AHL_APP_NET" = 1 ]; then [ -S $DW/socket/dnsproxyd ] && ln $DW/socket/dnsproxyd $S/dnsproxyd; else fs+=(--no-network); fi
+    if [ "$AHL_APP_NET" = 1 ]; then [ -S $DW/socket/dnsproxyd ] && ln -L $DW/socket/dnsproxyd $S/dnsproxyd; else fs+=(--no-network); fi
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
     exec $B/spawn - - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh appzygote-in "${ARGS[@]}"
   fi
