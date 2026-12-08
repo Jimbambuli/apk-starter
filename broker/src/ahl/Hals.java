@@ -22,6 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>reached: a HAL process finds this broker's service manager at /dev/socket/rpc_servicemanager (libbinder without
  *     kernel binder), a socket of its own on which every call has its uid; it may add only declared instances, and only
  *     those of HAL processes with its uid (servicemanager's SELinux check on add).
+ * <li>restarted: a service that exits and is not oneshot starts again, and its "onrestart restart NAME" commands restart
+ *     the services they name (init's Service::Reap and Restart): audioserver and the audio HALs restart each other, as
+ *     audioserver.rc and the HALs' rc files say.
  * </ul>
  * The property area the HAL processes read is made once before the first of them starts (box.sh properties): the device
  * build's build.prop files and servicemanager.ready (this broker is their service manager).
@@ -40,7 +43,12 @@ final class Hals {
         boolean gpu;       // "group ... graphics": the GPU's group on a device (ueventd: /dev/dri); here a render server of its own (box.sh hal)
         boolean net;       // "group ... inet": sockets of the internet on a device (paranoid networking); here the network (box.sh hal)
         String sockets = "";   // "socket NAME ...": init's sockets of the service, made by it at /dev/socket/NAME (box.sh hal)
+        boolean oneshot;   // "oneshot": not started again when it exits
+        List<String> onrestart = List.of();   // "onrestart restart NAME": the services restarted with it
         Process process;
+        long started;         // SystemClock.uptimeMillis() of its last start
+        boolean restarting;   // exited, its next start is due (init's SVC_RESTARTING)
+        boolean restart;      // killed by a restart command: it starts again even if oneshot (init's SVC_RESTART)
         Rc(String name, List<String> argv, int uid) { this.name = name; this.argv = argv; this.uid = uid; }
     }
     private static Set<String> declared;
@@ -177,6 +185,43 @@ final class Hals {
         if (l != null) l.removeIf(x -> x.asBinder() == c.asBinder());
     }
 
+    /** init's restart_period: a service that exits starts again that long after its last start at the earliest */
+    private static final long RESTART_PERIOD_MS = 5000;
+    private static final Map<String, Rc> STARTED = new ConcurrentHashMap<>();   // the services started, by name
+    private static final java.util.concurrent.ScheduledExecutorService RESTARTS = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "hals-restart"); t.setDaemon(true); return t;
+    });
+
+    /** init's Service::Reap for a service whose process p exited */
+    private static synchronized void reaped(Rc s, Process p) {
+        if (s.process != p) return;
+        boolean commanded = s.restart;
+        s.restart = false;
+        if (s.oneshot && !commanded) { D.log("hals: " + s.name + " exited"); return; }
+        s.restarting = true;
+        D.log("hals: " + s.name + " exited, restarting");
+        for (String name : s.onrestart) restart(name);
+        RESTARTS.schedule(() -> {
+            synchronized (Hals.class) {
+                if (!s.restarting) return;   // started meanwhile (a lookup, a restart command)
+                try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
+                catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+                    D.log("hals: cannot restart " + s.name + ": " + (e.getCause() != null ? e.getCause() : e));
+                }
+            }
+        }, Math.max(0, s.started + RESTART_PERIOD_MS - android.os.SystemClock.uptimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /** init's command "restart NAME" (Service::Restart): a running service is killed and starts again as one that exited
+     *  (its sandbox ends with its launcher, as init kills the service's process group); one about to restart is left to
+     *  that; a name that is no service started here (another device's HAL in AOSP's rc files) is none of this world */
+    private static void restart(String name) {
+        Rc s = STARTED.get(name);
+        if (s == null || s.process == null || !s.process.isAlive()) return;
+        s.restart = true;
+        s.process.destroyForcibly();
+    }
+
     private static void launch(Rc s) throws java.io.IOException {
         if (!propertiesMade) { makeProperties(); propertiesMade = true; }
         // in the device world in its /dev/socket, as init's sockets: a path under the data directory can pass the 108 bytes of
@@ -191,7 +236,10 @@ final class Hals {
         if (s.gpu) pb.environment().put("AHL_HAL_GPU", "1");            // box.sh hal: Vulkan over its own render server
         if (s.net) pb.environment().put("AHL_HAL_NET", "1");            // box.sh hal: the network
         if (!s.sockets.isEmpty()) pb.environment().put("AHL_HAL_SOCKETS", s.sockets.trim());   // box.sh hal: its /dev/socket in the world's
-        s.process = pb.start();
+        Process p = s.process = pb.start();
+        s.started = android.os.SystemClock.uptimeMillis(); s.restarting = false; STARTED.put(s.name, s);
+        Thread reaper = new Thread(() -> { try { p.waitFor(); reaped(s, p); } catch (InterruptedException e) { } }, "hals-reap-" + s.name);
+        reaper.setDaemon(true); reaper.start();
         D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
     }
 
@@ -245,21 +293,21 @@ final class Hals {
     }
 
     /** init services of class early_hal or hal, the one named only, or ("") those with an AIDL interface: "service NAME PATH ARGS", "class hal", "user USER",
-     *  "interface aidl NAME", "capabilities", "group", "socket NAME" (init's service parser, those keywords) */
+     *  "interface aidl NAME", "capabilities", "group", "socket NAME", "oneshot", "onrestart restart NAME" (init's service parser, those keywords) */
     private static List<Rc> readRcFiles(File dir, String only) {
         List<Rc> r = new ArrayList<>();
         File[] fs = dir.listFiles((d, n) -> n.endsWith(".rc"));
         if (fs == null) return r;
         for (File f : fs) try {
-            String name = null, user = "root", aidl = null, sockets = ""; List<String> argv = null; boolean take = false, all = false, own = false, gpu = false, net = false;
+            String name = null, user = "root", aidl = null, sockets = ""; List<String> argv = null, onrestart = new ArrayList<>(); boolean take = false, all = false, own = false, gpu = false, net = false, oneshot = false;
             for (String line : Files.readAllLines(f.toPath())) {
                 String[] w = line.replaceAll("#.*", "").trim().split("\\s+");
                 if (w[0].equals("service") && w.length >= 3 || w[0].equals("on")) {
-                    if (name != null && take) r.add(rc(name, argv, user, aidl, all, own, gpu, net, sockets));
+                    if (name != null && take) r.add(rc(name, argv, user, aidl, all, own, gpu, net, sockets, oneshot, onrestart));
                     name = null;
                 }
                 if (w[0].equals("service") && w.length >= 3) {
-                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; aidl = null; take = false; all = false; own = false; gpu = false; net = false; sockets = "";
+                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; aidl = null; take = false; all = false; own = false; gpu = false; net = false; sockets = ""; oneshot = false; onrestart = new ArrayList<>();
                 } else if (name != null && w[0].equals("class"))
                     take = take || (only == null ? List.of(w).contains("hal") || List.of(w).contains("early_hal") : name.equals(only));
                 else if (name != null && w[0].equals("user") && w.length > 1) user = w[1];
@@ -267,15 +315,18 @@ final class Hals {
                 else if (name != null && w[0].equals("capabilities")) { all = List.of(w).contains("DAC_OVERRIDE"); own = List.of(w).contains("CHOWN"); }
                 else if (name != null && w[0].equals("group")) { gpu = List.of(w).subList(1, w.length).contains("graphics"); net = List.of(w).subList(1, w.length).contains("inet"); }
                 else if (name != null && w[0].equals("socket") && w.length > 1) sockets += " " + w[1];
+                else if (name != null && w[0].equals("oneshot")) oneshot = true;
+                else if (name != null && w[0].equals("onrestart") && w.length > 2 && w[1].equals("restart")) onrestart.add(w[w.length - 1]);   // the name, after "--only-if-running"
             }
-            if (name != null && take) r.add(rc(name, argv, user, aidl, all, own, gpu, net, sockets));
+            if (name != null && take) r.add(rc(name, argv, user, aidl, all, own, gpu, net, sockets, oneshot, onrestart));
         } catch (java.io.IOException e) { D.log("hals: " + f + ": " + e); }
         r.removeIf(Objects::isNull);
         return r;
     }
-    private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData, boolean chown, boolean gpu, boolean net, String sockets) {
+    private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData, boolean chown, boolean gpu, boolean net, String sockets,
+            boolean oneshot, List<String> onrestart) {
         Integer uid = AID.get(user);
-        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; s.chown = chown; s.gpu = gpu; s.net = net; s.sockets = sockets; return s; }
+        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; s.chown = chown; s.gpu = gpu; s.net = net; s.sockets = sockets; s.oneshot = oneshot; s.onrestart = onrestart; return s; }
         D.log("hals: " + name + " not started: its user " + user + " has no uid here");
         return null;
     }

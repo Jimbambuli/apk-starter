@@ -3,8 +3,8 @@
 # (hardware/interfaces/audio/aidl/default/android.hardware.audio.service-aidl.example.rc); the broker starts it on the
 # first lookup of an instance of ahl_audio_hal.xml (ahl.Hals) and gives it the socket of its user (box.sh hal). Groups,
 # capabilities, rlimit, ioprio and task profiles have no counterpart on a desktop: thread priorities come from rtkit or the
-# Realtime portal (libahlprio.so).
-service vendor.audio-hal-ahl /host/bin/ahl_audio_hal
+# Realtime portal (libahlprio.so). Its name is that rc's: audioserver.rc restarts the service of that name with audioserver.
+service vendor.audio-hal-aidl /host/bin/ahl_audio_hal
     class hal
     user audioserver
     group audio camera drmrpc inet media mediadrm net_bt net_bt_admin net_bw_acct wakelock context_hub
