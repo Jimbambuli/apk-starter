@@ -360,8 +360,11 @@ final class Shell {
         if (w.who != null) log("Activity: " + w.who.flattenToShortString());
         if (w.totalTime >= 0) log("TotalTime: " + w.totalTime);
         log("Complete");
-        // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown)
-        if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN) {
+        // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown); an intent
+        // delivered to the running activity or its task brought to the front has no launch state either (ActivityStarter
+        // waitResultIfNeeded: nothing to wait for)
+        if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN && w.result != android.app.ActivityManager.START_DELIVERED_TO_TOP
+                && w.result != android.app.ActivityManager.START_TASK_TO_FRONT) {
             log("Error: " + pkg + " stopped before its window was shown (crash: see apk-starter debug " + pkg + ")");
             return 1;
         }

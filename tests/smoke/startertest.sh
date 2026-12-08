@@ -43,7 +43,8 @@ weg $LONG > /dev/null
 # --- 5: links, onNewIntent, a start of what runs
 n=$(new $L); chk "--uri: the running activity gets it" '[ $(rc $CLI --uri ahlst://x/1 $P) = 0 ] && swait $L $n "ST intent android.intent.action.VIEW data ahlst://x/1" 10 && since $L $n | grep -q "ST newIntent"'
 chk "no link of the app: 1" '[ $(rc $CLI --uri nolink:x $P) = 1 ]'
-n=$(new $L); chk "a menu entry without a link starts it" '[ $(rc $CLI --uri $P) = 0 ] && swait $L $n "to the front" 10'
+# (as am start -W: the result of the start, START_TASK_TO_FRONT, is the command line's warning)
+n=$(new $L); chk "a menu entry without a link starts it" '[ $(rc $CLI --uri $P) = 0 ] && grep -q "brought to the front" $O/last.txt'
 w=$(since $L 0 | grep -c 'ST create'); chk "one window" '[ $w = 1 ]'
 n=$(new $L); desktop_link() { eval "$(sed -n 's/^Exec=//p' $E | sed "s|%u|'ahlst://entry'|")"; }
 chk "the desktop entry's link" 'desktop_link > /dev/null 2>&1; swait $L $n "data ahlst://entry" 10'
