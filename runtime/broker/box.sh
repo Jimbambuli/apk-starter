@@ -58,6 +58,11 @@ if [ "$role" = hal ]; then
   sd=; if [ -n "$AHL_HAL_SOCKETS" ]; then sv=$(basename $sock .sock); sd=$DW/socket/init-${sv#hal-}
     [ -z "$IN" ] && { mkdir -p $sd; for n in $AHL_HAL_SOCKETS; do ln -sfn ${sd##*/}/$n $DW/socket/$n; done; }; fi
   hn=(); [ -n "$AHL_HAL_NET" ] && hn=(--share-net)
+  # the Codec2 HAL (AHL_HAL_VAAPI from ahl.Hals): its VA-API helper (native/vaapi.c, glibc, outside the HAL's sandbox with this
+  # one's /dev/dri) is the GPU's side; it starts the HAL with the control socket at fd 9 (AHL_VAAPI_FD, aosp/vendor/ahl/hal/
+  # codec2/ahl_vaapi.h) and ends with it. Without the variables of the device world (a bionic preload in a glibc process);
+  # without the helper (AHL built without FFmpeg or libva) the HAL lists no decoders.
+  va=(); [ -n "$AHL_HAL_VAAPI" ] && [ -z "$IN" ] && [ -x $AHL_N/bin/ahl_vaapi ] && va=(env -u LD_PRELOAD -u LD_LIBRARY_PATH $AHL_N/bin/ahl_vaapi 9)
   # init's environment of its services (device-world.sh: init.environ.rc's exports and derive_classpath's, init.rc load_exports):
   # artd and the dex2oat it runs read BOOTCLASSPATH and DEX2OATBOOTCLASSPATH from it
   ie=(); mapfile -t ie < $DW/environ
@@ -85,7 +90,7 @@ if [ "$role" = hal ]; then
     [ -n "$AHL_HAL_DISPLAY" ] && hb+=(--bind $DW/socket/desktop /dev/socket/desktop)
     [ -n "$wl" ] && hb+=(--bind $wl /run/ahl/wayland)
     he=(); for v in "${ie[@]}"; do he+=(--setenv "${v%%=*}" "${v#*=}"); done   # after --clearenv (bwrap applies them in order)
-    exec bwrap --die-with-parent --new-session --unshare-all "${hn[@]}" --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "${he[@]}" "$@"
+    exec "${va[@]}" bwrap --die-with-parent --new-session --unshare-all "${hn[@]}" --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "${he[@]}" "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox, in which this role runs again
     fs=(--sandbox --watch-bus --forward-fd=200); [ -n "${hn[*]}" ] || fs+=(--no-network); [ -n "$sd" ] && fs+=(--sandbox-expose-path=$sd)
     fs+=(--sandbox-expose-path-ro=$P --forward-fd=5)
@@ -101,7 +106,8 @@ if [ "$role" = hal ]; then
     for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
     for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
-    exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
+    [ -n "${va[*]}" ] && fs+=(--forward-fd=9)
+    exec "${va[@]}" $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
   fi
   echo >&200   # it began (spawn --retry); the device's paths as symlinks in the sub-sandbox's own root and /dev
   ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)   # init.rc's, as device-world.sh (the portal's limits, not the broker's)

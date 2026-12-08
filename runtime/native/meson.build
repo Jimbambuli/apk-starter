@@ -1,5 +1,5 @@
 project('ahl-native', 'c', default_options: ['buildtype=release', 'warning_level=1'])
-# Own C code of the runtime outside the AOSP tree: the audio HAL's PipeWire library and the test tools.
+# Own C code of the runtime outside the AOSP tree: the audio HAL's PipeWire library, the Codec2 HAL's VA-API helper and the test tools.
 
 cc = meson.get_compiler('c')
 wl = dependency('wayland-client')
@@ -34,3 +34,12 @@ executable('testim', 'testim.c', proto['input-method-unstable-v1'], dependencies
 gio = dependency('gio-unix-2.0', required: false)   # testdnd --ft (FileTransfer portal)
 executable('testdnd', 'testdnd.c', proto['xdg-shell'], dependencies: gio.found() ? [wl, gio] : wl,
            c_args: gio.found() ? ['-DWITH_GIO'] : [], install: true)   # W10: a drag source (and target) of the test
+
+# the VA-API helper of the Codec2 HAL (aosp/vendor/ahl/hal/codec2, protocol ahl_vaapi.h): FFmpeg's decoders on VA-API of the
+# machine; not built without them
+vaapi_deps = [dependency('libavcodec', required: false), dependency('libavutil', required: false), dependency('libva', required: false),
+              dependency('threads')]
+if vaapi_deps[0].found() and vaapi_deps[1].found() and vaapi_deps[2].found()
+  executable('ahl_vaapi', 'vaapi.c', include_directories: include_directories('../aosp/vendor/ahl/hal/codec2'),
+             dependencies: vaapi_deps, install: true)
+endif
