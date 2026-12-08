@@ -70,3 +70,4 @@ system/core system-core-0006-no-process-group-without-cgroup-v2.diff
 external/mesa3d external-mesa3d-0001-venus-vtest-dmabuf-import-fence-export.diff
 hardware/interfaces hardware-interfaces-0003-bufferpool2-connection-id-pid-namespace.diff
 frameworks/native frameworks-native-0023-rpc-connections-as-kernel-binder.diff
+system/memory/libmeminfo system-memory-libmeminfo-0001-gpu-usage-without-bpf-map.diff
