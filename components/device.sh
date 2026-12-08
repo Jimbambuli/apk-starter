@@ -16,7 +16,7 @@ HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
   meson --version; ninja --version; python3 -c 'import mako; print("mako", mako.__version__)'   # Mesa's Venus driver (mesa_venus)
-  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml data/seccomp broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/owner_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c \ broker/jni/appzygote_device.c broker/jni/seal.h broker/jni/resolv_device.c data/ahl_resolv.rc
+  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml data/seccomp broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/owner_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c broker/jni/appzygote_device.c broker/jni/seal.h broker/jni/resolv_device.c data/ahl_resolv.rc
     aosp/vendor/ahl/appconfig
 }
 build() {
