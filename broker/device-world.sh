@@ -61,6 +61,14 @@ done >> $V/props1.txt
 # the patch levels the KeyMint HAL reports (on a device: the vendor build.prop and the bootloader's bootconfig): the system's
 { v=$(g ro.build.version.security_patch); [ -n "$(g ro.vendor.build.security_patch)" ] || echo "ro.vendor.build.security_patch=$v"
   [ -n "$(g ro.vendor.boot_security_patch)" ] || echo "ro.vendor.boot_security_patch=$v"; } >> $V/props1.txt
+# init's ro.vendor.api_level (property_initialize_ro_vendor_api_level), where the vendor build.prop has none: the lower of
+# the board's (ro.board.api_level, if ro.board.first_api_level is set) and the product's first api level as a vendor api
+# level (AVendorSupport_getVendorApiLevelOf: up to 34 the same, from 35 on 202404, 202504, ...); Codec2 reads it (P010)
+[ -n "$(g ro.vendor.api_level)" ] || { f=$(g ro.product.first_api_level); f=${f:-$(g ro.build.version.sdk)}
+  [ -n "$f" ] && [ "$f" -ge 35 ] && f=$(( 202404 + (f - 35) * 100 ))
+  b=; [ -n "$(g ro.board.first_api_level)" ] && { b=$(g ro.board.api_level); b=${b:-$(g ro.board.first_api_level)}; }
+  [ -n "$b" ] && { [ -z "$f" ] || [ "$b" -lt "$f" ]; } && f=$b
+  [ -n "$f" ] && echo "ro.vendor.api_level=$f"; } >> $V/props1.txt
 awk -F= '/^[^#].*=/{k=$1; if(!(k in v)) o[++n]=k; v[k]=$0} END{for(i=1;i<=n;i++) print v[o[i]]}' $V/props1.txt > $V/props.txt
 cd /
 env -i PATH=/system/bin /system/bin/ahl_property_area serve < $V/props.txt 2>> $AHL_LOG/device.log &

@@ -27,6 +27,7 @@ cc_binary {
         "libcodec2_soft_common",
         "libcutils",
         "liblog",
+        "libsfplugin_ccodec_utils",
         "libstagefright_foundation",
         "libui",
         "libutils",
