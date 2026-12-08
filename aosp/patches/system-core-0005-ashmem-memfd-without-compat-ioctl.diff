@@ -1,7 +1,7 @@
 diff --git a/libcutils/ashmem-dev.cpp b/libcutils/ashmem-dev.cpp
 --- a/libcutils/ashmem-dev.cpp
 +++ b/libcutils/ashmem-dev.cpp
-@@ -96,9 +96,13 @@ static bool __has_memfd_support() {
+@@ -96,9 +96,13 @@
      // Check that the kernel supports the ashmem ioctls on a memfd.
      int ashmem_size = TEMP_FAILURE_RETRY(ioctl(fd, ASHMEM_GET_SIZE, 0));
      if (ashmem_size != static_cast<int>(buf_size)) {
@@ -18,3 +18,15 @@ diff --git a/libcutils/ashmem-dev.cpp b/libcutils/ashmem-dev.cpp
      }
  
      if (debug_log) {
+@@ -200,6 +204,11 @@
+     std::string fd_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
+     std::string result;
+     if (!android::base::Readlink(fd_path, &result)) {
++        // AHL: where /proc/self/fd cannot be read (a sandboxed process' seccomp policy, e.g. Chromium's renderer) and the
++        // kernel has no ashmem compat ioctls to fall back on, a memfd is the descriptor that has seals
++        if (access("/dev/ashmem", F_OK) != 0 && android::base::GetBoolProperty("ro.ahl.memfd_without_ashmem", false)) {
++            return TEMP_FAILURE_RETRY(fcntl(fd, F_GET_SEALS)) != -1;
++        }
+         ALOGE("readlink(%s) failed: %m", fd_path.c_str());
+         return false;
+     }
