@@ -26,6 +26,13 @@
 // The zygote's init sockets (init.zygote64.rc: socket zygote, socket usap_pool_primary): made here, at their fixed paths
 // (the zygote's descriptor check before each fork knows /dev/socket/ only), when AHL_ZYGOTE_SOCKETS is set; init passes
 // them as ANDROID_SOCKET_<name> as well. Every first use of a deviation is logged once per process (tag ahl-appzygote).
+// Inside a Flatpak (box.sh appzygote in a portal sub-sandbox, AHL draft 7.2 §18) two more views, set by the sandbox:
+//   AHL_UID     the portal maps no uid, every process has the user's: getuid()/geteuid()/getgid()/getegid() report the app's
+//               uid (as libahluid), and a peer inside the sandbox (SO_PEERCRED pid != 0) has the app's credentials, so that
+//               ZygoteConnection refuses the app's own processes as on a device (the user's uid may be 1000, the system's)
+//   AHL_WORLD   the device world's real directory (/app/ahl/device): its paths are symlinks there, so readlink() of a
+//               descriptor under /proc/self/fd/ gives the path below it as on a device (/system/..., /apex/...); the
+//               zygote's descriptor check before each fork (fd_utils.cpp) knows only those
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -57,6 +64,9 @@ static void tell(uint32_t bit, const char* what) {
 static int32_t refused(int32_t rc) { return rc != 0 && (errno == EPERM || errno == EINVAL); }
 
 static int32_t isolated = -1;   // the isolated uid of this process, or -1
+static int32_t app_uid = -1;    // AHL_UID (Flatpak), or -1
+static char world[256];         // AHL_WORLD (Flatpak), or empty
+static size_t world_len;
 
 static int32_t is_isolated(uid_t u) { return u % 100000 >= 90000 && u % 100000 <= 99999; }   // AID_ISOLATED_START..END (app zygotes' and others)
 
@@ -86,8 +96,19 @@ int setresuid(uid_t r, uid_t e, uid_t s) {
     errno = 0;
     return 0;
 }
-uid_t getuid(void) { return isolated >= 0 ? (uid_t)isolated : (uid_t)syscall(SYS_getuid); }
-uid_t geteuid(void) { return isolated >= 0 ? (uid_t)isolated : (uid_t)syscall(SYS_geteuid); }
+uid_t getuid(void) { return isolated >= 0 ? (uid_t)isolated : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_getuid); }
+uid_t geteuid(void) { return isolated >= 0 ? (uid_t)isolated : app_uid >= 0 ? (uid_t)app_uid : (uid_t)syscall(SYS_geteuid); }
+gid_t getgid(void) { return app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getgid); }
+gid_t getegid(void) { return app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getegid); }
+
+ssize_t readlink(const char* p, char* buf, size_t n) {
+    ssize_t r = ((ssize_t (*)(const char*, char*, size_t))real("readlink"))(p, buf, n);
+    if (r <= 0 || world_len == 0 || strncmp(p, "/proc/self/fd/", 14) != 0 || (size_t)r <= world_len ||
+        strncmp(buf, world, world_len) != 0 || buf[world_len] != '/') return r;
+    memmove(buf, buf + world_len, (size_t)r - world_len);
+    tell(11, "readlink of a descriptor in the device world gives its device path");
+    return r - (ssize_t)world_len;
+}
 
 int connect(int fd, const struct sockaddr* a, socklen_t len) {
     int (*f)(int, const struct sockaddr*, socklen_t) = (int (*)(int, const struct sockaddr*, socklen_t))real("connect");
@@ -160,7 +181,12 @@ int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
     int32_t rc = ((int (*)(int, int, int, void*, socklen_t*))real("getsockopt"))(fd, level, name, value, len);
     if (rc != 0 || level != SOL_SOCKET || name != SO_PEERCRED || len == NULL || *len < sizeof(struct ucred)) return rc;
     struct ucred* c = (struct ucred*)value;
-    if (c->pid != 0) return rc;
+    if (c->pid != 0) {
+        if (app_uid < 0) return rc;
+        c->uid = (uid_t)(isolated >= 0 ? isolated : app_uid);   // a process of this sandbox: the app's, not the user's uid
+        c->gid = (gid_t)app_uid;
+        return rc;
+    }
     c->uid = 1000;   // AID_SYSTEM
     c->gid = 1000;
     tell(9, "a peer outside the sandbox (the broker) has the system's credentials");
@@ -183,6 +209,10 @@ static void init_socket(const char* name) {
     setenv(k, v, 1);
 }
 __attribute__((constructor)) static void zygote_sockets(void) {
+    const char* v = getenv("AHL_UID");   // the zygote's views (Flatpak, above), kept by its children (forks), not in their environment
+    if (v != NULL) { app_uid = (int32_t)strtol(v, NULL, 10); unsetenv("AHL_UID"); }
+    v = getenv("AHL_WORLD");
+    if (v != NULL && strlen(v) < sizeof(world)) { strcpy(world, v); world_len = strlen(world); unsetenv("AHL_WORLD"); }
     if (getenv("AHL_ZYGOTE_SOCKETS") == NULL) return;
     unsetenv("AHL_ZYGOTE_SOCKETS");   // the zygote's own, not its children's (they do not exec anyway)
     init_socket("zygote");

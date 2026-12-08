@@ -4,7 +4,7 @@
 # process of the desktop's side and the only one with the GPU. Each process has its server's socket at /dev/socket/venus
 # (vendor.mesa.vtest.socket.name, device-world.sh). The shader cache is kept in the run directory (AHL_RUN/venus-cache).
 # render_server DIR: the server with its socket DIR/vtest and its log DIR/server.log, in the background; it ends with the
-# calling process (natively bwrap's --die-with-parent) or with the Flatpak's main sandbox (--watch-bus). 1 if no socket.
+# calling process (natively bwrap's --die-with-parent, in a Flatpak spawn's descriptor 200). 1 if no socket.
 render_server() {
   local d=$1 vn=$(readlink -f $AHL_TREE/venus) vc=$AHL_RUN/venus-cache i ve
   rm -rf $d; mkdir -p $d $vc
@@ -16,8 +16,11 @@ render_server() {
       --ro-bind /sys /sys --ro-bind $vn $vn --bind $d $d --bind $vc $vc --chdir $d --clearenv $(printf -- '--setenv %s ' "${ve[@]/=/ }") \
       $vn/bin/virgl_test_server --venus --socket-path=vtest > $d/server.log 2>&1 &
   else
-    flatpak-spawn --sandbox --watch-bus --no-network --sandbox-flag=share-gpu --sandbox-expose-path=$d --sandbox-expose-path=$vc \
-      $(printf -- '--env=%s ' "${ve[@]}") /bin/sh -c "cd $d && exec $vn/bin/virgl_test_server --venus --socket-path=vtest" > $d/server.log 2>&1 &
+    # it ends with the process that started it (the service's or app's spawn, the init role): spawn holds fd 200's other end
+    # (jni/spawn.c --retry) and dies with its parent; the portal's --watch-bus alone misses a sandbox whose bus ends first
+    $AHL_TREE/broker/spawn - - --retry flatpak-spawn --sandbox --watch-bus --no-network --sandbox-flag=share-gpu --forward-fd=200 \
+      --sandbox-expose-path=$d --sandbox-expose-path=$vc $(printf -- '--env=%s ' "${ve[@]}") /bin/bash -c "echo >&200; cd $d
+        $vn/bin/virgl_test_server --venus --socket-path=vtest 200>&- & s=\$!; read -r -u 200 & r=\$!; wait -n; kill -KILL \$s \$r" > $d/server.log 2>&1 &
   fi
   for i in $(seq 100); do [ -S $d/vtest ] && return 0; sleep 0.05; done
   echo "render server $d: no socket: $(tail -3 $d/server.log)" >&2; return 1

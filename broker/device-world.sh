@@ -30,6 +30,13 @@ world_link $AHL_SYS /data
 cp -r $DV/linkerconfig/. $V/linkerconfig/; chmod -R u+w $V/linkerconfig
 for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f "$f" ] || continue
   sed -E -i 's#^(namespace\.[^ ]+\.permitted\.paths) *\+?= */data(/.*)?$#&\n\1 += '$(readlink -f /data)'\2#' $f; done
+# An APEX's program finds its configuration (/linkerconfig/APEX/ld.config.txt) by its path under /apex, which the linker takes
+# from /proc/self/exe: in a sandbox whose /apex is a symlink (a portal sub-sandbox, box.sh hal) that is the world's real path,
+# and the linker reads the general file. So that file has every APEX's section too, chosen by its dir. line (realpath-resolved
+# by the linker as the others): artd, the media and audio APEXes' services then link as natively (box.sh binds /apex there)
+d=; c=; for f in $V/linkerconfig/*/ld.config.txt; do [ -f "$f" ] || continue
+  d+=$(grep '^dir\.' $f)$'\n'; c+=$(grep -v '^dir\.' $f)$'\n'; done
+[ -n "$d" ] && { printf '%s' "$d"; cat $V/linkerconfig/ld.config.txt; printf '%s' "$c"; } > $V/linkerconfig/ld.config.all && mv $V/linkerconfig/ld.config.all $V/linkerconfig/ld.config.txt
 # init's property loading (build.prop files in init's order, later values win; AHL's own fixed values are the product's:
 # aosp/vendor/ahl/product/ahl_x86_64.mk) and what init and servicemanager set at run time
 { cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
