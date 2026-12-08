@@ -41,7 +41,6 @@ final class DeviceLife {
     // the last survey (check, on TIMER): why the broker stays for the user ("" none), for scheduled work, the autostart entry
     private static String user, scheduled;
     private static boolean boot;
-    private static String lastSeen;   // MODULES2-DEBUG
 
     /** After the boot: asks every POLL_MS. */
     static void start() {
@@ -94,12 +93,8 @@ final class DeviceLife {
         if (user.isEmpty()) for (ActivityManager.RunningServiceInfo s : ams.getServices(Integer.MAX_VALUE, 0))
             if (s.foreground && (s.flags & ActivityManager.RunningServiceInfo.FLAG_PERSISTENT_PROCESS) == 0) { user = "foreground service " + s.service.flattenToShortString(); break; }
         Map<String, Boolean> system = new HashMap<>();
-        byte[] a = dumpBytes("alarm", "--proto"), j = dumpBytes("jobscheduler", "--proto");
-        try { java.nio.file.Files.write(java.nio.file.Paths.get(System.getenv("AHL_LOG") + "/joblocal.pb"), j); } catch (Exception e) { }   // MODULES2-DEBUG
-        String seen = "alarm dump " + a.length + " bytes, job dump " + j.length + " bytes";   // MODULES2-DEBUG
-        alarms(a, system);
-        jobs(j, system);
-        seen += ", scheduled: " + scheduled + ", calling uid " + android.os.Binder.getCallingUid() + ", packages " + system; if (!seen.equals(lastSeen)) D.log("broker: " + seen); lastSeen = seen;   // MODULES2-DEBUG
+        alarms(dumpBytes("alarm", "--proto"), system);
+        jobs(dumpBytes("jobscheduler", "--proto"), system);
     }
 
     /** scheduled work of PKG (null: not known whose); boot: it comes back after the world's end */
@@ -122,14 +117,12 @@ final class DeviceLife {
                 ApplicationInfo a = SystemServices.ctx.getPackageManager().getApplicationInfo(p, PackageManager.MATCH_ANY_USER);
                 int both = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_PERSISTENT;
                 return (a.flags & both) == both;
-            } catch (PackageManager.NameNotFoundException e) { D.log("broker: MODULES2-DEBUG " + p + ": " + e); return true; }   // gone: its alarms and jobs with it
+            } catch (PackageManager.NameNotFoundException e) { return true; }   // gone: its alarms and jobs with it
         });
     }
 
     /** The pending alarms of apps (alarmmanagerservice.proto: AlarmManagerServiceDumpProto.pending_alarms, AlarmProto): their
-     *  package, as their PendingIntent's record names it (PendingIntentRecord.toString). The text dump is not used: it asks
-     *  the kernel's alarm timers (Injector.getNextAlarm), whose native data the fallback without them does not have (a null
-     *  dereference in libalarm_jni). An alarm with a listener ends with its process (AlarmManagerService removes it when the
+     *  package, as their PendingIntent's record names it (PendingIntentRecord.toString). An alarm with a listener ends with its process (AlarmManagerService removes it when the
      *  listener dies), which counts already. */
     private static void alarms(byte[] b, Map<String, Boolean> system) {
         Proto top = new Proto(b, 0, b.length);
@@ -231,7 +224,7 @@ final class DeviceLife {
             switch (wire) {
                 case 0: varint(); break;
                 case 1: p += 8; break;
-                case 2: p += (int) varint(); break;
+                case 2: { int n = (int) varint(); p += n; break; }   // not p += varint(): p would be read before varint moves it
                 case 5: p += 4; break;
                 default: p = end;   // groups: not in these dumps
             }
