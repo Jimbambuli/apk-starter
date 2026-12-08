@@ -1,0 +1,11 @@
+// WindowManager's own transition player (TransitionController.FallbackPlayer: it applies a transition and finishes it),
+// which AOSP uses "while sysui is starting or crashed": the device world has no SystemUI, so no shell registers a player.
+// Without one an activity's visibility is committed before its process is attached and Activity.onEnterAnimationComplete
+// is lost (PermissionController's dialog takes no touch before it).
+aconfig_values {
+    name: "aconfig-values-vendor_ahl_release-bp4a-com.android.window.flags-all",
+    package: "com.android.window.flags",
+    srcs: [
+        "*_flag_values.textproto",
+    ],
+}

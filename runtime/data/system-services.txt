@@ -54,6 +54,7 @@ step accounts           :1636-1638 AccountManagerService
 step content            startOtherServices ContentService
 step providers          startOtherServices installSystemProviders (SettingsProvider)
 step dropbox            startCoreServices DropBoxManagerService (after providers: its settings)
+step ecm                :1659-1663 EnhancedConfirmationService (service-permission.jar; PermissionController's dialog asks it)
 step role               :1671-1678 RoleServicePlatformHelper, RoleService, SupervisionService
 step alarm              :1704 AlarmManagerService
 step input              :1709 InputManagerService

@@ -153,6 +153,9 @@ final class SystemServices {
         steps.put("content", () -> ssm.startService("com.android.server.content.ContentService$Lifecycle"));
         steps.put("providers", () -> ams.getContentProviderHelper().installSystemProviders());
         steps.put("dropbox", () -> ssm.startService(com.android.server.DropBoxManagerService.class));
+        // SystemServer starts it under the flag enhancedConfirmationModeApisEnabled, whose class is not on the system server's
+        // class path here; the flag is on in this release (PermissionController, under the same flag, asks for the service)
+        steps.put("ecm", () -> ssm.startService("com.android.ecm.EnhancedConfirmationService"));
         steps.put("role", () -> {
             com.android.server.LocalManagerRegistry.addManager(com.android.server.role.RoleServicePlatformHelper.class,
                     new com.android.server.policy.role.RoleServicePlatformHelperImpl(ctx));
@@ -283,6 +286,14 @@ final class SystemServices {
         // AMS.postFinishBooting): AMS' entry of that path, once its boot animation counts as done. finishBooting gives phase
         // 1000 and unlocks user 0 (no credential, vold reports its storage unlocked: StandIns.Vold)
         steps.put("boot", () -> {
+            // The world starts with the app the user opens, not once a day as a device boots: ActivityManagerService ends
+            // the processes over its limit of cached ones (config_customizedMaxCachedProcesses, the product's overlay)
+            // from the start, not only 10 minutes after the unlock (OomAdjuster.shouldKillExcessiveProcesses,
+            // ActivityManagerConstants DEFAULT_NO_KILL_CACHED_PROCESSES_POST_BOOT_COMPLETED_DURATION_MILLIS). AOSP has the
+            // value as a device config flag only
+            // (DeviceConfig is a class of the configinfrastructure module, not of the jars the broker is compiled against)
+            call("android.provider.DeviceConfig", "setProperty", new Class<?>[] {String.class, String.class, String.class, boolean.class},
+                    "activity_manager", "no_kill_cached_processes_post_boot_completed_duration_millis", "0", false);
             ams.bootAnimationComplete();
             java.lang.reflect.Method m = com.android.server.am.ActivityManagerService.class.getDeclaredMethod("ensureBootCompleted");
             m.setAccessible(true);

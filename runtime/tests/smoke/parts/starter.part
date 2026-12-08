@@ -3,7 +3,7 @@
 group=1
 order=420
 limit=420
-files="appdrive.py notifyd.py pkg.sh portalfake.py startertest.sh"
+files="appdrive.py notifyd.py pkg.sh portalfake.py startertest.sh viewdump.py"
 # what the starter app and the command line need: links, settings of an app, its data, usage, ends, recordings, questions
 part() {
   T0=$(date +%s); O=$LOGD/smoke-starter

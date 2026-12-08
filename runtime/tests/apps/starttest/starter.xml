@@ -9,7 +9,11 @@
     <uses-permission android:name="android.permission.CLEAR_APP_USER_DATA" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <application android:label="Starter stand-in" android:hasCode="true" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-        <activity android:name="io.github.jimbambuli.ahl.st.Starter" android:exported="true" android:launchMode="singleTop">
+        <!-- directBootAware: ActivityManagerService starts the home activity when the system is ready, before user 0 is
+             unlocked, and PackageManager resolves only direct boot aware components then (on a device: Settings'
+             FallbackHome) -->
+        <activity android:name="io.github.jimbambuli.ahl.st.Starter" android:exported="true" android:launchMode="singleTop"
+            android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -26,12 +30,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/vnd.android.package-archive" />
-            </intent-filter>
-        </activity>
-        <activity android:name="io.github.jimbambuli.ahl.st.Confirm" android:exported="true">
-            <intent-filter>
-                <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
-                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
         <!-- as the starter app: the default launcher's confirmation of pinned shortcuts and widgets -->

@@ -34,6 +34,16 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml \
     vendor/ahl/product/ahl_x86_64/ahl_desktop.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/ahl_desktop.xml
 
+# The desktop's values of aconfig flags (vendor/ahl/release: WindowManager's fallback transition player, since no SystemUI
+# registers one), a release configuration map of the product's as the car products add theirs (car_system.mk)
+PRODUCT_RELEASE_CONFIG_MAPS += vendor/ahl/release/release_config_map.textproto
+
+# The desktop's values of the framework's resources (vendor/ahl/overlay: no wallpaper service), compiled into
+# framework-res as a device's build-time overlay: excluded from the runtime overlays generic_system.mk enforces
+# (PRODUCT_ENFORCE_RRO_TARGETS), which every process would need an idmap for
+PRODUCT_PACKAGE_OVERLAYS += vendor/ahl/overlay
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += vendor/ahl/overlay
+
 # A device set up from its first start: SettingsProvider's defaults device_provisioned and user_setup_complete (named
 # deviation, see the overlay's file; it goes when Provision runs in the device world). A static overlay compiled into
 # SettingsProvider: the device world has no OverlayManagerService and no idmap2d for a runtime resource overlay
