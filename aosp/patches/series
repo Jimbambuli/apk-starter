@@ -11,6 +11,7 @@ frameworks/base frameworks-base-0011-config-no-wallpaper-service.diff
 frameworks/base frameworks-base-0012-host-overlay-manager-impl.diff
 frameworks/base frameworks-base-0013-attribution-source-pid-namespace.diff
 frameworks/base frameworks-base-0014-host-memory-int-array.diff
+frameworks/base frameworks-base-0015-debug-vmap-stack-without-kernel-config.diff
 frameworks/native frameworks-native-0001-rpc-binder.diff
 frameworks/native frameworks-native-0002-inputreader-ahl-host.diff
 frameworks/native frameworks-native-0003-host-thermal-srcs.diff
