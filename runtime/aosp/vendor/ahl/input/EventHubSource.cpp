@@ -40,7 +40,7 @@ public:
     EventHubSource() {
         mWidth = base::GetIntProperty<int32_t>("ro.input.event_hub_width", 720);
         mHeight = base::GetIntProperty<int32_t>("ro.input.event_hub_height", 1280);
-        const std::string path = base::GetProperty("ro.input.event_hub_socket", "/dev/socket/ahl_input");
+        const std::string path = base::GetProperty("ro.input.event_hub_socket", "/dev/socket/desktop/input");
         mWake.reset(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
         mListen.reset(socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
         sockaddr_un a{.sun_family = AF_UNIX};

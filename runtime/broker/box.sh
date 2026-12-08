@@ -94,6 +94,13 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # also a change of owner the sandbox cannot represent succeeds without effect (jni/owner_device.c). System programs only: a
   # vendor process' linker namespace does not reach /system/lib64
   [ $role = hal ] && [ -n "$DW" ] && [ "${1#/vendor/}" = "$1" ] && ie+=(LD_PRELOAD=/system/lib64/libahl_d_prio.so${AHL_HAL_CHOWN:+:/system/lib64/libahl_d_owner.so})
+  # the composer (AHL_HAL_DISPLAY from ahl.Hals): its display is the desktop (AHL draft 7.2 §8), the Wayland socket the broker
+  # has (absent: no windows, as a display that is not connected), and the broker's sockets for the seat's input and the
+  # desktop's actions on tasks (/dev/socket/desktop, device-world.sh)
+  wl=; if [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_DISPLAY" ]; then
+    wl=$WAYLAND_DISPLAY; [ -n "$wl" ] && [ "${wl#/}" = "$wl" ] && wl=$XDG_RUNTIME_DIR/$wl
+    if [ -S "$wl" ]; then [ -z "$FP" ] && ie+=(WAYLAND_DISPLAY=/run/ahl/wayland) || ie+=(WAYLAND_DISPLAY=$wl); else wl=; fi
+  fi
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev); [ -n "$sd" ] && hb+=(--bind $sd /dev/socket)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
@@ -105,6 +112,8 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     [ -n "$VS" ] && hb+=(--bind $VS/vtest /dev/socket/venus)
+    [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_DISPLAY" ] && hb+=(--bind $DW/socket/desktop /dev/socket/desktop)
+    [ -n "$wl" ] && hb+=(--bind $wl /run/ahl/wayland)
     he=(); for v in "${ie[@]}"; do he+=(--setenv "${v%%=*}" "${v#*=}"); done   # after --clearenv (bwrap applies them in order)
     exec bwrap --die-with-parent --new-session --unshare-all "${hn[@]}" --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "${he[@]}" "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
@@ -117,12 +126,15 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     # logd's socket: a hard link in a directory of its own (the world's /dev/socket has the init sockets of every service)
     [ -n "$DW" ] && [ -S $DW/socket/logdw ] && mkdir -p $DW/logdw && { [ -S $DW/logdw/logdw ] || ln -L $DW/socket/logdw $DW/logdw/logdw; } && fs+=(--sandbox-expose-path=$DW/logdw)
     [ -n "$VS" ] && fs+=(--sandbox-expose-path=$VS)
+    [ -n "$AHL_HAL_DISPLAY" ] && [ -n "$DW" ] && fs+=(--sandbox-expose-path=$DW/socket/desktop)
+    [ -n "$wl" ] && fs+=(--sandbox-flag=share-display "--env=WAYLAND_DISPLAY=$wl")
     for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
     for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
     exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
   fi
   echo >&200   # it began (spawn --retry); the device's paths as symlinks in the sub-sandbox's own root and /dev
+  ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)   # init.rc's, as device-world.sh (the portal's limits, not the broker's)
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
   [ -n "$DW" ] && ln -sfn $DV/apex /apex && ln -sfn $DW/linkerconfig /linkerconfig
   for a in "${hd[@]}"; do mkdir -p ${a%/*} && ln -sfn $AHL_SYS${a#/data} $a; done
@@ -138,9 +150,13 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder && { [ -S $DW/logdw/logdw ] && ln -sfn $DW/logdw/logdw /dev/socket/logdw; }   # as above (no HIDL services); logd
   [ -e /proc/self/fd/7 ] && ln -sfn /proc/self/fd/7 /dev/udmabuf   # its descriptor (above)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
-  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- & h=$!
-  read -r -u 200 & r=$!
-  wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
+  [ -n "$AHL_HAL_DISPLAY" ] && [ -n "$DW" ] && ln -sfn $DW/socket/desktop /dev/socket/desktop   # the composer's (above)
+  # Every process of the sub-sandbox ends with this shell (kill -1 in its own pid namespace), also when the portal's
+  # --watch-bus signals the shell alone (FLAT2)
+  trap 'kill -KILL -1 2> /dev/null' EXIT INT TERM HUP
+  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- &
+  read -r -u 200 &
+  wait -n; exit
 fi
 # box.sh appzygote PACKAGE UID SOCK   on the device-ART path (ahl.SystemZygote): the app's sandbox with AOSP's zygote in
 # the device ART (app_process64 -Xzygote, AHL draft 7.2 §3, §4), unchanged; every process of the app is forked from it on
@@ -167,16 +183,18 @@ if [ "$role" = appzygote ]; then
   while read -r k n v; do [ "$k" = export ] && ENV+=("$n=$v"); done < $DW/classpath.env
   if [ -n "$IN" ]; then   # the portal sub-sandbox (below): its paths, then the zygote as natively
     echo >&200   # it began (spawn --retry)
+    ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)   # init.rc's, as device-world.sh (the portal's limits, not the broker's)
     ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $DV/system/product /product; ln -sfn $DV/apex /apex
     ln -sfn $DW/linkerconfig /linkerconfig; ln -sfn $DW/props /dev/__properties__; ln -sfn /dev/null /dev/hwbinder
     ln -sfn $S /dev/socket; ln -sfn $d/root /data; cd /
     for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 200 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done   # nothing inherited reaches the zygote
     $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ENV[@]}" LD_PRELOAD=/system/lib64/libahl_d_appzygote.so AHL_ZYGOTE_SOCKETS=1 \
-      AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- & h=$!
-    read -r -u 200 & r=$!   # it ends with the broker (box.sh hal)
+      AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- &
+    read -r -u 200 &   # it ends with the broker (box.sh hal)
     # then the app's processes as well: forked by the zygote, they would keep the sub-sandbox (its bwrap) alive; this
-    # sandbox's pid namespace is the app's alone
-    wait -n; e=$?; kill -KILL $h $r 2> /dev/null; kill -KILL -1 2> /dev/null; exit $e
+    # sandbox's pid namespace is the app's alone. Also when the portal's --watch-bus signals this shell alone (FLAT2)
+    trap 'kill -KILL -1 2> /dev/null' EXIT INT TERM HUP
+    wait -n; exit
   fi
   mkdir -p $d/root/app $d/root/user/0 $d/root/user_de/0 $d/root/dalvik-cache $d/root/misc $d/ce $d/de
   . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1

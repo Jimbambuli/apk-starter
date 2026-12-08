@@ -2,8 +2,10 @@
 // hals/hwc3: IComposer, IComposerClient, displays, layers, vsync) with this frame composer behind it, chosen by
 // ro.vendor.hwcomposer.mode=wayland (patch device-generic-goldfish-0001). One display; SurfaceFlinger composes all layers
 // into the client target (CLIENT); every task of the display is its own xdg_toplevel showing its part of the client target
-// through wp_viewporter, without a copy. composer3 carries no task id: which part is which task comes from the task list
-// (ATMS's role), a line protocol on a Unix socket. The seat's input goes to InputFlinger's reader (EventHub source, §9).
+// through wp_viewporter, without a copy. Which part is which task: SurfaceFlinger's layers carry the task id WMS sets on a
+// task's surface (frameworks-native-0022, Layer::getTaskId). What the desktop does with a window (close, activate) goes to
+// the broker (ahl.DesktopTasks), a line protocol on a Unix socket; the seat's input to InputFlinger's reader (EventHub
+// source, §9).
 #pragma once
 
 #include <memory>

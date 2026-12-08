@@ -7,8 +7,8 @@
 # before the steps as init starts them before system_server; NAME = the service's name in its rc file.
 # Lazy native services (rc: interface aidl NAME, e.g. ART Service's artd) start when NAME is first asked for, as servicemanager
 # has init start them (ahl.Hals.startLazy).
-native surfaceflinger   DisplayManagerService's constructor waits for it (SurfaceFlingerAIDL); composer3 (ranchu, a display without
-#                       Wayland: ro.vendor.hwcomposer.mode=noop) and the allocator (minigbm) start as HALs when it asks for them
+native surfaceflinger   DisplayManagerService's constructor waits for it (SurfaceFlingerAIDL); composer3 (ranchu with the Wayland
+#                       bridge: ro.vendor.hwcomposer.mode=wayland) and the allocator (minigbm) start as HALs when it asks for them
 #                       its RenderEngine: ANGLE on Venus with a render server of its own (draft 7.2 §11, broker/box.sh hal)
 native keystore2       LockSettingsService's synthetic password at "ready" (KeyStore2: AndroidKeyStore); its KeyMint HAL (the
 #                       non-secure reference KeyMint, class early_hal) starts when it asks for it
@@ -56,7 +56,8 @@ step role               :1671-1678 RoleServicePlatformHelper, RoleService, Super
 step alarm              :1704 AlarmManagerService
 step input              :1709 InputManagerService
 step devicestate        :1713 DeviceStateManagerService
-step wms                :1724-1764 WindowManagerService, input start, windowManagerAndInputReady
+step wms                :1724-1764 WindowManagerService, input start, windowManagerAndInputReady; AHL: the desktop's close and focus of a
+#                       task's window from the Wayland bridge (ahl.DesktopTasks, as WMShell's caption on a device)
 step pinner             :1787-1789 PinnerService (WebViewUpdateService pins the provider through it: SystemImpl.pinWebviewIfRequired)
 step inputmethod        startOtherServices InputMethodManagerService
 step displayready       startOtherServices MakeDisplayReady

@@ -22,6 +22,7 @@
 #include <wayland-client.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -50,7 +51,9 @@ struct dma_buf_export_sync_file {
 namespace aidl::android::hardware::graphics::composer3::impl {
 namespace {
 
-constexpr const char* kAppId = "io.github.Jimbambuli.ApkStarter.f1";
+// a window's app id until the broker names the task's app (ahl.DesktopTasks: the package, as the desktop entries)
+constexpr const char* kAppId = "io.github.Jimbambuli.ApkStarter";
+constexpr int64_t kGoneAfterNs = 500000000;   // a task without layers for this long is gone (not between two of its frames)
 constexpr int32_t kTouch = 1, kKeyboard = 2;   // devices of the EventHub source (vendor/ahl/input/EventHubSource.cpp)
 
 struct WireEvent {   // as EventHubSource.cpp reads it
@@ -92,6 +95,8 @@ struct WaylandFrameComposer::State {
         wp_viewport* viewport = nullptr;
         zxdg_toplevel_decoration_v1* decoration = nullptr;
         bool configured = false, activated = false, shown = false;
+        int32_t z = 0;           // the highest z of its layers in the last frame
+        int64_t missingSince = 0;   // the first frame without layers of it, 0 while it has some
     };
 
     wl_display* dpy = nullptr;
@@ -123,8 +128,9 @@ struct WaylandFrameComposer::State {
     double px = 0, py = 0;
     bool down = false;
 
-    // an activation asked for by Android: whether the compositor grants it is known after a while (Wayland is right, §9)
-    int32_t activateId = 0;
+    // an activation asked for by Android (its top task changed): whether the compositor grants it is known after a while
+    // (Wayland is right, §9)
+    int32_t activateId = 0, topTask = 0;
     int64_t activateDeadline = 0;
 
     uint64_t frames = 0, acquireFences = 0, acquireSignaled = 0, presentFences = 0, releasedInTime = 0;
@@ -135,7 +141,7 @@ struct WaylandFrameComposer::State {
         va_start(ap, fmt);
         vsnprintf(line, sizeof(line), fmt, ap);
         va_end(ap);
-        ALOGI("hwc3-wayland: -> task list: %s", line);
+        ALOGI("hwc3-wayland: -> broker: %s", line);
         if (tasksFd < 0) return;
         const std::string l = std::string(line) + "\n";
         (void)send(tasksFd, l.data(), l.size(), MSG_NOSIGNAL);
@@ -161,6 +167,7 @@ struct WaylandFrameComposer::State {
     }
 
     void taskLine(const std::string& line);
+    void layout(Display* display, int64_t now, int32_t width, int32_t height);
     void createToplevel(Task* t, const std::string& title);
     void destroyToplevel(Task* t);
     void activate(Task* t);
@@ -377,11 +384,41 @@ void State::activate(Task* t) {
     activateDeadline = nowNs() + 1000000000;
 }
 
-// task list lines: "task ID X Y W H TITLE", "gone ID", "activate ID"
+// the broker's lines (ahl.DesktopTasks): "app ID APPID TITLE", the app of a task's window
 void State::taskLine(const std::string& line) {
-    int32_t id = 0, x = 0, y = 0, w = 0, h = 0, n = 0;
-    if (sscanf(line.c_str(), "task %d %d %d %d %d %n", &id, &x, &y, &w, &h, &n) == 5) {
+    int32_t id = 0, n = 0;
+    char appId[256];
+    if (sscanf(line.c_str(), "app %d %255s %n", &id, appId, &n) == 2) {
         std::unique_lock l(mu);
+        auto it = tasks.find(id);
+        if (it == tasks.end()) return;
+        xdg_toplevel_set_app_id(it->second->toplevel, appId);
+        if (n > 0) xdg_toplevel_set_title(it->second->toplevel, line.c_str() + n);
+        ALOGI("hwc3-wayland: task %d: app %s \"%s\"", id, appId, n > 0 ? line.c_str() + n : "");
+    }
+}
+
+// which task is where: SurfaceFlinger's layers carry their task's id (frameworks-native-0022, Layer::getTaskId); a task is
+// the bounds of its layers' display frames on the display. A task seen the first time gets its toplevel, one without layers
+// in the frames of kGoneAfterNs loses it (loop). Android's top task is the one with the highest layer.
+void State::layout(Display* display, int64_t now, int32_t width, int32_t height) {
+    std::map<int32_t, std::array<int32_t, 5>> seen;   // id -> left, top, right, bottom, z
+    for (Layer* layer : display->getOrderedLayers()) {
+        const int32_t id = layer->getTaskId();
+        if (id <= 0) continue;
+        common::Rect f = layer->getDisplayFrame();   // within the client target: wp_viewport's source must be
+        f.left = std::max(f.left, 0), f.top = std::max(f.top, 0), f.right = std::min(f.right, width), f.bottom = std::min(f.bottom, height);
+        if (f.right <= f.left || f.bottom <= f.top) continue;
+        auto [it, fresh] = seen.try_emplace(id, std::array<int32_t, 5>{f.left, f.top, f.right, f.bottom, layer->getZOrder()});
+        if (fresh) continue;
+        auto& b = it->second;
+        b = {std::min(b[0], f.left), std::min(b[1], f.top), std::max(b[2], f.right), std::max(b[3], f.bottom),
+             std::max(b[4], layer->getZOrder())};
+    }
+    for (auto& [id, t] : tasks)
+        if (seen.count(id) == 0 && t->missingSince == 0) t->missingSince = now;
+    int32_t top = 0, topZ = INT32_MIN;
+    for (auto& [id, b] : seen) {
         auto& t = tasks[id];
         const bool fresh = t == nullptr;
         if (fresh) {
@@ -389,18 +426,20 @@ void State::taskLine(const std::string& line) {
             t->st = this;
             t->id = id;
         }
-        t->x = x, t->y = y, t->w = w, t->h = h;
-        if (fresh) createToplevel(t.get(), line.substr(static_cast<size_t>(n)));
-    } else if (sscanf(line.c_str(), "gone %d", &id) == 1) {
-        std::unique_lock l(mu);
-        auto it = tasks.find(id);
-        if (it == tasks.end()) return;
-        destroyToplevel(it->second.get());
-        tasks.erase(it);
-    } else if (sscanf(line.c_str(), "activate %d", &id) == 1) {
-        std::unique_lock l(mu);
-        auto it = tasks.find(id);
-        if (it != tasks.end() && !it->second->activated) activate(it->second.get());
+        const int32_t x = b[0], y = b[1];
+        if (fresh || x != t->x || y != t->y || b[2] - x != t->w || b[3] - y != t->h)
+            ALOGI("hwc3-wayland: task %d at %d,%d %dx%d", id, x, y, b[2] - x, b[3] - y);
+        t->x = x, t->y = y, t->w = b[2] - x, t->h = b[3] - y, t->z = b[4], t->missingSince = 0;
+        if (fresh) {
+            createToplevel(t.get(), "Android task " + std::to_string(id));
+            tell("task %d", id);
+        }
+        if (b[4] > topZ) topZ = b[4], top = id;
+    }
+    if (top != 0 && top != topTask) {   // Android brought a task to the front: the desktop decides (activation, §9)
+        topTask = top;
+        Task* t = tasks[top].get();
+        if (t->configured && !t->activated) activate(t);
     }
 }
 
@@ -409,10 +448,27 @@ void State::loop() {
     for (;;) {
         if (!running) return;
         const int64_t now = nowNs();
-        if ((tasksFd < 0 || inputFd < 0) && now >= nextConnect) {   // the task list and the EventHub source may start later
-            if (tasksFd < 0 && (tasksFd = connectUnix(tasksPath, SOCK_STREAM)) >= 0) ALOGI("hwc3-wayland: task list %s", tasksPath.c_str());
+        if ((tasksFd < 0 || inputFd < 0) && now >= nextConnect) {   // the broker's desktop tasks and the EventHub source start later
+            if (tasksFd < 0 && (tasksFd = connectUnix(tasksPath, SOCK_STREAM)) >= 0) {
+                ALOGI("hwc3-wayland: the broker's desktop tasks %s", tasksPath.c_str());
+                std::unique_lock l(mu);
+                for (auto& [id, t] : tasks) tell("task %d", id);   // the windows made before: their apps
+            }
             if (inputFd < 0 && (inputFd = connectUnix(inputPath, SOCK_SEQPACKET)) >= 0) ALOGI("hwc3-wayland: EventHub source %s", inputPath.c_str());
             nextConnect = now + 500000000;
+        }
+        {
+            std::unique_lock l(mu);
+            for (auto it = tasks.begin(); it != tasks.end();) {
+                if (it->second->missingSince == 0 || now - it->second->missingSince < kGoneAfterNs) {
+                    ++it;
+                    continue;
+                }
+                destroyToplevel(it->second.get());
+                tell("gone %d", it->first);
+                if (topTask == it->first) topTask = 0;
+                it = tasks.erase(it);
+            }
         }
         if (activateId != 0 && now >= activateDeadline) {   // Wayland is right: what the compositor did is what holds
             std::unique_lock l(mu);
@@ -473,22 +529,26 @@ WaylandFrameComposer::~WaylandFrameComposer() {
 
 HWC3::Error WaylandFrameComposer::init() {
     State& s = *mState;
-    s.dpy = wl_display_connect(nullptr);   // WAYLAND_DISPLAY: the desktop's socket (an absolute path in AHL's sandbox)
+    // WAYLAND_DISPLAY: the desktop's socket (an absolute path in AHL's sandbox). Without a desktop the display works as one
+    // that is not connected: SurfaceFlinger composes, nothing is shown (as the no-op frame composer)
+    s.dpy = wl_display_connect(nullptr);
     if (s.dpy == nullptr) {
-        ALOGE("hwc3-wayland: no Wayland connection (WAYLAND_DISPLAY %s)", getenv("WAYLAND_DISPLAY") ?: "unset");
-        return HWC3::Error::NoResources;
+        ALOGW("hwc3-wayland: no Wayland connection (WAYLAND_DISPLAY %s): no windows", getenv("WAYLAND_DISPLAY") ?: "unset");
+        return HWC3::Error::None;
     }
     wl_registry_add_listener(wl_display_get_registry(s.dpy), &kRegistry, &s);
     wl_display_roundtrip(s.dpy);
     wl_display_roundtrip(s.dpy);
     if (!s.compositor || !s.wm || !s.viewporter || !s.dmabuf) {
-        ALOGE("hwc3-wayland: the compositor lacks wl_compositor, xdg_wm_base, wp_viewporter or linux-dmabuf");
-        return HWC3::Error::NoResources;
+        ALOGE("hwc3-wayland: the compositor lacks wl_compositor, xdg_wm_base, wp_viewporter or linux-dmabuf: no windows");
+        wl_display_disconnect(s.dpy);
+        s.dpy = nullptr;
+        return HWC3::Error::None;
     }
     ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s", s.decorations ? "yes" : "no",
           s.activation ? "yes" : "no", s.seat ? "yes" : "no");
-    s.tasksPath = ::android::base::GetProperty("ro.vendor.hwcomposer.wayland.tasks", "/dev/socket/ahl_tasks");
-    s.inputPath = ::android::base::GetProperty("ro.input.event_hub_socket", "/dev/socket/ahl_input");
+    s.tasksPath = ::android::base::GetProperty("ro.vendor.hwcomposer.wayland.tasks", "/dev/socket/desktop/tasks");
+    s.inputPath = ::android::base::GetProperty("ro.input.event_hub_socket", "/dev/socket/desktop/input");
     if (pipe2(s.wake, O_CLOEXEC | O_NONBLOCK) != 0) return HWC3::Error::NoResources;
     s.thread = std::thread([&s] { s.loop(); });
     return HWC3::Error::None;
@@ -517,7 +577,7 @@ HWC3::Error WaylandFrameComposer::presentDisplay(
     std::unordered_map<int64_t, ::android::base::unique_fd>* /*outLayerFences*/) {
     State& s = *mState;
     buffer_handle_t handle = display->getClientTarget().getBuffer();
-    if (handle == nullptr) return HWC3::Error::None;
+    if (handle == nullptr || s.dpy == nullptr) return HWC3::Error::None;
     // the client target is SurfaceFlinger's composition: the compositor gets it finished (no explicit sync protocol here)
     ::android::base::unique_fd acquire = display->getClientTarget().getFence();
     s.frames++;
@@ -546,6 +606,7 @@ HWC3::Error WaylandFrameComposer::presentDisplay(
         ALOGI("hwc3-wayland: client target buffer %ux%u fourcc %.4s modifier %" PRIx64 " stride %u", ch->width,
               ch->height, reinterpret_cast<const char*>(&ch->format), ch->format_modifier, ch->strides[0]);
     }
+    s.layout(display, nowNs(), static_cast<int32_t>(ch->width), static_cast<int32_t>(ch->height));
     State::Buffer* prev = s.last;
     s.last = b.get();
     uint32_t shown = 0;

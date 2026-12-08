@@ -12,7 +12,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Test app for the broker smoke test: logs its lifecycle and the broker's permission answers; a small window
- *  (label, text field, button) for the windowed test (tests/smoke/gui.sh). */
+ *  (label, text field, button) for the windowed test (tests/smoke/gui.sh), on a background of its own colour (#2a7f62) whose
+ *  pixels a screenshot finds, and its input as the activity receives it (tests/smoke/window.sh). */
 public class Main extends Activity {
     static void log(String s) { System.err.println("HELLO " + s); }
 
@@ -25,6 +26,7 @@ public class Main extends Activity {
         setTitle("Hello AHL");
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
+        l.setBackgroundColor(0xff2a7f62);
         final TextView label = new TextView(this);
         label.setText("Hello from the broker");
         label.setTextSize(24);
@@ -142,6 +144,19 @@ public class Main extends Activity {
     }
 
     @Override protected void onStart() { super.onStart(); log("onStart"); }
+
+    @Override protected void onDestroy() { super.onDestroy(); log("onDestroy task " + getTaskId()); }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() != android.view.MotionEvent.ACTION_MOVE)
+            log("touch " + android.view.MotionEvent.actionToString(e.getActionMasked()) + " at " + (int) e.getX() + "," + (int) e.getY() + " task " + getTaskId());
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        log("key " + (e.getAction() == android.view.KeyEvent.ACTION_DOWN ? "down " : "up ") + android.view.KeyEvent.keyCodeToString(e.getKeyCode()) + " task " + getTaskId());
+        return super.dispatchKeyEvent(e);
+    }
 
     @Override protected void onResume() {
         super.onResume();
