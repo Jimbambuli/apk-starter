@@ -216,6 +216,10 @@ final class SystemServices {
             new NetworkAgents(ctx);
         });
         steps.put("notification", () -> ssm.startService(com.android.server.notification.NotificationManagerService.class));
+        steps.put("search", () -> {
+            if (!ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH))
+                ssm.startService(com.android.server.search.SearchManagerService.Lifecycle.class);
+        });
         steps.put("audio", () -> {
             ssm.startService("com.android.server.audio.AudioService$Lifecycle");
             AppAudio.start(ctx, ams);   // AHL: each app's sound on a bus of the audio HAL of its own (AppAudio)
