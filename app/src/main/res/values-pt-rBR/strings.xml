@@ -5,6 +5,7 @@
     <string name="search">Pesquisar aplicativos</string>
     <string name="install_apk">Instalar APK</string>
     <string name="no_file_picker">Nenhum seletor de arquivos no sistema: não é possível escolher um arquivo APK.</string>
+    <string name="no_system_page">Nenhuma página do sistema para isso: nenhuma atividade do sistema a mostra.</string>
     <string name="sort">Ordenar</string>
     <string name="sort_name">Nome</string>
     <string name="sort_installed">Última instalação</string>

@@ -5,6 +5,7 @@
     <string name="search">アプリを検索</string>
     <string name="install_apk">APK をインストール</string>
     <string name="no_file_picker">システムにファイル選択がありません: APK ファイルを選べません。</string>
+    <string name="no_system_page">このためのシステムのページがありません: 表示するシステムのアクティビティがありません。</string>
     <string name="sort">並べ替え</string>
     <string name="sort_name">名前</string>
     <string name="sort_installed">最終インストール</string>

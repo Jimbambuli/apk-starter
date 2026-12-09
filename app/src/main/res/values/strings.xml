@@ -5,6 +5,7 @@
     <string name="search">Search apps</string>
     <string name="install_apk">Install APK</string>
     <string name="no_file_picker">No file picker in the system: cannot choose an APK file.</string>
+    <string name="no_system_page">No page of the system for this: the system has no activity that shows it.</string>
     <string name="sort">Sort</string>
     <string name="sort_name">Name</string>
     <string name="sort_installed">Last installed</string>
