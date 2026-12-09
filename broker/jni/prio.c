@@ -47,6 +47,10 @@ static void sd_load(void) {
 }
 
 static int32_t min_nice = 1;   /* MinNiceLevel once read (1: not yet) */
+/* rtkit or the portal did not answer the read of MinNiceLevel within the timeout: for this process it is not there, as
+ * without libsystemd (PipeWire's module-rt reads its limits once per context the same way and goes on without them). A
+ * thread that asks would otherwise wait the timeout each time: with a hung portal, every stream of the audio HAL 1 s. */
+static _Atomic int32_t no_answer;
 
 /* Asks rtkit or the portal; 0 and *got if it says yes, else a message in why. */
 static int32_t ask(pid_t pid, pid_t tid, int32_t prio, int32_t *got, const char **who, char *why, size_t n) {
@@ -57,6 +61,7 @@ static int32_t ask(pid_t pid, pid_t tid, int32_t prio, int32_t *got, const char 
     *who = portal ? "Realtime portal" : "rtkit";
     pthread_once(&sd_once, sd_load);
     if (sd.open_system == NULL) { snprintf(why, n, "no libsystemd"); return -1; }
+    if (no_answer) { snprintf(why, n, "did not answer before"); return -1; }
     sd_bus *bus = NULL;
     int32_t r = portal ? sd.open_user(&bus) : sd.open_system(&bus);
     if (r < 0) { snprintf(why, n, "no %s bus: %s", portal ? "session" : "system", strerror(-r)); return -1; }
@@ -64,6 +69,7 @@ static int32_t ask(pid_t pid, pid_t tid, int32_t prio, int32_t *got, const char 
     sd_bus_error err = {NULL, NULL, 0};
     int32_t m = min_nice;
     if (m > 0 && (r = sd.get(bus, dest, path, itf, "MinNiceLevel", &err, 'i', &m)) >= 0) min_nice = m;
+    if (r == -ETIMEDOUT) no_answer = 1;
     if (r >= 0) {
         *got = prio < m ? m : prio;
         sd_bus_message *reply = NULL;
