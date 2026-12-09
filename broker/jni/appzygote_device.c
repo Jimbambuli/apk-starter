@@ -137,9 +137,10 @@ static void isolate(uid_t u) {
     char sock[64];
     snprintf(sock, sizeof(sock), "/dev/socket/isolated/%u", (uint32_t)u);
     // /data/app: the code of its app, the only one the sandbox shows (box.sh appzygote), as SELinux lets every app domain
-    // read and run apk_data_file (app.te); last in the list, left out where the sandbox has none
+    // read and run apk_data_file (app.te); last in the list, left out where the sandbox has none. /metadata/aconfig/maps and boot: the flag
+    // storage, which every domain reads (domain.te: r_dir_file(domain, aconfig_storage_metadata_file); box.sh)
     const char* ro[] = {"/system", "/vendor", "/product", "/apex", "/linkerconfig", "/dev/__properties__", "/proc",
-                        "/sys/devices/system/cpu", "/data/resource-cache", "/data/app"};
+                        "/sys/devices/system/cpu", "/data/resource-cache", "/metadata/aconfig/maps", "/metadata/aconfig/boot", "/data/app"};
     const char* sockets[] = {sock, "/dev/socket/logdw"};
     size_t n = sizeof(ro) / sizeof(ro[0]) - (access("/data/app", F_OK) == 0 ? 0 : 1);
     if (seal_landlock_abi() < 9 || seal_landlock(ro, n, NULL, sockets, 2) != 0) {
