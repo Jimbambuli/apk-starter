@@ -178,15 +178,29 @@ else
 fi > /dev/null 2>&1
 waitfor "hwc3-wayland: -> broker: resize $T1 " 10 $((nr + 1))
 read -r RW RH < <(grep -oE "hwc3-wayland: -> broker: resize $T1 [0-9]+ [0-9]+" $L | tail -1 | awk '{print $6, $7}')
-waitfor "hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH" 10; sleep 1; shot three
+waitfor "hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH" 10
+# hello's task, at its place on the display, now lies partly over gamepad's (the tasks' places on the display are Android's,
+# the windows' places the desktop's): each window shows the layers of its task only. KWin keeps a window's centre when
+# scripting resizes it (hello's left edge left the screen): the user moves it back
+[ $C = kwin ] && drive $P "move:20,20" >> $O/drive.txt 2>&1
+sleep 1; shot three
+read -r X1R Y1R W1R H1R < <(at $T1); read -r X2R Y2R W2R H2R < <(at $T2)
+# a dialog and a popup window of hello (its keys G and P), while the tasks overlap: windows of hello's task, in hello's window
+read -r _ x y w h < <(grep -m1 '^area' $O/areas-three.txt 2>/dev/null); HX=$x; HW=$w
+colour() { python3 -I $B/windowshot.py $O/shot-$1.png $2 > $O/areas-$1.txt 2>&1; }   # the areas of that colour in the screenshot
+if [ -n "$h" ]; then
+  click $((x + w / 2)) $((y + h / 2)) > $O/input-2.txt 2>&1; waitfor "hwc3-wayland: keyboard focus on task $T1\$" 5 $((nf + 1))
+  key 34 >> $O/input-2.txt 2>&1; waitfor "HELLO dialog shown task $T1" 5; sleep 1; shot dialog; colour dialog c2185b
+  key 34 >> $O/input-2.txt 2>&1; waitfor "HELLO dialog dismissed task $T1" 5
+  key 25 >> $O/input-2.txt 2>&1; waitfor "HELLO popup shown task $T1" 5; sleep 1; shot popup; colour popup f9a825
+  key 25 >> $O/input-2.txt 2>&1; waitfor "HELLO popup dismissed task $T1" 5
+fi
 # closed on the desktop (KWin: scripting; Mutter: gamepad activated, its key binding Alt+F4): gamepad's task goes, hello's
 # window stays; then hello's closed too
 nf=$(grep -c "keyboard focus on task $T2\$" $L)
 if [ $C = kwin ]; then drive $E "close:=>hwc3-wayland: -> broker: gone $T2" >> $O/drive.txt 2>&1
 else combo 56 15 > /dev/null 2>&1; waitfor "keyboard focus on task $T2\$" 5 $((nf + 1)) && combo 56 62 > /dev/null 2>&1; fi
 waitfor "hwc3-wayland: -> broker: gone $T2" 10
-# KWin keeps a window's centre when scripting resizes it (hello's left edge left the screen): the user moves it back
-[ $C = kwin ] && drive $P "move:20,20" >> $O/drive.txt 2>&1
 sleep 2; shot four
 NL=$(wc -l < $L)   # the log before the wheel and the drag (the check of the resize above reads only that)
 # the desktop's wheel over hello's window: down one detent, then up one (KWin: fake input's axis 15, Mutter: a discrete step)
@@ -261,6 +275,12 @@ chk "a second app (gamepad): its own task and toplevel, named as the app, while 
 chk "... the screenshot shows hello's pixels beside it, as wide as hello's task" "wide '$W1' $O/areas-two.txt"
 chk "the desktop activates gamepad's window (KWin: a click on it; Mutter: Alt+Tab): it has the keyboard: the key B does not reach hello" "grep -q 'hwc3-wayland: keyboard focus on task $T2' $L && grep -q 'desktop tasks: focus $T2' $O/broker.log && grep -q 'hwc3-wayland: key 48 up' $L && ! grep -q 'HELLO key .* KEYCODE_B' $L"
 chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = $(awk -v s=$SC 'BEGIN {printf "%dx%d", 600 * s, 700 * s}') ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && head -n $NL $L | grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
+within() { awk -v x="$HX" -v w="$HW" '$1 == "area" {n++; if ($2 < x - 8 || $2 + $4 > x + w + 8) bad = 1} END {exit !(n == 1 && !bad)}' $1; }   # one area, within hello's window
+chk "the tasks overlap on the display (hello $X1R,$Y1R ${W1R}x$H1R over gamepad $X2R,$Y2R ${W2R}x$H2R): hello's window shows hello's pixels across its whole width, no other window shows them" "[ -n '$W2R' ] && [ \$(( ${X1R:-0} + ${W1R:-0} )) -gt '${X2R:-99999}' ] && wide '$RW' $O/areas-three.txt && grep -qx 'areas 1' $O/areas-three.txt"
+chk "... the desktop composes: hello's and gamepad's layers are subsurfaces of their windows" "grep -q 'hwc3-wayland: layer [0-9]* of task $T1: a subsurface of its window' $L && grep -q 'hwc3-wayland: layer [0-9]* of task $T2: a subsurface of its window' $L"
+echo "info layers in the client target, by reason: $(grep -oE 'hwc3-wayland: layer [0-9]+ of task [0-9]+: in the client target: .*' $L | sed 's/.*client target: //' | sort | uniq -c | tr -s ' \n' ' '); $(grep -oE 'hwc3-wayland: frames [0-9]+ \([0-9]+ with layers of a task in the client target\)' $L | tail -1 | sed 's/hwc3-wayland: //')" >> $O/summary.txt
+chk "a dialog of hello (its dim layer and its window) is in hello's window, in no other" "grep -q 'HELLO dialog shown task $T1' $L && within $O/areas-dialog.txt"
+chk "a popup window of hello is in hello's window, in no other" "grep -q 'HELLO popup shown task $T1' $L && within $O/areas-popup.txt"
 chk "the desktop's wheel scrolls in hello's window where the pointer is: down (AXIS_VSCROLL < 0), then up" "grep -qE 'HELLO scroll v -[0-9.]+ h 0.0 at [0-9]+,[0-9]+ task $T1' $L && grep -qE 'HELLO scroll v [1-9][0-9.]* h 0.0 at [0-9]+,[0-9]+ task $T1' $L"
 chk "a drag of the window's size: $RN sizes from the desktop, the task at the last ($RS) $RT s after it (at most 1.5 s)" "[ '${RN:-0}' -ge 5 ] && awk -v t='$RT' 'BEGIN {exit !(t != \"never\" && t <= 1.5)}'"
 DPI=$(awk -v s=$SC 'BEGIN {printf "%d", 160 * s + 0.5}'); SCF=$(awk -v s=$SC 'BEGIN {printf "%.3f", s}')
