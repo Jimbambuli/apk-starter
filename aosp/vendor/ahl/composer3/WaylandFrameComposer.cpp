@@ -42,6 +42,7 @@
 #include "viewporter-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #ifndef DMA_BUF_IOCTL_EXPORT_SYNC_FILE   // Linux 6.0 uapi, if the headers are older
@@ -134,14 +135,20 @@ struct WaylandFrameComposer::State {
     wl_pointer* pointer = nullptr;
     wl_keyboard* keyboard = nullptr;
     wp_presentation* presentation = nullptr;
+    zxdg_output_manager_v1* xdgOutputs = nullptr;
     struct Output {
         State* st = nullptr;
         wl_output* wl = nullptr;
         int32_t width = 0, height = 0, scale = 1, mhz = 0;   // its current mode (refresh in mHz, 0: unknown) and scale
+        int32_t logicalWidth = 0, logicalHeight = 0;         // its size in the desktop's logical pixels (xdg-output)
     };
     std::vector<std::unique_ptr<Output>> outputs;   // as the compositor announced them; the first gives the display's size
     int32_t displayWidth = kNoOpWidth, displayHeight = kNoOpHeight;   // the display (findWaylandDisplays)
     int32_t touchWidth = kNoOpWidth, touchHeight = kNoOpHeight;   // the touch screen's axes (EventHubSource)
+    // the desktop's scale of the first output: its mode's pixels per logical pixel (xdg-output, so also a fractional one;
+    // without xdg-output wl_output's integer scale). The display has the mode's pixels; a window shows its part of the
+    // client target at its logical size (wp_viewport), so the compositor shows the buffer's pixels one to one
+    double scale = 1.0;
 
     std::mutex mu;   // buffers, tasks, last; the event thread dispatches without it
     std::condition_variable released;
@@ -159,10 +166,12 @@ struct WaylandFrameComposer::State {
     std::thread thread;
     std::vector<WireEvent> pending;
 
-    // the pointer: tap and drag on the task under it
+    // the pointer: a mouse tool on the touch screen (EventHubSource): it hovers over the task under it, its buttons press
     Task* pointerTask = nullptr;
     double px = 0, py = 0;
-    bool down = false;
+    uint32_t buttons = 0;           // bits of the buttons held (index: code - BTN_MOUSE)
+    int32_t wheel120[2] = {0, 0};   // the wheel's motion of the pointer frame being read, in 1/120 detents (vertical, horizontal)
+    bool wheelValue120 = false;     // the frame had axis_value120 events (wl_seat 8): its axis events are not counted again
     int32_t keyboardTask = 0;   // the task whose window has the keyboard (wl_keyboard.enter)
 
     // an activation asked for (xdg_activation_v1.activate): whether the compositor grants it is known after a while
@@ -192,7 +201,7 @@ struct WaylandFrameComposer::State {
         wl_surface_attach(t->surface, b->wl, 0, 0);
         wp_viewport_set_source(t->viewport, wl_fixed_from_int(t->x), wl_fixed_from_int(t->y), wl_fixed_from_int(t->w),
                                wl_fixed_from_int(t->h));
-        wp_viewport_set_destination(t->viewport, t->w, t->h);
+        wp_viewport_set_destination(t->viewport, logical(t->w), logical(t->h));
         wl_surface_damage_buffer(t->surface, 0, 0, INT32_MAX, INT32_MAX);
         wl_surface_commit(t->surface);
         b->busy = true;
@@ -231,9 +240,10 @@ struct WaylandFrameComposer::State {
             if (t->surface == s) return t.get();
         return nullptr;
     }
-    void touchAt() {   // display pixels to the touch screen's axes (InputReader maps those onto the display)
+    int32_t logical(int32_t pixels) const { return std::max(1, static_cast<int32_t>(std::lround(pixels / scale))); }
+    void touchAt() {   // the pointer's logical position on its window -> display pixels -> the touch screen's axes
         if (pointerTask == nullptr) return;
-        const double x = pointerTask->x + px, y = pointerTask->y + py;
+        const double x = pointerTask->x + px * scale, y = pointerTask->y + py * scale;
         input(kTouch, EV_ABS, ABS_X, static_cast<int32_t>(x * touchWidth / displayWidth));
         input(kTouch, EV_ABS, ABS_Y, static_cast<int32_t>(y * touchHeight / displayHeight));
     }
@@ -283,7 +293,9 @@ void toplevelConfigure(void* data, xdg_toplevel*, int32_t width, int32_t height,
         t->activated = activated;
         t->st->tell("%s %d", activated ? "focus" : "blur", t->id);
     }
-    if (width > 0 && height > 0 && (width != t->w || height != t->h)) t->st->tell("resize %d %d %d", t->id, width, height);
+    // the desktop's size is logical; the task's is in the display's pixels
+    if (width > 0 && height > 0 && (width != t->st->logical(t->w) || height != t->st->logical(t->h)))
+        t->st->tell("resize %d %ld %ld", t->id, std::lround(width * t->st->scale), std::lround(height * t->st->scale));
 }
 void toplevelClose(void* data, xdg_toplevel*) {
     auto* t = static_cast<State::Task*>(data);
@@ -318,46 +330,78 @@ void pointerEnter(void* data, wl_pointer*, uint32_t, wl_surface* s, wl_fixed_t x
     st->pointerTask = st->taskOf(s);
     st->px = wl_fixed_to_double(x);
     st->py = wl_fixed_to_double(y);
+    if (st->pointerTask == nullptr) return;
+    st->touchAt();
+    st->input(kTouch, EV_KEY, BTN_TOOL_MOUSE, 1);   // the mouse is over a window: it hovers there
+    st->sync(kTouch);
 }
 void pointerLeave(void* data, wl_pointer*, uint32_t, wl_surface*) {
     auto* st = static_cast<State*>(data);
-    if (st->down) {   // the drag ends where the pointer left
-        st->down = false;
-        st->input(kTouch, EV_KEY, BTN_TOUCH, 0);
-        st->sync(kTouch);
-    }
+    if (st->pointerTask == nullptr) return;
+    for (uint32_t i = 0; i < 32; i++)   // a drag ends where the pointer left
+        if (st->buttons & (1u << i)) st->input(kTouch, EV_KEY, static_cast<int32_t>(BTN_MOUSE + i), 0);
+    st->buttons = 0;
+    st->input(kTouch, EV_KEY, BTN_TOOL_MOUSE, 0);
+    st->sync(kTouch);
     st->pointerTask = nullptr;
 }
 void pointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y) {
     auto* st = static_cast<State*>(data);
     st->px = wl_fixed_to_double(x);
     st->py = wl_fixed_to_double(y);
-    if (st->down) {
-        st->touchAt();
-        st->sync(kTouch);
-    }
+    if (st->pointerTask == nullptr) return;
+    st->touchAt();
+    st->sync(kTouch);
 }
 void pointerButton(void* data, wl_pointer*, uint32_t serial, uint32_t, uint32_t button, uint32_t state) {
     auto* st = static_cast<State*>(data);
-    if (st->pointerTask == nullptr) return;
+    if (st->pointerTask == nullptr || button < BTN_MOUSE || button >= BTN_MOUSE + 32) return;
     // the user's input on this window: its serial is what an activation it causes carries (xdg_activation_token_v1.set_serial;
     // Mutter takes the last button event's serial, KWin any serial since the last press)
     st->pointerTask->inputSerial = serial;
-    if (button != BTN_LEFT) return;
-    st->down = state == WL_POINTER_BUTTON_STATE_PRESSED;
-    if (st->down) st->touchAt();
-    st->input(kTouch, EV_KEY, BTN_TOUCH, st->down ? 1 : 0);
+    const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    const uint32_t bit = 1u << (button - BTN_MOUSE);
+    st->buttons = pressed ? st->buttons | bit : st->buttons & ~bit;
+    st->touchAt();
+    st->input(kTouch, EV_KEY, static_cast<int32_t>(button), pressed ? 1 : 0);   // the mouse's buttons (CursorButtonAccumulator)
     st->sync(kTouch);
-    ALOGI("hwc3-wayland: pointer %s on task %d at %d,%d", st->down ? "down" : "up", st->pointerTask->id,
-          st->pointerTask->x + static_cast<int32_t>(st->px), st->pointerTask->y + static_cast<int32_t>(st->py));
+    ALOGI("hwc3-wayland: pointer button %u %s on task %d at %d,%d", button, pressed ? "down" : "up", st->pointerTask->id,
+          st->pointerTask->x + static_cast<int32_t>(st->px * st->scale), st->pointerTask->y + static_cast<int32_t>(st->py * st->scale));
 }
-void pointerAxis(void*, wl_pointer*, uint32_t, uint32_t, wl_fixed_t) {}
-void pointerFrame(void*, wl_pointer*) {}
+// the wheel: the axis events of a pointer frame, as one event of the wheel's high resolution axes (1/120 detent, evdev's
+// REL_WHEEL_HI_RES: up is positive, Wayland's vertical axis: down is positive). A wheel's detents come as axis_value120
+// (wl_seat 8); a continuous axis (touchpad, or a compositor without axis_value120) as a distance, 10 logical pixels a detent
+// (libinput's and Weston's convention)
+void pointerAxis(void* data, wl_pointer*, uint32_t, uint32_t axis, wl_fixed_t value) {
+    auto* st = static_cast<State*>(data);
+    if (st->wheelValue120 || axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL) return;
+    st->wheel120[axis] += static_cast<int32_t>(std::lround(wl_fixed_to_double(value) * 12));
+}
+void pointerAxisValue120(void* data, wl_pointer*, uint32_t axis, int32_t value120) {
+    auto* st = static_cast<State*>(data);
+    if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL) return;
+    if (!st->wheelValue120) st->wheel120[0] = st->wheel120[1] = 0;   // the frame's axis events counted it already
+    st->wheelValue120 = true;
+    st->wheel120[axis] += value120;
+}
+void pointerFrame(void* data, wl_pointer*) {
+    auto* st = static_cast<State*>(data);
+    const int32_t v = st->wheel120[0], h = st->wheel120[1];
+    st->wheel120[0] = st->wheel120[1] = 0;
+    st->wheelValue120 = false;
+    if (st->pointerTask == nullptr || (v == 0 && h == 0)) return;
+    if (v != 0) st->input(kTouch, EV_REL, REL_WHEEL_HI_RES, -v);
+    if (h != 0) st->input(kTouch, EV_REL, REL_HWHEEL_HI_RES, h);
+    st->sync(kTouch);
+    ALOGI("hwc3-wayland: wheel %d %d (1/120) on task %d", -v, h, st->pointerTask->id);
+}
 void pointerAxisSource(void*, wl_pointer*, uint32_t) {}
 void pointerAxisStop(void*, wl_pointer*, uint32_t, uint32_t) {}
 void pointerAxisDiscrete(void*, wl_pointer*, uint32_t, int32_t) {}
+void pointerAxisRelativeDirection(void*, wl_pointer*, uint32_t, uint32_t) {}
 const wl_pointer_listener kPointer = {pointerEnter, pointerLeave, pointerMotion, pointerButton, pointerAxis,
-                                      pointerFrame, pointerAxisSource, pointerAxisStop, pointerAxisDiscrete};
+                                      pointerFrame, pointerAxisSource, pointerAxisStop, pointerAxisDiscrete,
+                                      pointerAxisValue120, pointerAxisRelativeDirection};
 
 void keyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) { close(fd); }
 void keyboardEnter(void* data, wl_keyboard*, uint32_t, wl_surface* s, wl_array*) {
@@ -408,6 +452,17 @@ void outputMode(void* data, wl_output*, uint32_t flags, int32_t width, int32_t h
 void outputDone(void*, wl_output*) {}
 void outputScale(void* data, wl_output*, int32_t factor) { static_cast<State::Output*>(data)->scale = std::max(factor, 1); }
 const wl_output_listener kOutput = {outputGeometry, outputMode, outputDone, outputScale};
+
+void xdgOutputPosition(void*, zxdg_output_v1*, int32_t, int32_t) {}
+void xdgOutputLogicalSize(void* data, zxdg_output_v1*, int32_t width, int32_t height) {
+    auto* o = static_cast<State::Output*>(data);
+    o->logicalWidth = width, o->logicalHeight = height;
+}
+void xdgOutputDone(void*, zxdg_output_v1*) {}
+void xdgOutputName(void*, zxdg_output_v1*, const char*) {}
+void xdgOutputDescription(void*, zxdg_output_v1*, const char*) {}
+const zxdg_output_v1_listener kXdgOutput = {xdgOutputPosition, xdgOutputLogicalSize, xdgOutputDone, xdgOutputName,
+                                            xdgOutputDescription};
 
 // ---- presentation: the display's vsyncs on the grid of the output the window is shown on
 
@@ -506,6 +561,8 @@ void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32
     } else if (!strcmp(iface, wp_presentation_interface.name)) {
         st->presentation = static_cast<wp_presentation*>(bind(&wp_presentation_interface, 1));
         wp_presentation_add_listener(st->presentation, &kPresentation, st);
+    } else if (!strcmp(iface, zxdg_output_manager_v1_interface.name)) {
+        st->xdgOutputs = static_cast<zxdg_output_manager_v1*>(bind(&zxdg_output_manager_v1_interface, 2));
     } else if (!strcmp(iface, wl_output_interface.name)) {
         auto o = std::make_unique<State::Output>();
         o->st = st;
@@ -513,7 +570,7 @@ void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32
         wl_output_add_listener(o->wl, &kOutput, o.get());
         st->outputs.push_back(std::move(o));
     } else if (!strcmp(iface, wl_seat_interface.name) && st->seat == nullptr) {
-        st->seat = static_cast<wl_seat*>(bind(&wl_seat_interface, 5));
+        st->seat = static_cast<wl_seat*>(bind(&wl_seat_interface, 8));   // 8: axis_value120
         wl_seat_add_listener(st->seat, &kSeat, st);
     }
 }
@@ -737,6 +794,7 @@ void State::loop() {
         if ((tasksFd < 0 || inputFd < 0) && now >= nextConnect) {   // the broker's desktop tasks and the EventHub source start later
             if (tasksFd < 0 && (tasksFd = connectUnix(tasksPath, SOCK_STREAM)) >= 0) {
                 ALOGI("hwc3-wayland: the broker's desktop tasks %s (they tell every task now)", tasksPath.c_str());
+                tell("scale %ld", std::lround(scale * 120));   // the desktop's scale, in 1/120 (as wp_fractional_scale_v1)
             }
             if (inputFd < 0 && (inputFd = connectUnix(inputPath, SOCK_SEQPACKET)) >= 0) ALOGI("hwc3-wayland: EventHub source %s", inputPath.c_str());
             nextConnect = now + 500000000;
@@ -841,18 +899,25 @@ HWC3::Error WaylandFrameComposer::init() {
         s.dpy = nullptr;
         return HWC3::Error::None;
     }
+    if (s.xdgOutputs != nullptr) {   // the outputs' logical sizes
+        for (auto& o : s.outputs) zxdg_output_v1_add_listener(zxdg_output_manager_v1_get_xdg_output(s.xdgOutputs, o->wl), &kXdgOutput, o.get());
+        wl_display_roundtrip(s.dpy);
+    }
     const State::Output* first = s.outputs.empty() ? nullptr : s.outputs.front().get();
-    if (first != nullptr && first->width > 0 && first->height > 0)
-        s.displayWidth = first->width / first->scale, s.displayHeight = first->height / first->scale;
+    if (first != nullptr && first->width > 0 && first->height > 0) {   // the display has the output's pixels
+        s.displayWidth = first->width, s.displayHeight = first->height;
+        s.scale = first->logicalWidth > 0 ? static_cast<double>(first->width) / first->logicalWidth : first->scale;
+    }
     gOutputWidth = s.displayWidth, gOutputHeight = s.displayHeight;
     gOutputPeriod = first != nullptr ? periodOfMhz(first->mhz) : 0;
     s.touchWidth = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_width", kNoOpWidth);
     s.touchHeight = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_height", kNoOpHeight);
     ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s, presentation %s (clock %u); outputs %zu, the"
-          " first %dx%d scale %d %d mHz: display %dx%d",
+          " first %dx%d scale %d %d mHz, logical %dx%d: display %dx%d, scale %.3f",
           s.decorations ? "yes" : "no", s.activation ? "yes" : "no", s.seat ? "yes" : "no", s.presentation ? "yes" : "no",
           s.presentationClock, s.outputs.size(), first ? first->width : 0, first ? first->height : 0,
-          first ? first->scale : 1, first ? first->mhz : 0, s.displayWidth, s.displayHeight);
+          first ? first->scale : 1, first ? first->mhz : 0, first ? first->logicalWidth : 0, first ? first->logicalHeight : 0,
+          s.displayWidth, s.displayHeight, s.scale);
     s.tasksPath = ::android::base::GetProperty("ro.vendor.hwcomposer.wayland.tasks", "/dev/socket/desktop/tasks");
     s.inputPath = ::android::base::GetProperty("ro.input.event_hub_socket", "/dev/socket/desktop/input");
     if (pipe2(s.wake, O_CLOEXEC | O_NONBLOCK) != 0) return HWC3::Error::NoResources;

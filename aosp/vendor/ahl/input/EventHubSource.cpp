@@ -1,8 +1,10 @@
 // The reader's events from AHL's Wayland bridge instead of /dev/input (AHL draft §9): InputReader with all its mappers and the
 // InputDispatcher stay AOSP's; this is the EventHubInterface below them (InputManager.cpp loads it by ro.input.event_hub_library,
 // patch frameworks-native-0013). The bridge is the desktop's only Wayland client: it connects to a seqpacket socket
-// (ro.input.event_hub_socket) and sends the seat's input as evdev events of two devices, a touch screen (the pointer: pointer
-// becomes tap and drag, §9) and a keyboard (wl_keyboard key codes are evdev codes). Like AOSP's EventHub it also reports the
+// (ro.input.event_hub_socket) and sends the seat's input as evdev events of two devices, a touch screen and a keyboard
+// (wl_keyboard key codes are evdev codes). The desktop's pointer is a mouse tool on the touch screen (BTN_TOOL_MOUSE, as an
+// absolute mouse or a tablet's puck): it hovers where the pointer is, its buttons are the mouse's (BTN_LEFT ...) and press
+// there, its wheel (REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES) scrolls there (patch frameworks-native-0029, §9). Like AOSP's EventHub it also reports the
 // virtual keyboard (VIRTUAL_KEYBOARD_ID, Virtual.kcm) that KeyCharacterMap.load(VIRTUAL_KEYBOARD) and key injection use.
 // Nothing here needs /dev/input, epoll wake ups or CAP_BLOCK_SUSPEND: AOSP's EventHub is never made.
 #include <EventHub.h>
@@ -86,7 +88,9 @@ public:
         if (axis == ABS_Y) return RawAbsoluteAxisInfo{.minValue = 0, .maxValue = mHeight - 1};
         return std::nullopt;
     }
-    bool hasRelativeAxis(RawDeviceId, int) const override { return false; }
+    bool hasRelativeAxis(RawDeviceId id, int axis) const override {   // the pointer's wheel (CursorScrollAccumulator)
+        return id == kTouch && (axis == REL_WHEEL || axis == REL_HWHEEL || axis == REL_WHEEL_HI_RES || axis == REL_HWHEEL_HI_RES);
+    }
     bool hasInputProperty(RawDeviceId id, int property) const override { return id == kTouch && property == INPUT_PROP_DIRECT; }
     bool hasMscEvent(RawDeviceId, int) const override { return false; }
     void setKeyRemapping(RawDeviceId, const std::map<int32_t, int32_t>&) const override {}
@@ -180,8 +184,9 @@ public:
         return true;
     }
     bool hasScanCode(RawDeviceId id, int32_t scanCode) const override {
-        // the touch screen's button: BTN_TOUCH (SingleTouchInputMapper)
-        if (id == kTouch) return scanCode == BTN_TOUCH;
+        // the touch screen's: BTN_TOUCH (SingleTouchInputMapper), the mouse tool and the mouse's buttons (TouchButtonAccumulator,
+        // CursorButtonAccumulator)
+        if (id == kTouch) return scanCode == BTN_TOUCH || scanCode == BTN_TOOL_MOUSE || (scanCode >= BTN_MOUSE && scanCode <= BTN_TASK);
         return id == kKeyboard && scanCode > 0 && scanCode < BTN_MISC;
     }
     bool hasKeyCode(RawDeviceId id, int32_t keyCode) const override {
