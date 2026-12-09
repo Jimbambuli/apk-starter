@@ -2,7 +2,7 @@
 # AHL_TEST_SCALE): the display has the output's pixels, the density is 160 dpi times the scale (ahl.DesktopTasks), clicks,
 # the wheel and the desktop's sizes in logical pixels reach the app at its pixels.
 # bau sources it in its group in the order of `order`; part() runs it under guard (limit: its bound in s, default 300)
-group=1
+group=3
 order=267
 files="appdrive.py mutterseat.py window.sh windowshot.py"
 part() {

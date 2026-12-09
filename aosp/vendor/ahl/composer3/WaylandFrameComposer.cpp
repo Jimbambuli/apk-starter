@@ -913,11 +913,11 @@ HWC3::Error WaylandFrameComposer::init() {
     s.touchWidth = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_width", kNoOpWidth);
     s.touchHeight = ::android::base::GetIntProperty<int32_t>("ro.input.event_hub_height", kNoOpHeight);
     ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s, presentation %s (clock %u); outputs %zu, the"
-          " first %dx%d scale %d %d mHz, logical %dx%d: display %dx%d, scale %.3f",
+          " first %dx%d scale %d %d mHz: display %dx%d, logical %dx%d, scale %.3f",
           s.decorations ? "yes" : "no", s.activation ? "yes" : "no", s.seat ? "yes" : "no", s.presentation ? "yes" : "no",
           s.presentationClock, s.outputs.size(), first ? first->width : 0, first ? first->height : 0,
-          first ? first->scale : 1, first ? first->mhz : 0, first ? first->logicalWidth : 0, first ? first->logicalHeight : 0,
-          s.displayWidth, s.displayHeight, s.scale);
+          first ? first->scale : 1, first ? first->mhz : 0, s.displayWidth, s.displayHeight, first ? first->logicalWidth : 0,
+          first ? first->logicalHeight : 0, s.scale);
     s.tasksPath = ::android::base::GetProperty("ro.vendor.hwcomposer.wayland.tasks", "/dev/socket/desktop/tasks");
     s.inputPath = ::android::base::GetProperty("ro.input.event_hub_socket", "/dev/socket/desktop/input");
     if (pipe2(s.wake, O_CLOEXEC | O_NONBLOCK) != 0) return HWC3::Error::NoResources;

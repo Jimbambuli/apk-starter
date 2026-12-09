@@ -81,7 +81,7 @@ waitfor() { for i in $(seq $(( $2 * 10 ))); do [ $(grep -cE "$1" $L) -ge ${3:-1}
 task() { grep -oE "hwc3-wayland: task [0-9]+: app $1 " $L | head -1 | awk '{print $3}' | tr -d :; }   # the task of PACKAGE's window
 drive() { local p=$1; shift; python3 -I $B/appdrive.py $O $L $O $T/own/bin/fakein $p "$@"; }   # KWin script steps on PACKAGE's windows
 F=$T/own/bin/fakein   # the desktop's seat: KWin's fake input
-wide() { awk -v w=$1 '$1 == "area" && $4 > w - 16 && $4 <= w {f = 1} END {exit !f}' $2; }   # an area about W wide (whole 8x8 cells)
+wide() { awk -v w=$1 '$1 == "area" && $4 > w - 16 && $4 <= w + 8 {f = 1} END {exit !f}' $2; }   # an area about W wide (8x8 cells, a cell counts when most of it has the colour)
 if [ $C = mutter ]; then   # the seat: a remote desktop session of Mutter with a screen cast of its monitor (as KWin's fake input
   # and screenshot), over a PipeWire of the session; WirePlumber links the cast's stream and leaves the computer's devices alone
   mkdir -p $XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d
@@ -177,8 +177,15 @@ fi > /dev/null 2>&1
 waitfor "hwc3-wayland: -> broker: resize $T1 " 10 $((nr + 1))
 read -r RW RH < <(grep -oE "hwc3-wayland: -> broker: resize $T1 [0-9]+ [0-9]+" $L | tail -1 | awk '{print $6, $7}')
 waitfor "hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH" 10; sleep 1; shot three
+# closed on the desktop (KWin: scripting; Mutter: gamepad activated, its key binding Alt+F4): gamepad's task goes, hello's
+# window stays; then hello's closed too
+nf=$(grep -c "keyboard focus on task $T2\$" $L)
+if [ $C = kwin ]; then drive $E "close:=>hwc3-wayland: -> broker: gone $T2" >> $O/drive.txt 2>&1
+else combo 56 15 > /dev/null 2>&1; waitfor "keyboard focus on task $T2\$" 5 $((nf + 1)) && combo 56 62 > /dev/null 2>&1; fi
+waitfor "hwc3-wayland: -> broker: gone $T2" 10; sleep 2; shot four
+NL=$(wc -l < $L)   # the log before the wheel and the drag (the check of the resize above reads only that)
 # the desktop's wheel over hello's window: down one detent, then up one (KWin: fake input's axis 15, Mutter: a discrete step)
-read -r _ x y w h < <(grep -m1 '^area' $O/areas-three.txt 2>/dev/null)
+read -r _ x y w h < <(grep -m1 '^area' $O/areas-four.txt 2>/dev/null)
 if [ -n "$h" ]; then
   if [ $C = kwin ]; then $F abs $(lg $((x + w / 2))) $(lg $((y + h / 2))) sleep 200 axis 15 sleep 300 axis -15 sleep 300
   else seat "abs $((x + w / 2)) $((y + h / 2))" "sleep 200" "axis 1" "sleep 300" "axis -1" "sleep 300"; fi
@@ -204,12 +211,6 @@ at = next((l for l in ls[last:] if re.search(r"hwc3-wayland: task %s at \d+,\d+ 
 print("sizes %d last %sx%s after %s s" % (len(asked), w, h, "%.2f" % (t(at) - t(ls[last])) if at else "never"))
 PY
 read -r _ RN _ RS _ RT _ < $O/resize-drag.txt
-# closed on the desktop (KWin: scripting; Mutter: gamepad activated, its key binding Alt+F4): gamepad's task goes, hello's
-# window stays; then hello's closed too
-nf=$(grep -c "keyboard focus on task $T2\$" $L)
-if [ $C = kwin ]; then drive $E "close:=>hwc3-wayland: -> broker: gone $T2" >> $O/drive.txt 2>&1
-else combo 56 15 > /dev/null 2>&1; waitfor "keyboard focus on task $T2\$" 5 $((nf + 1)) && combo 56 62 > /dev/null 2>&1; fi
-waitfor "hwc3-wayland: -> broker: gone $T2" 10; sleep 2; shot four
 nf=$(grep -c "keyboard focus on task $T1\$" $L)
 if [ $C = kwin ]; then drive $P "close:=>HELLO onDestroy task $T1" >> $O/drive.txt 2>&1
 else waitfor "keyboard focus on task $T1\$" 5 $((nf + 1)) || waitfor "keyboard focus on task $T1\$" 1; combo 56 62 > /dev/null 2>&1; fi
@@ -254,11 +255,11 @@ chk "a key of the desktop's keyboard arrives in hello's activity" "grep -q 'HELL
 chk "a second app (gamepad): its own task and toplevel, named as the app, while hello's window stays" "[ -n '$T2' ] && [ '$T1' != '$T2' ] && grep -q 'hwc3-wayland: task $T2: xdg_toplevel \"Gamepad\" app id $E ' $L && ! sed -n '/broker: shown $T2/,/broker: close $T2/p' $L | grep -q 'broker: gone $T1'"
 chk "... the screenshot shows hello's pixels beside it, as wide as hello's task" "wide '$W1' $O/areas-two.txt"
 chk "the desktop activates gamepad's window (KWin: a click on it; Mutter: Alt+Tab): it has the keyboard: the key B does not reach hello" "grep -q 'hwc3-wayland: keyboard focus on task $T2' $L && grep -q 'desktop tasks: focus $T2' $O/broker.log && grep -q 'hwc3-wayland: key 48 up' $L && ! grep -q 'HELLO key .* KEYCODE_B' $L"
-chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = 600x700 ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' $L | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
+chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = 600x700 ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && head -n $NL $L | grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
 chk "the desktop's wheel scrolls in hello's window where the pointer is: down (AXIS_VSCROLL < 0), then up" "grep -qE 'HELLO scroll v -[0-9.]+ h 0.0 at [0-9]+,[0-9]+ task $T1' $L && grep -qE 'HELLO scroll v [1-9][0-9.]* h 0.0 at [0-9]+,[0-9]+ task $T1' $L"
 chk "a drag of the window's size: $RN sizes from the desktop, the task at the last ($RS) $RT s after it (at most 1.5 s)" "[ '${RN:-0}' -ge 5 ] && awk -v t='$RT' 'BEGIN {exit !(t != \"never\" && t <= 1.5)}'"
 DPI=$(awk -v s=$SC 'BEGIN {printf "%d", 160 * s + 0.5}'); SCF=$(awk -v s=$SC 'BEGIN {printf "%.3f", s}')
-chk "the desktop's scale $SCF: the display has the output's pixels, the density is $DPI dpi (160 per logical pixel)" "grep -qE 'hwc3-wayland: connected; .*: display [0-9]+x[0-9]+, scale $SCF' $L && grep -qE 'desktop tasks: the desktop.s scale .*: density $DPI dpi' $O/broker.log && grep -q 'HELLO density $DPI task $T1' $L"
+chk "the desktop's scale $SCF: the display has the output's pixels, the density is $DPI dpi (160 per logical pixel)" "grep -qE 'hwc3-wayland: connected; .*: display [0-9]+x[0-9]+, logical [0-9]+x[0-9]+, scale $SCF' $L && grep -qE 'desktop tasks: the desktop.s scale .*: density $DPI dpi' $O/broker.log && grep -q 'HELLO density $DPI task $T1' $L"
 chk "closing gamepad's window removes its task; hello's window stays and shows hello" "grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $T2' $L && ! sed -n '/broker: gone $T2/,/broker: close $T1/p' $L | grep -q 'broker: gone $T1' && wide '$RW' $O/areas-four.txt"
 chk "closing hello's window removes its task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' $L"
 :
