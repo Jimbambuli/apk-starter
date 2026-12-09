@@ -41,7 +41,8 @@ import java.nio.charset.StandardCharsets;
  * dp is a logical pixel of the desktop, through WindowManager's forced density (the user's display size, as Settings sets it).
  * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "close ID", "focus ID", "blur ID", "refused ID ACTIVE",
  * "resize ID W H" (display pixels), "scale S" (others are only reported: "gone", "shown", "decoration"); out "kept ID" (a resize
- * left the task's size as it was: the bridge answers the desktop's configure with the window as it is), "app ID APPID TITLE" (again when
+ * left the task's size as it was: the bridge answers the desktop's configure with the window as it is), "pointer ID touch|mouse"
+ * (after "app": the pointer over its window is a finger, the app's setting "mouse", or the mouse), "app ID APPID TITLE" (again when
  * the title changes), "home ID", "removed ID", "activate ID TOKEN" (started from the launcher with TOKEN), "launched ID BY"
  * (started by the app of task BY, the desktop's active one).
  */
@@ -202,6 +203,9 @@ final class DesktopTasks {
         if (line.equals(told.put(i.taskId, line)) && !fresh) return;
         D.log("desktop tasks: told " + line + " at uptime " + android.os.SystemClock.uptimeMillis() + " ms");
         send(line);
+        ComponentName base = i.baseActivity != null ? i.baseActivity : i.topActivity;
+        if (line.startsWith("app ") && base != null)   // the starter's setting "mouse as touch": the left button is a finger
+            send("pointer " + i.taskId + ("1".equals(AppConfig.get(base.getPackageName(), "mouse")) ? " touch" : " mouse"));
     }
 
     /**

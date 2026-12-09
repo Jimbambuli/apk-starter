@@ -178,6 +178,10 @@ struct WaylandFrameComposer::State {
     uint32_t buttons = 0;           // bits of the buttons held (index: code - BTN_MOUSE)
     int32_t wheel120[2] = {0, 0};   // the wheel's motion of the pointer frame being read, in 1/120 detents (vertical, horizontal)
     bool wheelValue120 = false;     // the frame had axis_value120 events (wl_seat 8): its axis events are not counted again
+    // tasks whose app takes the pointer as a finger (the starter's setting "mouse as touch", DesktopTasks "pointer ID touch"):
+    // its left button touches, no hover, no other button, no wheel (the loop's thread, as the pointer's events)
+    std::set<int32_t> fingers;
+    bool finger() const { return pointerTask != nullptr && fingers.count(pointerTask->id) != 0; }
     int32_t keyboardTask = 0;   // the task whose window has the keyboard (wl_keyboard.enter)
 
     // an activation asked for (xdg_activation_v1.activate): whether the compositor grants it is known after a while
@@ -355,7 +359,7 @@ void pointerEnter(void* data, wl_pointer*, uint32_t, wl_surface* s, wl_fixed_t x
     st->pointerTask = st->taskOf(s);
     st->px = wl_fixed_to_double(x);
     st->py = wl_fixed_to_double(y);
-    if (st->pointerTask == nullptr) return;
+    if (st->pointerTask == nullptr || st->finger()) return;
     st->touchAt();
     st->input(kTouch, EV_KEY, BTN_TOOL_MOUSE, 1);   // the mouse is over a window: it hovers there
     st->sync(kTouch);
@@ -363,10 +367,14 @@ void pointerEnter(void* data, wl_pointer*, uint32_t, wl_surface* s, wl_fixed_t x
 void pointerLeave(void* data, wl_pointer*, uint32_t, wl_surface*) {
     auto* st = static_cast<State*>(data);
     if (st->pointerTask == nullptr) return;
-    for (uint32_t i = 0; i < 32; i++)   // a drag ends where the pointer left
-        if (st->buttons & (1u << i)) st->input(kTouch, EV_KEY, static_cast<int32_t>(BTN_MOUSE + i), 0);
+    if (st->finger()) {   // a touch ends where the pointer left
+        if (st->buttons) st->input(kTouch, EV_KEY, BTN_TOUCH, 0);
+    } else {   // a drag ends where the pointer left
+        for (uint32_t i = 0; i < 32; i++)
+            if (st->buttons & (1u << i)) st->input(kTouch, EV_KEY, static_cast<int32_t>(BTN_MOUSE + i), 0);
+        st->input(kTouch, EV_KEY, BTN_TOOL_MOUSE, 0);
+    }
     st->buttons = 0;
-    st->input(kTouch, EV_KEY, BTN_TOOL_MOUSE, 0);
     st->sync(kTouch);
     st->pointerTask = nullptr;
 }
@@ -374,7 +382,7 @@ void pointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y
     auto* st = static_cast<State*>(data);
     st->px = wl_fixed_to_double(x);
     st->py = wl_fixed_to_double(y);
-    if (st->pointerTask == nullptr) return;
+    if (st->pointerTask == nullptr || (st->finger() && st->buttons == 0)) return;
     st->touchAt();
     st->sync(kTouch);
 }
@@ -385,6 +393,15 @@ void pointerButton(void* data, wl_pointer*, uint32_t serial, uint32_t, uint32_t 
     // Mutter takes the last button event's serial, KWin any serial since the last press)
     st->pointerTask->inputSerial = serial;
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (st->finger()) {   // the left button is a finger
+        if (button != BTN_LEFT) return;
+        st->buttons = pressed ? 1 : 0;
+        if (pressed) st->touchAt();
+        st->input(kTouch, EV_KEY, BTN_TOUCH, pressed ? 1 : 0);
+        st->sync(kTouch);
+        ALOGI("hwc3-wayland: pointer touch %s on task %d", pressed ? "down" : "up", st->pointerTask->id);
+        return;
+    }
     const uint32_t bit = 1u << (button - BTN_MOUSE);
     st->buttons = pressed ? st->buttons | bit : st->buttons & ~bit;
     st->touchAt();
@@ -414,7 +431,7 @@ void pointerFrame(void* data, wl_pointer*) {
     const int32_t v = st->wheel120[0], h = st->wheel120[1];
     st->wheel120[0] = st->wheel120[1] = 0;
     st->wheelValue120 = false;
-    if (st->pointerTask == nullptr || (v == 0 && h == 0)) return;
+    if (st->pointerTask == nullptr || st->finger() || (v == 0 && h == 0)) return;
     if (v != 0) st->input(kTouch, EV_REL, REL_WHEEL_HI_RES, -v);
     if (h != 0) st->input(kTouch, EV_REL, REL_HWHEEL_HI_RES, h);
     st->sync(kTouch);
@@ -697,7 +714,8 @@ void State::refuse(int32_t id) {
 // waiting for a frame without its layers); "activate ID TOKEN", an activity was started into the task from the desktop's
 // launcher with this token; "launched ID BY", an activity was started into the task by the app of task BY, the task the
 // desktop had active (xdg-activation-v1, activateWith); "kept ID", the broker left the task's size as it was after the desktop's
-// "resize" (the open configure is acknowledged now)
+// "resize" (the open configure is acknowledged now); "pointer ID touch|mouse", the pointer over the task's window is a finger
+// (the app's setting "mouse as touch") or the mouse
 void State::taskLine(const std::string& line) {
     int32_t id = 0, n = 0;
     char appId[256];
@@ -705,6 +723,7 @@ void State::taskLine(const std::string& line) {
         std::unique_lock l(mu);
         told.erase(id);
         asked.erase(id);
+        fingers.erase(id);
         auto it = tasks.find(id);
         if (!removed.insert(id).second && it == tasks.end()) return;   // told twice (the desktop's close, onTaskRemoved)
         if (it == tasks.end()) {
@@ -719,6 +738,11 @@ void State::taskLine(const std::string& line) {
         }
         if (topTask == id) topTask = 0;
         tasks.erase(it);
+        return;
+    }
+    char how[16];
+    if (sscanf(line.c_str(), "pointer %d %15s", &id, how) == 2) {   // the app's pointer: "touch" (a finger) or "mouse"
+        if (!strcmp(how, "touch")) fingers.insert(id); else fingers.erase(id);
         return;
     }
     if (sscanf(line.c_str(), "kept %d", &id) == 1) {   // the broker left the task's size as it was: the configure's answer
