@@ -18,6 +18,12 @@ native audioserver     AudioService (step audio) talks to AudioFlinger and Audio
 native mediaextractor  an app's MediaExtractor reads a file in it (media.extractor; MediaExtractorFactory: remote by default)
 native media           mediaserver: media.player (MediaCodecList.getInstance waits for it: the codec list), media.resource_manager
 native media.swcodec   AOSP's software codecs as the Codec2 store IComponentStore/software (APEX com.android.media.swcodec)
+native gpu             gpuservice (frameworks/native/services/gpuservice, init class core): the service "gpu" every app's GraphicsEnv
+#                       asks at its start (GPU statistics, the updatable driver's state, vkjson); its memory and work accounting wait
+#                       for the BPF programs that are not loaded here (bpf.progs_loaded, named exception draft 7.2 §7 c) and stay off
+native cameraserver    cameraserver (init class main): the service "media.camera" of an app's CameraManager; with no camera provider
+#                       HAL declared it has 0 cameras, as a device without a camera (connecting a camera of the desktop is a
+#                       round of its own: the camera portal)
 native dnsresolver     ConnectivityService's constructor takes IDnsResolver (ConnectivityService.java getDnsResolver, requireNonNull):
 #                       the DnsResolver module unchanged in ahl_resolv (netd's part, data/ahl_resolv.rc), which also serves
 #                       bionic's resolver at /dev/socket/dnsproxyd; its uid check (the tethering APEX's dns_helper) without
@@ -47,18 +53,23 @@ step battery            startCoreServices :1467 BatteryService (health HAL)
 step usage              startCoreServices :1472-1474 UsageStatsService
 step webview            startCoreServices :1478-1481 WebViewUpdateService (FEATURE_WEBVIEW); its preparation at "ready" (:3360-3372, :3471)
 step tombstones         startCoreServices :1505-1506 NativeTombstoneManagerService (ActivityManager.getHistoricalProcessExitReasons: WorkManager)
+step gpu                :1515-1517 GpuService (the updatable graphics driver's settings; the native service "gpu" is gpuservice above)
 step keyattestation     :1596-1598 KeyAttestationApplicationIdProviderService (keystore2 asks it for the application id of a key
 #                       with an attestation challenge, add_required_parameters: get_aaid)
 step telephonyregistry  :1625-1627 TelephonyRegistry
 step accounts           :1636-1638 AccountManagerService
 step content            startOtherServices ContentService
 step providers          startOtherServices installSystemProviders (SettingsProvider)
+step settingsupgrade    AHL: the product's upgrade steps of the settings (SettingsProvider's way, which upgrades when the provider
+#                       is installed): ahl.SettingsUpgrade; before the services that read settings when they start (AudioService)
 step dropbox            startCoreServices DropBoxManagerService (after providers: its settings)
 step ecm                :1659-1663 EnhancedConfirmationService (service-permission.jar; PermissionController's dialog asks it)
 step role               :1671-1678 RoleServicePlatformHelper, RoleService, SupervisionService
 step alarm              :1704 AlarmManagerService
 step input              :1709 InputManagerService
 step devicestate        :1713 DeviceStateManagerService
+step cameraproxy        :1716-1720 CameraServiceProxy (not with config.disable_cameraservice): media.camera.proxy, which cameraserver
+#                       reports to (the device's state, the cameras' use)
 step wms                :1724-1764 WindowManagerService, input start, windowManagerAndInputReady; AHL: the desktop's close and focus of a
 #                       task's window from the Wayland bridge (ahl.DesktopTasks, as WMShell's caption on a device)
 step pinner             :1787-1789 PinnerService (WebViewUpdateService pins the provider through it: SystemImpl.pinWebviewIfRequired)
@@ -68,13 +79,18 @@ step displayready       startOtherServices MakeDisplayReady
 step storage            :1912 StorageManagerService
 step storagestats       :1922 StorageStatsService
 step uimode             :1933 UiModeManagerService
+step locale             :1936-1942 LocaleManagerService (an app's LocaleManager: its own languages; Settings' page of an app)
 step hibernation        :1963 AppHibernationService
 step artmanager         :1967 DexOptHelper.initializeArtManagerLocal
 step locksettings       :1999 LockSettingsService
 step devicepolicy       startOtherServices DevicePolicyManagerService
+step statusbar          :2048-2057 StatusBarManagerService: the system's side of the status bar; with no SystemUI no bar registers
+#                       with it (its calls to the bar do nothing); BiometricService's context needs it (BiometricContextProvider)
 step deviceidle         :2032 DeviceIdleController
 step netmanagement      :2155-2158 NetworkManagementService
 step fonts              :2164-2165 FontManagerService: the system font map an app gets at bindApplication (AMS attachApplicationLocked)
+step textservices       :2168-2172 TextServicesManagerService (not on a watch without the text service): an app's spell checker
+#                       (TextServicesManager: every EditText with spell checking asks it)
 step netpolicy          :2192-2196 NetworkPolicyManagerService
 step connectivity       :2263-2269 ConnectivityService (service-connectivity.jar, libservice-connectivity with
 #                       packages-modules-Connectivity-0001), its 8 BPF maps in memory (ahl.BpfMapsInMemory), bindConnectivityManager
@@ -82,27 +98,44 @@ step network            the network_stack counterpart (named exception, draft 7.
 #                       NetworkManager's result; SystemServer starts NetworkStackClient at :3483-3490) and NetworkManager's
 #                       networks as NetworkAgents (ahl.NetworkAgents, the desktop side over the desktop bridge)
 step notification       :2342 NotificationManagerService
+step location           :2361-2363 LocationManagerService (LocationManager: PermissionController asks it which packages are location
+#                       providers); AOSP's FusedLocation as its fused provider, no GNSS HAL and no network provider: no location, as a device
+#                       without them
+#                       (the desktop's location through the location portal (GeoClue) as a provider is a round of its own)
+step search             :2408-2416 SearchManagerService (not on a watch; SearchManager: an app's getSystemService(SEARCH_SERVICE))
 step audio              :2440-2442 AudioService (the app buses of AHL's audio HAL with it: ahl.AppAudio)
 step jobscheduler       :2548 JobSchedulerService
 step trust              :2555-2556 TrustManagerService (KeyguardManager: MediaProjectionManagerService's stop controller listens to it)
 step mediasession       startOtherServices MediaSessionService
 step mediarouter        :2744-2751 MediaRouterService (MediaProjectionManagerService's constructor registers with it), its systemRunning at "ready" (:3538-3542)
+step biometric          :2754-2787 BiometricService and AuthService (BiometricManager, BiometricPrompt, KeyguardManager's checks);
+#                       FaceService, IrisService and FingerprintService only with their feature: none without the sensor, as on a
+#                       device without one (a fingerprint reader of the desktop through fprintd is a round of its own)
+step authenticationpolicy :2789-2803 SecureLockDeviceService (flag secure_lockdown, on in bp4a), AuthenticationPolicyService (not on a
+#                       watch, TV or car)
 step shortcut           :2837-2842 ShortcutService, LauncherAppsService (an app's shortcuts; the default launcher confirms a pin request)
+step crossprofileapps   :2845-2847 CrossProfileAppsService (an app's CrossProfileApps; Settings' page of an app asks it)
 step mediaprojection    :2865-2866 MediaProjectionManagerService (an app's screen capture; the consent dialog is SystemUI's
 #                       config_mediaProjectionPermissionDialogComponent, not in the device world)
 step colordisplay       startOtherServices ColorDisplayService
 step grammatical        startOtherServices GrammaticalInflectionService
+step slice              :2935-2939 SliceManagerService (not with FEATURE_SLICES_DISABLED; an app's SliceManager, Settings' slices)
 step stats              :2950 StatsCompanion (service-statsd.jar)
 step autofill           :3049-3053 AutofillManagerService (FEATURE_AUTOFILL: the product's android.software.autofill.xml)
 step credential         :3055-3065 CredentialManagerService (FEATURE_CREDENTIALS: the product's android.software.credentials.xml)
+step clipboard          :3077-3079 ClipboardService (after autofill and content capture; an app's ClipboardManager: copy and paste
+#                       between the apps of the world; the desktop's clipboard (wl_data_device) is not connected)
 step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.jar)
+step devicelock         :3304-3309 DeviceLockService (service-devicelock.jar; FEATURE_DEVICE_LOCK, which the APEX com.android.devicelock
+#                       declares: its controller app, DeviceLockController, asks it at BOOT_COMPLETED)
 step sensitivecontent   :3311-3316 SensitiveContentProtectionManagerService (a window with sensitive content during a screen capture)
 step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, SafetyCenterService after phase 520
 #                       (:3278-3280; AccessibilityManagerService asks it at phase 600), systemReady of the services
-step settingsupgrade    AHL: the product's upgrade steps of the settings of a world set up before (SettingsProvider's way): ahl.SettingsUpgrade
 step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
 step desktopidle        AHL: Android's display follows the desktop session (logind IdleHint/LockedHint/PrepareForSleep, org.freedesktop.ScreenSaver)
 #                       and keeps it awake while Android keeps its display on (portal Inhibit, org.freedesktop.ScreenSaver.Inhibit): ahl.DesktopIdle
+step sessionend         AHL: the world ends with the desktop session (logind PrepareForShutdown under a delay inhibitor, the end of the
+#                       session's Flatpak portal): AOSP's shutdown, no sandbox starts after it: ahl.SessionEnd
 #
 # Stand-ins (named gaps, draft 7.2 §4): NAME DESCRIPTOR zero:METHODS, then why. The methods of zero: (comma-separated, * for
 # all) are answered without an exception and with zero values, every other one with EX_UNSUPPORTED_OPERATION (draft 7.2 §4:

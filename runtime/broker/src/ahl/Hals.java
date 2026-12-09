@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Hals {
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
     private static final Map<String, Integer> AID = Map.of("system", 1000, "media", 1013, "keystore", 1017, "mediaex", 1040, "audioserver", 1041,
-            "mediacodec", 1046, "artd", 1082, "nobody", 9999);
+            "mediacodec", 1046, "cameraserver", 1047, "gpu_service", 1072, "artd", 1082, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;
@@ -232,6 +232,8 @@ final class Hals {
     }
 
     private static void launch(Rc s) throws java.io.IOException {
+        // init starts no service while it shuts down (its main loop skips HandleProcessActions)
+        if (!SessionEnd.mayStart()) throw new java.io.IOException("the session ends: no sandbox for " + s.name);
         // in the device world in its /dev/socket, as init's sockets: a path under the data directory can pass the 108 bytes of
         // sockaddr_un (libbinder aborts)
         String sock = "/dev/socket/hal-" + s.name + ".sock";

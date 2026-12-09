@@ -60,6 +60,13 @@ public class Main extends Activity {
                         | android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
             }
         }, new android.content.IntentFilter("io.github.jimbambuli.ahl.hello.START_HIDDEN"), RECEIVER_EXPORTED);
+        // a crash of the app with its window shown (window.sh): the system's crash dialog (AppErrorDialog), a window of no task
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, android.content.Intent in) {
+                log("crash asked task " + getTaskId());
+                throw new IllegalStateException("HELLO crash asked by the test");
+            }
+        }, new android.content.IntentFilter("io.github.jimbambuli.ahl.hello.CRASH"), RECEIVER_EXPORTED);
         // the window's bounds on the display whenever its size changes (a desktop's resize: no relaunch below the app's size buckets)
         getWindow().getDecorView().addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)
@@ -166,6 +173,13 @@ public class Main extends Activity {
         return super.dispatchTouchEvent(e);
     }
 
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {   // the desktop's wheel (window.sh)
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_SCROLL)
+            log("scroll v " + e.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL) + " h " + e.getAxisValue(android.view.MotionEvent.AXIS_HSCROLL)
+                    + " at " + (int) e.getX() + "," + (int) e.getY() + " task " + getTaskId());
+        return super.dispatchGenericMotionEvent(e);
+    }
+
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
         log("key " + (e.getAction() == android.view.KeyEvent.ACTION_DOWN ? "down " : "up ") + android.view.KeyEvent.keyCodeToString(e.getKeyCode()) + " task " + getTaskId());
         // the user's key L starts another app (window.sh: a start by the app of the active window, from the user's input)
@@ -175,11 +189,48 @@ public class Main extends Activity {
                     .setClassName("io.github.jimbambuli.ahl.st", "io.github.jimbambuli.ahl.st.Main")
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
         }
+        // G: a dialog, P: a popup window, each of a colour of its own; the same key again takes it away (window.sh: windows of
+        // the task other than the activity's are in the task's window on the desktop)
+        if (e.getAction() == android.view.KeyEvent.ACTION_UP && e.getKeyCode() == android.view.KeyEvent.KEYCODE_G) dialog();
+        if (e.getAction() == android.view.KeyEvent.ACTION_UP && e.getKeyCode() == android.view.KeyEvent.KEYCODE_P) {
+            if (popup == null) {
+                popup = new android.widget.PopupWindow(coloured(0xfff9a825), 200, 120);
+                popup.showAtLocation(getWindow().getDecorView(), android.view.Gravity.TOP | android.view.Gravity.LEFT, 40, 40);
+                log("popup shown task " + getTaskId());
+            } else {
+                popup.dismiss();
+                popup = null;
+                log("popup dismissed task " + getTaskId());
+            }
+        }
         return super.dispatchKeyEvent(e);
+    }
+
+    private android.widget.PopupWindow popup;
+
+    private android.view.View coloured(int colour) {
+        android.view.View v = new android.view.View(this);
+        v.setBackgroundColor(colour);
+        return v;
+    }
+
+    private void dialog() {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        d.setContentView(coloured(0xffc2185b), new android.view.ViewGroup.LayoutParams(240, 160));
+        d.setOnKeyListener((dialog, code, event) -> {   // the dialog has the keys while it is shown
+            if (event.getAction() != android.view.KeyEvent.ACTION_UP || code != android.view.KeyEvent.KEYCODE_G) return false;
+            dialog.dismiss();
+            log("dialog dismissed task " + getTaskId());
+            return true;
+        });
+        d.show();
+        log("dialog shown task " + getTaskId());
     }
 
     @Override protected void onResume() {
         super.onResume();
+        log("density " + getResources().getDisplayMetrics().densityDpi + " task " + getTaskId());
         for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET",
                 "android.permission.FAKE_PACKAGE_SIGNATURE"})
             log("checkSelfPermission(" + p + ") = " + (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));

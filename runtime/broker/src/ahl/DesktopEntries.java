@@ -21,11 +21,12 @@ import java.util.Locale;
  * written. The entry starts the app with the command line (AHL_CLI, else apk-starter on PATH): "start PACKAGE".
  * StartupWMClass is the xdg_toplevel app_id of the app's windows (the package, in a Flatpak PREFIX + package), so the desktop groups the windows with it.
  * MimeType: the link schemes its activities take (VIEW + BROWSABLE, exported); the link comes with %u. In a Flatpak
- * (AHL_DESKTOP_DATA=portal) the DynamicLauncher portal asks the user and writes the entry. The user can have none (AppConfig "menu").
+ * (AHL_DESKTOP_DATA=portal) the DynamicLauncher portal asks the user and writes the entry. The user can have none (AppConfig "menu";
+ * the portal's dialog cancelled is the same). An entry that did not come at the installation is offered again at the next start (missing).
  * Name follows the desktop's language (desktopLocale): Name from the app's default resources, Name[ll] from the first desktop language's.
  */
 final class DesktopEntries {
-    static final String PREFIX = "io.github.Jimbambuli.ApkStarter.";
+    static final String PRODUCT = "io.github.Jimbambuli.ApkStarter", PREFIX = PRODUCT + ".";
 
     static final boolean PORTAL = "portal".equals(System.getenv("AHL_DESKTOP_DATA"));
     static final String ITF = "org.freedesktop.portal.DynamicLauncher";
@@ -151,6 +152,17 @@ final class DesktopEntries {
         return b.toString();
     }
 
+    /** The installed apps (not the system's) without an entry and without the user's no (AppConfig "menu"): their entry, as at
+     *  their installation. An entry that did not come then (a portal that did not answer, the world ended before the user did)
+     *  is offered again; asked only where the entries can be told (the portal answered, or natively the file). */
+    static void missing(Context sys) {
+        for (android.content.pm.ApplicationInfo a : sys.getPackageManager().getInstalledApplications(0))
+            if ((a.flags & ApplicationInfo.FLAG_SYSTEM) == 0 && AppConfig.get(a.packageName, "menu") == null && Boolean.FALSE.equals(has(a.packageName))) {
+                D.log("broker: " + a.packageName + " has no desktop entry: offered again");
+                installed(a.packageName, sys);
+            }
+    }
+
     /** The portal's dialog (name editable, as every menu entry of a Flatpak app); what it decides comes later. */
     private static void portal(String pkg, String name, byte[] png, String entry) throws Dbus.Error {
         Dbus bus = Dbus.session();
@@ -159,7 +171,8 @@ final class DesktopEntries {
         try {
             Portal.request(bus, ITF, "PrepareInstall", "ssva{sv}", new Object[] {"", name, new Dbus.Var("(sv)", new Object[] {"bytes", new Dbus.Var("ay", png)})}, o, (r, m) -> {
                 try {
-                    if (r == 0 && m.get("token") != null) { bus.call(Portal.NAME, Portal.PATH, ITF, "Install", "sssa{sv}", m.get("token"), PREFIX + pkg + ".desktop", entry, new java.util.HashMap<>()); ENTRIES.put(pkg, true); }
+                    if (r == 0 && m.get("token") != null) { bus.call(Portal.NAME, Portal.PATH, ITF, "Install", "sssa{sv}", m.get("token"), PREFIX + pkg + ".desktop", entry, new java.util.HashMap<>()); ENTRIES.put(pkg, true); DesktopTasks.retell(pkg); }
+                    else if (r == 1) AppConfig.put(pkg, "menu", "off");   // the user said no: as the starter's switch "menu" off
                     D.log("broker: desktop entry of " + pkg + ": portal response " + r);
                 } finally { bus.close(); }
             });

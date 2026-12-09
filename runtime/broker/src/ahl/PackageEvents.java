@@ -23,6 +23,7 @@ final class PackageEvents extends BroadcastReceiver {
         f.addAction(Intent.ACTION_PACKAGE_REMOVED);
         f.addDataScheme("package");
         sys.registerReceiverAsUser(new PackageEvents(), android.os.UserHandle.ALL, f, null, handler);
+        handler.post(() -> DesktopEntries.missing(sys));
     }
 
     /** on the receiver's thread, e.g. AppConfig's menu */

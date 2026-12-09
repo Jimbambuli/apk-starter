@@ -86,8 +86,8 @@ O = sys.argv[1]
 a = np.fromfile(O + '/out.raw', dtype='<i2').astype(float)
 r = 48000; seg = []
 for i in range(0, len(a) - r // 10, r // 10):        # 100 ms blocks: dominant frequency of those above silence
-    b = a[i:i + r // 10]                              # (ffmpeg's sine is 1/8 of full scale, an RMS near 2900; AOSP's default
-    if np.sqrt((b * b).mean()) < 20: continue         # media index 5 of 15 is about -32 dB: an RMS near 70, as in part devaudio)
+    b = a[i:i + r // 10]                              # (ffmpeg's sine is 1/8 of full scale, an RMS near 2900, unchanged at the
+    if np.sqrt((b * b).mean()) < 20: continue         # product's default media index 15 of 15, as in part devaudio)
     f = int(round(np.argmax(np.abs(np.fft.rfft(b))) * 10))
     if not seg or seg[-1][0] != f: seg.append([f, 1])
     else: seg[-1][1] += 1

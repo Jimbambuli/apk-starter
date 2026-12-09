@@ -12,9 +12,9 @@
 #    AudioTrack in the process (device/test/bin/ahl_apptone): AudioTrack -> audioserver (AudioFlinger) -> AHL's audio HAL ->
 #    PipeWire, all frames out without underrun;
 #  - PipeWire has the app's own node android.app.UID (application.name: the app's package) linked to the sink while it plays;
-#    the recording of the sink's monitor has the tone (440 Hz) in the seconds it plays, at the level of AOSP's volume curve
-#    for the default media index (AudioService: index 5 of 15, default_volume_tables.xml: about -32 dB below the 0.2 of full
-#    scale the program writes, an RMS near 110);
+#    the recording of the sink's monitor has the tone (440 Hz) in the seconds it plays, at the product's default media index
+#    (ro.config.media_vol_default: 15 of 15, AOSP's volume curve 0 dB) unchanged: the 0.2 of full scale the program writes,
+#    an RMS near 4630;
 #  - audioserver killed: init's role (ahl.Hals) starts it again with the audio HALs its rc file names (onrestart restart), AudioService
 #    registers the policies again and AHL tells the new HAL the apps of the buses; a process of the app plays again on its node;
 #  - every process ends with the broker.
@@ -114,7 +114,7 @@ chk "a process of the app plays through AudioTrack and audioserver, no underrun"
 chk "the app's own PipeWire node android.app.UID named after its package" "grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$PKG\"' $O/nodes.txt"
 chk "the app's node is linked to the sink while it plays" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
 chk "the recording has the tone: 440 Hz in at least 5 seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 5 ]"
-chk "its level is that of the default media volume (RMS 80 to 150)" "[ \$(awk '\$7 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq.txt | wc -l) -ge 5 ]"
+chk "at the default media volume (15 of 15) the level is unchanged, 0 dB (RMS 4200 to 5100)" "[ \$(awk '\$7 == 440 && \$4 >= 4200 && \$4 <= 5100' $O/freq.txt | wc -l) -ge 5 ]"
 started() { [ "$(grep -c "hals: started $1 " $O/broker.log)" = 2 ]; }
 chk "audioserver killed: started again, with the audio HALs its rc file names" "grep -q 'hals: audioserver exited, restarting' $O/broker.log && started audioserver && started vendor.audio-hal-aidl && started vendor.audio-effect-hal-aidl"
 chk "... the new HAL learns the app of the bus" "grep -q 'app audio: uid $U on bus[0-9]* again' $O/broker.log"

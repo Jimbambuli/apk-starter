@@ -26,6 +26,11 @@
 #  - the time from the world's start (its first log line) to the first window shown.
 # The default policies of both compositors give every new window the focus (KWin: Workspace::mayActivateOnMap at level Low;
 # Mutter: window_state_on_map for a window without a user time); the test sets the protecting ones, which decide by the token.
+#  - the desktop's wheel over hello's window scrolls there (ACTION_SCROLL, AXIS_VSCROLL at the pointer: the pointer is a mouse
+#    tool on the touch screen, frameworks-native-0029); a drag of the window's size (a burst of the desktop's sizes) ends
+#    with the task at the last size soon after the last step (ahl.DesktopTasks applies the latest size, not every step);
+#  - the desktop's scale (AHL_TEST_SCALE, KWin): the display has the output's pixels, the density is 160 dpi times the scale.
+# env AHL_TEST_SCALE=S (KWin only, default 1): the scale of KWin's virtual output (kscreen-doctor).
 # env AHL_TEST_REFRESH=HZ (Mutter only, default 60): the rate of Mutter's virtual monitor; KWin's virtual output has its own.
 # env AHL_TEST_COMPOSITOR=kwin (default) | mutter: the test session's compositor. Mutter's seat gets its keyboard from a
 #   remote desktop session with a screen cast of its monitor (mutterseat.py, over a PipeWire of the session): keys, clicks
@@ -33,7 +38,7 @@
 #   (Alt+F8, arrows) and close (Alt+F4) windows, and Mutter places the windows itself (KWin's test moves them side by side).
 # usage: window.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$T/broker; P=io.github.jimbambuli.ahl.hello; E=io.github.jimbambuli.ahl.gamepad
-C=${AHL_TEST_COMPOSITOR:-kwin}; case $C in kwin|mutter) ;; *) echo "window.sh: AHL_TEST_COMPOSITOR kwin or mutter" >&2; exit 2;; esac
+C=${AHL_TEST_COMPOSITOR:-kwin}; SC=${AHL_TEST_SCALE:-1}; case $C in kwin|mutter) ;; *) echo "window.sh: AHL_TEST_COMPOSITOR kwin or mutter" >&2; exit 2;; esac
 if [ -z "$AHL_WINDOW_SESSION" ]; then   # the test session's bus (no service activation: nothing outlives it)
   rm -rf $O/xdg; mkdir -p $O/xdg $O/home; chmod 700 $O/xdg
   export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/home/.config XDG_DATA_HOME=$O/home/.local/share XDG_CACHE_HOME=$O/home/.cache
@@ -58,6 +63,8 @@ else
 fi
 for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/ahlwin ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=ahlwin
+# the output's scale (KWin: its output management, as the display settings set it), before the world starts
+[ $C = kwin ] && [ "$SC" != 1 ] && kscreen-doctor output.1.scale.$SC > $O/scale.txt 2>&1
 SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
   --dev-bind-try /dev/udmabuf /dev/udmabuf --dev-bind-try /dev/dri /dev/dri --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H
@@ -76,7 +83,7 @@ waitfor() { for i in $(seq $(( $2 * 10 ))); do [ $(grep -cE "$1" $L) -ge ${3:-1}
 task() { grep -oE "hwc3-wayland: task [0-9]+: app $1 " $L | head -1 | awk '{print $3}' | tr -d :; }   # the task of PACKAGE's window
 drive() { local p=$1; shift; python3 -I $B/appdrive.py $O $L $O $T/own/bin/fakein $p "$@"; }   # KWin script steps on PACKAGE's windows
 F=$T/own/bin/fakein   # the desktop's seat: KWin's fake input
-wide() { awk -v w=$1 '$1 == "area" && $4 > w - 16 && $4 <= w {f = 1} END {exit !f}' $2; }   # an area about W wide (whole 8x8 cells)
+wide() { awk -v w=$1 '$1 == "area" && $4 > w - 16 && $4 <= w + 8 {f = 1} END {exit !f}' $2; }   # an area about W wide (8x8 cells, a cell counts when most of it has the colour)
 if [ $C = mutter ]; then   # the seat: a remote desktop session of Mutter with a screen cast of its monitor (as KWin's fake input
   # and screenshot), over a PipeWire of the session; WirePlumber links the cast's stream and leaves the computer's devices alone
   mkdir -p $XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d
@@ -95,8 +102,9 @@ shot() {
   python3 -I $B/windowshot.py $O/shot-$1.png 2a7f62 > $O/areas-$1.txt 2>&1
 }
 key() { if [ $C = kwin ]; then $F key $1 1 sleep 40 key $1 0 sleep 300; else seat "key $1 1" "sleep 40" "key $1 0" "sleep 300"; fi; }
-click() {   # X Y: a click of the desktop's pointer there (screen pixels)
-  if [ $C = kwin ]; then $F abs $1 $2 sleep 80 btn 272 1 sleep 50 btn 272 0 sleep 300
+lg() { awk -v p=$1 -v s=$SC 'BEGIN {printf "%d", p / s}'; }   # a screenshot's pixel -> the desktop's logical pixel
+click() {   # X Y: a click of the desktop's pointer there (screenshot pixels)
+  if [ $C = kwin ]; then $F abs $(lg $1) $(lg $2) sleep 80 btn 272 1 sleep 50 btn 272 0 sleep 300
   else seat "abs $1 $2" "sleep 80" "btn 272 1" "sleep 50" "btn 272 0" "sleep 300"; fi
 }
 combo() { seat "key $1 1" "key $2 1" "sleep 40" "key $2 0" "key $1 0" "sleep 300"; }   # Mutter: MODIFIER KEY, a key binding
@@ -147,7 +155,7 @@ waitfor "hwc3-wayland: -> broker: gone $T4( |\$)" 10; waitfor "hwc3-wayland: -> 
 sleep 2; shot two
 timeout 60 bash $B/box.sh am cmd dumpsys activity activities > $O/activities.txt 2>&1
 timeout 60 bash $B/box.sh am cmd dumpsys activity containers > $O/containers.txt 2>&1
-at() { grep -oE "hwc3-wayland: task $1 at [0-9]+,[0-9]+ [0-9]+x[0-9]+" $L | tail -1 | awk '{split($5, p, ","); split($6, s, "x"); print p[1], p[2], s[1], s[2]}'; }
+at() { grep -oE -- "hwc3-wayland: task $1 at [0-9]+,[0-9]+ [0-9]+x[0-9]+" $L | tail -1 | awk '{split($5, p, ","); split($6, s, "x"); print p[1], p[2], s[1], s[2]}'; }
 TH=$(grep -oE '#[0-9]+ type=home A=[0-9]+:io.github.jimbambuli.apkstarter' $O/activities.txt | head -1 | cut -d' ' -f1 | tr -d '#')   # the starter app's
 read -r X1 Y1 W1 H1 < <(at $T1); read -r X2 Y2 W2 H2 < <(at $T2)   # where the tasks are on the display (the bridge's view)
 timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf.txt 2>&1
@@ -170,17 +178,88 @@ else
 fi > /dev/null 2>&1
 waitfor "hwc3-wayland: -> broker: resize $T1 " 10 $((nr + 1))
 read -r RW RH < <(grep -oE "hwc3-wayland: -> broker: resize $T1 [0-9]+ [0-9]+" $L | tail -1 | awk '{print $6, $7}')
-waitfor "hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH" 10; sleep 1; shot three
+waitfor "hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH" 10
+# hello's task, at its place on the display, now lies partly over gamepad's (the tasks' places on the display are Android's,
+# the windows' places the desktop's): each window shows the layers of its task only. KWin keeps a window's centre when
+# scripting resizes it (hello's left edge left the screen): the user moves it back
+[ $C = kwin ] && drive $P "move:20,20" >> $O/drive.txt 2>&1
+sleep 1; shot three
+read -r X1R Y1R W1R H1R < <(at $T1); read -r X2R Y2R W2R H2R < <(at $T2)
+# a dialog and a popup window of hello (its keys G and P), while the tasks overlap: windows of hello's task, in hello's window
+read -r _ x y w h < <(grep -m1 '^area' $O/areas-three.txt 2>/dev/null); HX=$x; HW=$w
+colour() { python3 -I $B/windowshot.py $O/shot-$1.png $2 > $O/areas-$1.txt 2>&1; }   # the areas of that colour in the screenshot
+if [ -n "$h" ]; then
+  click $((x + w / 2)) $((y + h / 2)) > $O/input-2.txt 2>&1; waitfor "hwc3-wayland: keyboard focus on task $T1\$" 5 $((nf + 1))
+  key 34 >> $O/input-2.txt 2>&1; waitfor "HELLO dialog shown task $T1" 5; sleep 1; shot dialog; colour dialog c2185b
+  key 34 >> $O/input-2.txt 2>&1; waitfor "HELLO dialog dismissed task $T1" 5
+  key 25 >> $O/input-2.txt 2>&1; waitfor "HELLO popup shown task $T1" 5; sleep 1; shot popup; colour popup f9a825
+  key 25 >> $O/input-2.txt 2>&1; waitfor "HELLO popup dismissed task $T1" 5
+fi
 # closed on the desktop (KWin: scripting; Mutter: gamepad activated, its key binding Alt+F4): gamepad's task goes, hello's
 # window stays; then hello's closed too
 nf=$(grep -c "keyboard focus on task $T2\$" $L)
 if [ $C = kwin ]; then drive $E "close:=>hwc3-wayland: -> broker: gone $T2" >> $O/drive.txt 2>&1
 else combo 56 15 > /dev/null 2>&1; waitfor "keyboard focus on task $T2\$" 5 $((nf + 1)) && combo 56 62 > /dev/null 2>&1; fi
-waitfor "hwc3-wayland: -> broker: gone $T2" 10; sleep 2; shot four
+waitfor "hwc3-wayland: -> broker: gone $T2" 10
+sleep 2; shot four
+NL=$(wc -l < $L)   # the log before the wheel and the drag (the check of the resize above reads only that)
+# the desktop's wheel over hello's window: down one detent, then up one (KWin: fake input's axis 15, Mutter: a discrete step)
+read -r _ x y w h < <(grep -m1 '^area' $O/areas-four.txt 2>/dev/null)
+if [ -n "$h" ]; then
+  if [ $C = kwin ]; then $F abs $(lg $((x + w / 2))) $(lg $((y + h / 2))) sleep 200 axis 15 sleep 300 axis -15 sleep 300
+  else seat "abs $((x + w / 2)) $((y + h / 2))" "sleep 200" "axis 1" "sleep 300" "axis -1" "sleep 300"; fi
+fi > $O/input-wheel.txt 2>&1
+waitfor "HELLO scroll v [0-9.]+ h 0.0 at [0-9]+,[0-9]+ task $T1" 5
+# a drag of hello's window's size: a burst of sizes from the desktop (KWin: fake input drags its right edge in 30 steps of
+# 25 ms; Mutter: Alt+F8 and 30 presses of the arrow key right, 20 ms apart); the task follows to the last one
+nr=$(grep -c "hwc3-wayland: -> broker: resize $T1 " $L)
+if [ $C = kwin ]; then
+  drive $P "edge:240" >> $O/drive.txt 2>&1
+else
+  combo 56 66; a=(); for i in $(seq 30); do a+=("key 106 1" "key 106 0" "sleep 20"); done; seat "${a[@]}"; key 28
+fi > /dev/null 2>&1
+sleep 3
+python3 -I - $L $T1 $nr > $O/resize-drag.txt 2>&1 <<'PY'
+import re, sys
+t = lambda l: (lambda h, m, s: h * 3600 + m * 60 + s)(*[float(x) for x in re.match(r"\S+ (\d+):(\d+):([\d.]+)", l).groups()])
+ls = [l for l in open(sys.argv[1], errors="replace") if re.match(r"\d\d-\d\d \d", l)]
+asked = [(i, m.group(1)) for i, l in enumerate(ls) for m in [re.search(r"hwc3-wayland: -> broker: resize %s (\d+ \d+)" % sys.argv[2], l)] if m][int(sys.argv[3]):]
+if not asked: print("sizes 0"); sys.exit(1)
+last, size = asked[-1]; w, h = size.split()
+at = next((l for l in ls[last:] if re.search(r"hwc3-wayland: task %s at \d+,\d+ %sx%s" % (sys.argv[2], w, h), l)), None)
+print("sizes %d last %sx%s after %s s" % (len(asked), w, h, "%.2f" % (t(at) - t(ls[last])) if at else "never"))
+PY
+read -r _ RN _ RS _ RT _ < $O/resize-drag.txt
 nf=$(grep -c "keyboard focus on task $T1\$" $L)
 if [ $C = kwin ]; then drive $P "close:=>HELLO onDestroy task $T1" >> $O/drive.txt 2>&1
 else waitfor "keyboard focus on task $T1\$" 5 $((nf + 1)) || waitfor "keyboard focus on task $T1\$" 1; combo 56 62 > /dev/null 2>&1; fi
 waitfor "hwc3-wayland: -> broker: gone $T1" 10; sleep 1
+# a dialog of the system (no task), over the app the user works in: hello, started again and clicked into (active), crashes
+# with its window shown (a broadcast asks it); the system's crash dialog (AppErrorDialog; AOSP's global setting
+# show_first_crash_dialog shows it at the first crash, as at a repeated one) is a window of the desktop of its own, activated
+# with a token for the click; the user clicks its button "Close app" (its place from WindowManager's view dump; KWin: on the
+# window by scripting; Mutter: the window centred, its setting center-new-windows)
+sh settings put global show_first_crash_dialog 1 > /dev/null 2>&1
+[ $C = mutter ] && { printf "[org/gnome/mutter]\ncenter-new-windows=true\n" >> $XDG_CONFIG_HOME/glib-2.0/settings/keyfile; sleep 1; }
+sh activity start-activity -n $P/.Main > $O/start-crash.txt 2>&1
+for i in $(seq 300); do T5=$(grep -oE "hwc3-wayland: task [0-9]+: app $P " $L | awk '{print $3}' | tr -d : | grep -vxE "$T1|$T4" | head -1); [ -n "$T5" ] && break; sleep 0.1; done
+waitfor "hwc3-wayland: -> broker: shown $T5( |\$)" 30; sleep 1; shot five
+read -r _ x y w h < <(grep -m1 '^area' $O/areas-five.txt 2>/dev/null)
+[ -n "$h" ] && click $((x + w / 2)) $((y + h / 2)) > $O/input-crash.txt 2>&1
+waitfor "hwc3-wayland: keyboard focus on task $T5\$" 5
+sh activity broadcast -a io.github.jimbambuli.ahl.hello.CRASH -p $P > $O/start-crash-2.txt 2>&1
+waitfor "hwc3-wayland: task -[0-9]+: a system dialog of no task" 20
+SW=$(grep -oE "hwc3-wayland: task -[0-9]+: a system dialog of no task" $L | tail -1 | awk '{print $3}' | tr -d :)
+waitfor "hwc3-wayland: task $SW: first frame" 20; sleep 1; shot crash
+read -r SX SY SWW SWH < <(at "$SW")
+for i in $(seq 50); do sh window dump-visible-window-views > $O/views-crash.zip 2> /dev/null
+  CB=$(python3 -I $B/viewdump.py $O/views-crash.zip 'Application Error' 2> /dev/null | tee $O/views-crash.txt | python3 -I $B/viewdump.py --pick id/aerr_close) && break; sleep 0.2; done
+read -r BX BY <<< "$CB"
+if [ -n "$BY" ] && [ -n "$SWH" ]; then
+  if [ $C = kwin ]; then drive android "tapxy:$((BX - SX)),$((BY - SY))" >> $O/drive.txt 2>&1
+  else click $(( (1600 - SWW) / 2 + BX - SX )) $(( (1400 - SWH) / 2 + BY - SY )) >> $O/input-crash.txt 2>&1; fi
+fi
+waitfor "hwc3-wayland: task $SW: xdg_toplevel destroyed" 10
 # the display's rate is the test monitor's: an app's Choreographer on its window (ndktest's part vsync: a view that draws
 # every frame, 300 frames each of Choreographer on the main thread, on a thread of its own and AChoreographer)
 N=io.github.jimbambuli.ahl.ndktest
@@ -203,7 +282,7 @@ DEC=yes; [ $C = mutter ] && DEC=no   # Mutter has no xdg-decoration (the client 
 chk "composer3 with the Wayland bridge is the display: connected to the test session's $C, as large as its output" "grep -q 'hwc3-wayland: connected; decoration $DEC, activation yes.*: display 1600x1400' $L && grep -q 'hwc3-wayland: display 1600x1400' $L"
 chk "hello's task is an xdg_toplevel of the desktop, configured (KWin: decorated by it)" "grep -qE 'hwc3-wayland: task $T1: xdg_toplevel' $L && grep -qE 'hwc3-wayland: task $T1: toplevel configured' $L && { [ $C = mutter ] || grep -q 'decoration $T1 server' $L; }"
 chk "hello, started from the launcher with its activation token (as apk-starter with XDG_ACTIVATION_TOKEN), takes the focus from the launcher" "[ -n '$TOK' ] && grep -q 'desktop tasks: task $T1 started from the launcher' $O/broker.log && grep -q 'hwc3-wayland: task $T1: activation with the launcher.s token $TOK' $L && grep -q 'hwc3-wayland: keyboard focus on task $T1\$' $L && grep -q 'keyboard focus lost' $O/launch.log"
-F2=$(ln1 "keyboard focus on task $T2\$"); KC=$(ln1 'hwc3-wayland: key 46 up'); PD=$(ln1 "hwc3-wayland: pointer down on task $T1 "); TL2=$(ln1 "hwc3-wayland: task $T2: xdg_toplevel")
+F2=$(ln1 "keyboard focus on task $T2\$"); KC=$(ln1 'hwc3-wayland: key 46 up'); PD=$(ln1 "hwc3-wayland: pointer button 272 down on task $T1 "); TL2=$(ln1 "hwc3-wayland: task $T2: xdg_toplevel")
 KEPT="[ -n '$KC' ] && { [ -z '$F2' ] || [ '$F2' -gt '$KC' ]; }"   # until the desktop activates it
 chk "gamepad, started by the shell (no token) while hello is active, does not take the focus: hello keeps the desktop's and Android's (DesktopTasks at the start)" "[ -n '$TL2' ] && grep -q 'desktop tasks: task $T2 started without the user: the focus stays with task $T1' $O/broker.log && $KEPT"
 F3=$(ln1 "keyboard focus on task $T3\$"); F4=$(ln1 "keyboard focus on task $T4\$"); KD=$(ln1 'hwc3-wayland: key 32 up')
@@ -221,9 +300,26 @@ chk "a key of the desktop's keyboard arrives in hello's activity" "grep -q 'HELL
 chk "a second app (gamepad): its own task and toplevel, named as the app, while hello's window stays" "[ -n '$T2' ] && [ '$T1' != '$T2' ] && grep -q 'hwc3-wayland: task $T2: xdg_toplevel \"Gamepad\" app id $E ' $L && ! sed -n '/broker: shown $T2/,/broker: close $T2/p' $L | grep -q 'broker: gone $T1'"
 chk "... the screenshot shows hello's pixels beside it, as wide as hello's task" "wide '$W1' $O/areas-two.txt"
 chk "the desktop activates gamepad's window (KWin: a click on it; Mutter: Alt+Tab): it has the keyboard: the key B does not reach hello" "grep -q 'hwc3-wayland: keyboard focus on task $T2' $L && grep -q 'desktop tasks: focus $T2' $O/broker.log && grep -q 'hwc3-wayland: key 48 up' $L && ! grep -q 'HELLO key .* KEYCODE_B' $L"
-chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = 600x700 ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' $L | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
+chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = $(awk -v s=$SC 'BEGIN {printf "%dx%d", 600 * s, 700 * s}') ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && head -n $NL $L | grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
+onewindow() { awk 'function near(a, b) {return a - b <= 16 && b - a <= 16} $1 == "area" {if (!n++) {x = $2; w = $4} else if (!near($2, x) || !near($4, w)) bad = 1} END {exit !(n && !bad)}' $1; }   # every area spans the same window
+within() { awk -v x="$HX" -v w="$HW" '$1 == "area" {n++; if ($2 < x - 8 || $2 + $4 > x + w + 8) bad = 1} END {exit !(n == 1 && !bad)}' $1; }   # one area, within hello's window
+chk "the tasks overlap on the display (hello $X1R,$Y1R ${W1R}x$H1R over gamepad $X2R,$Y2R ${W2R}x$H2R): hello's window shows hello's pixels across its whole width, no other window shows them" "[ -n '$W2R' ] && [ \$(( ${X1R:-0} + ${W1R:-0} )) -gt '${X2R:-99999}' ] && wide '$RW' $O/areas-three.txt && onewindow $O/areas-three.txt"
+chk "... the desktop composes: hello's and gamepad's layers are subsurfaces of their windows" "grep -q 'hwc3-wayland: layer [0-9]* of task $T1: a subsurface of its window' $L && grep -q 'hwc3-wayland: layer [0-9]* of task $T2: a subsurface of its window' $L"
+echo "info layers in the client target, by reason: $(grep -oE 'hwc3-wayland: layer [0-9]+ of task [0-9]+: in the client target: .*' $L | sed 's/.*client target: //' | sort | uniq -c | tr -s ' \n' ' '); $(grep -oE 'hwc3-wayland: frames [0-9]+ \([0-9]+ with layers of a task in the client target\)' $L | tail -1 | sed 's/hwc3-wayland: //')" >> $O/summary.txt
+chk "a dialog of hello (its dim layer and its window) is in hello's window, in no other" "grep -q 'HELLO dialog shown task $T1' $L && within $O/areas-dialog.txt"
+chk "a popup window of hello is in hello's window, in no other" "grep -q 'HELLO popup shown task $T1' $L && within $O/areas-popup.txt"
+chk "the desktop's wheel scrolls in hello's window where the pointer is: down (AXIS_VSCROLL < 0), then up" "grep -qE 'HELLO scroll v -[0-9.]+ h 0.0 at [0-9]+,[0-9]+ task $T1' $L && grep -qE 'HELLO scroll v [1-9][0-9.]* h 0.0 at [0-9]+,[0-9]+ task $T1' $L"
+chk "a drag of the window's size: $RN sizes from the desktop, the task at the last ($RS) $RT s after it (at most 1.5 s)" "[ '${RN:-0}' -ge 5 ] && awk -v t='$RT' 'BEGIN {exit !(t != \"never\" && t <= 1.5)}'"
+DPI=$(awk -v s=$SC 'BEGIN {printf "%d", 160 * s + 0.5}'); SCF=$(awk -v s=$SC 'BEGIN {printf "%.3f", s}')
+chk "the desktop's scale $SCF: the display has the output's pixels, the density is $DPI dpi (160 per logical pixel)" "grep -qE 'hwc3-wayland: connected; .*: display [0-9]+x[0-9]+, logical [0-9]+x[0-9]+, scale $SCF' $L && grep -qE 'desktop tasks: the desktop.s scale .*: density $DPI dpi' $O/broker.log && grep -q 'HELLO density $DPI task $T1' $L"
 chk "closing gamepad's window removes its task; hello's window stays and shows hello" "grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $T2' $L && ! sed -n '/broker: gone $T2/,/broker: close $T1/p' $L | grep -q 'broker: gone $T1' && wide '$RW' $O/areas-four.txt"
 chk "closing hello's window removes its task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' $L"
+PC=$(ln1 "hwc3-wayland: pointer button 272 down on task $SW "); GONE=$(ln1 "hwc3-wayland: task $SW: xdg_toplevel destroyed")
+KL=$(ln1 "ActivityManager: Killing [0-9]+:$P/[a-z0-9]+ \\(adj [0-9]+\\): crash")   # the dialog's answer: the crashed app ends
+chk "a dialog of the system of no task (hello's crash dialog, AppErrorDialog) is a window of the desktop of its own: named as the system, with its pixels as a subsurface" "[ -n '$SW' ] && grep -q 'HELLO crash asked task $T5' $L && grep -qE 'hwc3-wayland: task $SW: xdg_toplevel \"[^\"]*\" app id android ' $L && grep -qE 'hwc3-wayland: layer [0-9]+ of task $SW: a subsurface of its window' $L && grep -q 'hwc3-wayland: task $SW: first frame' $L"
+chk "... activated over hello, the active window, with a token for the user's click there; it has the keyboard" "grep -q 'hwc3-wayland: task $SW: started by task $T5: a token for its input' $L && grep -q 'hwc3-wayland: keyboard focus on task $SW\$' $L"
+chk "... the user's click on its button Close app ($CB) closes it: hello's process ends, the dialog's window goes" "[ -n '$PC' ] && [ -n '$KL' ] && [ -n '$GONE' ] && [ '$PC' -lt '$KL' ] && [ '$KL' -lt '$GONE' ]"
+chk "no window timed out waiting for input (no ANR: the system dialog did not hold the focus unseen)" "! grep -q 'Input dispatching timed out' $L"
 :
 MHZ=$(grep -oE 'hwc3-wayland: connected; .* [0-9]+ mHz: display' $L | head -1 | awk '{print $(NF-2)}')
 HZ=$(awk -v m="$MHZ" 'BEGIN {printf "%.2f", m / 1000}')

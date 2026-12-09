@@ -1,7 +1,8 @@
 #!/usr/bin/python3 -I
 """Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail); FileChooser
 (OpenFile: the Uri of env AHL_FAKE_CHOOSE, cancelled without it) for files.sh; for
-flatpak/life.sh Background (refused while the file given as argument exists); with env AHL_FAKE_LOOK (a file of
+flatpak/life.sh Background (refused while the file given as argument exists); for flatpak/menu.sh DynamicLauncher (kept in
+memory; PrepareInstall cancelled while ARG.menu-no exists, ended with response 2 while ARG.menu-fail exists); with env AHL_FAKE_LOOK (a file of
 "NAMESPACE KEY TYPE VALUE" lines) Settings (ReadAll, ReadOne) for win.sh, a change of the file emitted as SettingChanged.
 Calls go to stdout (a file by its path as the
 portal would find it, and its bytes); every other request answers 0 (done)."""
@@ -51,6 +52,9 @@ def call(c, sender, path, itf, m, p, inv):
     no = m == 'RequestBackground' and os.path.exists(sys.argv[1])
     r = {k: GLib.Variant('b', not no and o.get(k, True)) for k in ('background', 'autostart')} if m == 'RequestBackground' else {}
     if m == 'PrepareInstall': r = {'name': GLib.Variant('s', a[1]), 'token': GLib.Variant('s', 'tok%d' % n[0])}
+    if m == 'PrepareInstall' and os.path.exists(sys.argv[1] + '.menu-no'): no, r = True, {}   # the user cancelled the dialog
+    if m == 'PrepareInstall' and os.path.exists(sys.argv[1] + '.menu-fail'):   # ended another way (response 2)
+        c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (2, {}))); return
     if chooser: no = not os.environ.get('AHL_FAKE_CHOOSE'); r = {} if no else {'uris': GLib.Variant('as', [os.environ['AHL_FAKE_CHOOSE']])}
     c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (1 if no else 0, r)))
 def look():
