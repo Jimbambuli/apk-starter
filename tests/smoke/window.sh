@@ -315,9 +315,10 @@ chk "the desktop's scale $SCF: the display has the output's pixels, the density 
 chk "closing gamepad's window removes its task; hello's window stays and shows hello" "grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $T2' $L && ! sed -n '/broker: gone $T2/,/broker: close $T1/p' $L | grep -q 'broker: gone $T1' && wide '$RW' $O/areas-four.txt"
 chk "closing hello's window removes its task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' $L"
 PC=$(ln1 "hwc3-wayland: pointer button 272 down on task $SW "); GONE=$(ln1 "hwc3-wayland: task $SW: xdg_toplevel destroyed")
+KL=$(ln1 "ActivityManager: Killing [0-9]+:$P/[a-z0-9]+ \\(adj [0-9]+\\): crash")   # the dialog's answer: the crashed app ends
 chk "a dialog of the system of no task (hello's crash dialog, AppErrorDialog) is a window of the desktop of its own: named as the system, with its pixels as a subsurface" "[ -n '$SW' ] && grep -q 'HELLO crash asked task $T5' $L && grep -qE 'hwc3-wayland: task $SW: xdg_toplevel \"[^\"]*\" app id android ' $L && grep -qE 'hwc3-wayland: layer [0-9]+ of task $SW: a subsurface of its window' $L && grep -q 'hwc3-wayland: task $SW: first frame' $L"
 chk "... activated over hello, the active window, with a token for the user's click there; it has the keyboard" "grep -q 'hwc3-wayland: task $SW: started by task $T5: a token for its input' $L && grep -q 'hwc3-wayland: keyboard focus on task $SW\$' $L"
-chk "... the user's click on its button Close app ($CB) closes it: hello's process ends, the dialog's window goes" "[ -n '$PC' ] && [ -n '$GONE' ] && [ '$PC' -lt '$GONE' ] && grep -qE 'Process $P \\(pid [0-9]+\\) has died' $L"
+chk "... the user's click on its button Close app ($CB) closes it: hello's process ends, the dialog's window goes" "[ -n '$PC' ] && [ -n '$KL' ] && [ -n '$GONE' ] && [ '$PC' -lt '$KL' ] && [ '$KL' -lt '$GONE' ]"
 chk "no window timed out waiting for input (no ANR: the system dialog did not hold the focus unseen)" "! grep -q 'Input dispatching timed out' $L"
 :
 MHZ=$(grep -oE 'hwc3-wayland: connected; .* [0-9]+ mHz: display' $L | head -1 | awk '{print $(NF-2)}')
