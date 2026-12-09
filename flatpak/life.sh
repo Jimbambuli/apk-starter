@@ -67,7 +67,7 @@ portal)
   cli start $P > /dev/null 2>&1; until_ 20 grep -q activityResumed $W/log/broker.log; kill $PP; wait $PP
   chk "the session's Flatpak portal ends: the broker ends at once (ahl.SessionEnd)" \
     "until_ 30 '! runs' && grep -q 'session end: the session.s Flatpak portal ended.*: the broker ends' $W/log/broker.log"
-  chk "... and starts no sandbox after it (no new portal)" "! sed -n '/session end: /,\$p' $W/log/broker.log | grep -q 'hals: started\|forked by AOSP.s zygote'"
+  chk "... and starts no sandbox after it (no new portal)" "! sed -n '/session end: /,\$p' $W/log/broker.log | grep -q 'hals: started\|zygote of .*: its socket'"
   portal; : > $O/left.txt; left > /dev/null; sed 's/^/after the portal: /' $O/left.txt >> $O/times.txt
   chk "... no process of the world is left" "! grep -q dalvikvm64 $O/left.txt"
   # known: the empty outer bwrap of a sub-sandbox stays when the portal that watched it is gone

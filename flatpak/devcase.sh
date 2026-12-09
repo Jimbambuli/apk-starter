@@ -128,7 +128,7 @@ case $C in
     chk "hello runs (its process forked by AOSP's zygote in a portal sub-sandbox)" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked by AOSP.s zygote' $O/broker.log"
     chk "the session's Flatpak portal ends: the broker ends at once, the world's sandbox with it (no abort of system_server)" \
       "grep -q 'session end: the session.s Flatpak portal ended.*: the broker ends' $O/broker.log && grep -q 'device-world: the broker ended' $O/broker.log && ! grep -q 'FATAL EXCEPTION IN SYSTEM PROCESS' $O/logcat.txt"
-    chk "... and starts no sandbox after it (no new portal)" "! sed -n '/session end: /,\$p' $O/broker.log | grep -q 'hals: started\|forked by AOSP.s zygote'";;
+    chk "... and starts no sandbox after it (no new portal)" "! sed -n '/session end: /,\$p' $O/broker.log | grep -q 'hals: started\|zygote of .*: its socket'";;
   dex)
     chk "hello: installed through PackageManagerService" "grep -q '^Success' $O/install-hello.txt"
     chk "hello: its code next to the APK (oat/x86_64/base.odex, base.vdex)" "grep -q '/oat/x86_64/base.odex [1-9]' $O/oat-hello.txt && grep -q '/oat/x86_64/base.vdex [1-9]' $O/oat-hello.txt"
