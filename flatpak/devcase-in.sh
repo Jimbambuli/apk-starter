@@ -38,12 +38,13 @@ case $C in
     grep -h 'WEB ' $O/logcat.txt > $O/web.txt
     ls /dev/socket/zygote_child > $O/zygote-child.txt 2>&1; grep -o '@com.android.internal.os.WebViewZygoteInit/[^ ]*' /proc/net/unix > $O/abstract.txt;;
   win)   # hello's window on the test session's desktop (devcase.sh: KWin); the screenshot while it is shown
-    app $A/hello.apk io.github.jimbambuli.ahl.hello
-    for i in $(seq 300); do grep -qsE 'hwc3-wayland: -> broker: shown [0-9]+' $O/logcat.txt && break; sleep 0.1; done
-    # a second app beside it, then hello's task resized over the second one's place on the display: each window shows the
-    # layers of its task only
-    app $A/gamepad.apk io.github.jimbambuli.ahl.gamepad
-    t=$(grep -oE 'hwc3-wayland: task [0-9]+: app io.github.jimbambuli.ahl.hello ' $O/logcat.txt | head -1 | awk '{print $3}' | tr -d :)
+    # a second app (gamepad) first, then hello: hello's window is the newest, the desktop's top one. Then gamepad's task is
+    # resized over hello's place on the display: each window shows the layers of its task only
+    task() { grep -oE "hwc3-wayland: task [0-9]+: app $1 " $O/logcat.txt | head -1 | awk '{print $3}' | tr -d :; }
+    shown() { for i in $(seq 300); do t=$(task $1); [ -n "$t" ] && grep -qsE "hwc3-wayland: -> broker: shown $t\$" $O/logcat.txt && break; sleep 0.1; done; }
+    app $A/gamepad.apk io.github.jimbambuli.ahl.gamepad; shown io.github.jimbambuli.ahl.gamepad
+    app $A/hello.apk io.github.jimbambuli.ahl.hello; shown io.github.jimbambuli.ahl.hello
+    t=$(task io.github.jimbambuli.ahl.gamepad)
     sh activity task resize $t 0 0 600 700 > $O/resize.txt 2>&1
     for i in $(seq 100); do grep -qsE "hwc3-wayland: task $t at 0,0 600x700" $O/logcat.txt && break; sleep 0.1; done
     sleep 2; : > $O/shot-now; for i in $(seq 150); do [ -e $O/shot-done ] && break; sleep 0.1; done;;

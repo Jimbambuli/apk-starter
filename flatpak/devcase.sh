@@ -26,6 +26,7 @@ mkdir -p $O/apk; for a in hello gamepad systest web ststarter; do cp ${FP_APKS:?
 [ $C = win ] && [ "$XDG_RUNTIME_DIR" = /run/user/$(id -u) ] && { echo "devcase.sh win: a private XDG_RUNTIME_DIR, not the session's" >&2; exit 2; }
 COMP=${FP_COMPOSITOR:-kwin}; case $COMP in kwin|mutter) ;; *) echo "devcase.sh: FP_COMPOSITOR kwin or mutter" >&2; exit 2;; esac
 cp $F/devcase-in.sh $O/in.sh; HT=$(mktemp -d /tmp/ahl-dev.XXXXXX)
+rm -f $O/shot-now $O/shot-done $O/shot.png $O/areas.txt   # an earlier run's in the same directory
 t0=$(date +%s)
 timeout -k 5 ${FMAX:-400} dbus-run-session -- bash -c '
   if [ '$C' = net ]; then   # a fake NetworkManager on a test system bus (sysnet.sh), which Flatpak proxies as the system bus
@@ -110,10 +111,10 @@ case $C in
     chk "... and shown" "grep -qE 'hwc3-wayland: -> broker: shown $T1( |\$)' $O/logcat.txt"
     T2=$(grep -oE 'hwc3-wayland: task [0-9]+: app io.github.jimbambuli.ahl.gamepad ' $O/logcat.txt | head -1 | awk '{print $3}' | tr -d :)
     chk "$COMP's screenshot shows hello's pixels (#2a7f62)" "awk '\$1 == \"area\" && \$4 >= 64 && \$5 >= 64 {f = 1} END {exit !f}' $O/areas.txt"
-    chk "a second app (gamepad) is a second toplevel; hello's task, resized to 600x700 at 0,0, lies over gamepad's on the display ($(grep -oE "hwc3-wayland: task $T2 at [0-9]+,[0-9]+ [0-9]+x[0-9]+" $O/logcat.txt | tail -1 | cut -d' ' -f5-))" "[ -n '$T2' ] && grep -q 'hwc3-wayland: task $T1 at 0,0 600x700' $O/logcat.txt && grep -qE 'hwc3-wayland: task $T2 at ([0-9]|[1-5][0-9]{1,2}),' $O/logcat.txt"
-    # the desktop places the windows itself (gamepad's may cover the middle of hello's): hello's pixels reach from the left to
-    # the right edge of hello's window, 600 apart
-    chk "... each window shows the layers of its task only: hello's pixels from the left to the right edge of hello's window (600), not beyond" "awk '\$1 == \"area\" {if (!n++ || \$2 < l) l = \$2; if (\$2 + \$4 > r) r = \$2 + \$4} END {exit !(n && r - l > 584 && r - l <= 608)}' $O/areas.txt";;
+    read -r X1 W1 < <(grep -oE "hwc3-wayland: task $T1 at [0-9]+,[0-9]+ [0-9]+x[0-9]+" $O/logcat.txt | tail -1 | awk '{split($5, p, ","); split($6, s, "x"); print p[1], s[1]}')
+    chk "a second app (gamepad) is a second toplevel; its task, resized to 600x700 at 0,0, lies over hello's on the display (at $X1, $W1 wide)" "[ -n '$T2' ] && grep -q 'hwc3-wayland: task $T2 at 0,0 600x700' $O/logcat.txt && [ '${X1:-999}' -lt 600 ]"
+    # hello's window is the desktop's top one: its pixels span its width; pixels of hello in gamepad's window would reach beyond
+    chk "... each window shows the layers of its task only: hello's pixels span hello's window ($W1 wide) and no more" "awk -v w='$W1' '\$1 == \"area\" {if (!n++ || \$2 < l) l = \$2; if (\$2 + \$4 > r) r = \$2 + \$4} END {exit !(n && r - l > w - 16 && r - l <= w + 8)}' $O/areas.txt";;
   dex)
     chk "hello: installed through PackageManagerService" "grep -q '^Success' $O/install-hello.txt"
     chk "hello: its code next to the APK (oat/x86_64/base.odex, base.vdex)" "grep -q '/oat/x86_64/base.odex [1-9]' $O/oat-hello.txt && grep -q '/oat/x86_64/base.vdex [1-9]' $O/oat-hello.txt"
