@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.pm.UserInfo;
 import android.content.res.Resources;
 import android.os.Environment;
+import android.os.SystemProperties;
 import android.os.UserManager;
 import android.provider.Settings;
 import java.io.File;
@@ -21,7 +22,7 @@ import java.nio.file.Files;
  */
 final class SettingsUpgrade {
     static final String PROVIDER = "com.android.providers.settings";
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     static void run(Context ctx) throws Exception {
         Resources res = ctx.getPackageManager().getResourcesForApplication(PROVIDER);
@@ -37,16 +38,30 @@ final class SettingsUpgrade {
             // ahl.DesktopIdle) instead of AOSP's default before it
             update(cr, res, user, Settings.System.SCREEN_OFF_TIMEOUT, "60000", "def_screen_off_timeout");
         }
+        if (version < 2) {
+            // 2: the media volume of the product (ro.config.media_vol_default, ahl_x86_64.mk) instead of AOSP's default of
+            // before, 5 of 15. Also for a new world: SettingsProvider writes volume_music when it makes its database
+            // (DatabaseHelper.loadVolumeLevels, AudioSystem.DEFAULT_STREAM_VOLUME), before AudioService sets the product's
+            // default; AudioService reads the stored index when it starts (step audio, after this one).
+            String now = Integer.toString(SystemProperties.getInt("ro.config.media_vol_default", 5));
+            for (String name : new String[] { Settings.System.VOLUME_MUSIC, Settings.System.VOLUME_MUSIC + "_speaker" }) {
+                update(cr, user, name, "5", now, "ro.config.media_vol_default");
+            }
+        }
         Files.write(f.toPath(), (VERSION + "\n").getBytes(StandardCharsets.UTF_8));
         D.log("broker: settings of user " + user + " upgraded from version " + version + " to " + VERSION);
     }
 
     /** system setting name: the value of the integer resource def of SettingsProvider, if it is still old */
     private static void update(ContentResolver cr, Resources res, int user, String name, String old, String def) {
+        update(cr, user, name, old, Integer.toString(res.getInteger(res.getIdentifier(def, "integer", PROVIDER))), def);
+    }
+
+    /** system setting name: now (from source), if it is still old */
+    private static void update(ContentResolver cr, int user, String name, String old, String now, String source) {
         String value = Settings.System.getStringForUser(cr, name, user);
         if (!old.equals(value)) { D.log("broker: settings of user " + user + ": " + name + "=" + value + " stays"); return; }
-        String now = Integer.toString(res.getInteger(res.getIdentifier(def, "integer", PROVIDER)));
         Settings.System.putStringForUser(cr, name, now, user);
-        D.log("broker: settings of user " + user + ": " + name + " " + old + " -> " + now + " (" + def + ")");
+        D.log("broker: settings of user " + user + ": " + name + " " + old + " -> " + now + " (" + source + ")");
     }
 }

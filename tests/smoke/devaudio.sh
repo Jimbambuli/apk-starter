@@ -12,9 +12,9 @@
 #    AudioTrack in the process (device/test/bin/ahl_apptone): AudioTrack -> audioserver (AudioFlinger) -> AHL's audio HAL ->
 #    PipeWire, all frames out without underrun;
 #  - PipeWire has the app's own node android.app.UID (application.name: the app's package) linked to the sink while it plays;
-#    the recording of the sink's monitor has the tone (440 Hz) in the seconds it plays, at the level of AOSP's volume curve
-#    for the default media index (AudioService: index 5 of 15, default_volume_tables.xml: about -32 dB below the 0.2 of full
-#    scale the program writes, an RMS near 110);
+#    the recording of the sink's monitor has the tone (440 Hz) in the seconds it plays, at the product's default media index
+#    (ro.config.media_vol_default: 15 of 15, AOSP's volume curve 0 dB) unchanged: the 0.2 of full scale the program writes,
+#    an RMS near 4630; at index 5 (cmd audio set-volume) AOSP's curve on the app's node: -32.5 dB, an RMS near 110;
 #  - audioserver killed: init's role (ahl.Hals) starts it again with the audio HALs its rc file names (onrestart restart), AudioService
 #    registers the policies again and AHL tells the new HAL the apps of the buses; a process of the app plays again on its node;
 #  - every process ends with the broker.
@@ -85,13 +85,17 @@ tone() { [ -n "$U" ] && [ -S $H/run/sock/$U.sock ] && timeout 60 bwrap --die-wit
 tone 8 > $O/apptone.txt 2>&1
 grep -qx 'rc 0' $O/apptone.txt || stacks "the app's tone failed"
 wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
+# an Android volume step: index 5 of 15 for music, the app's node at AOSP's curve
+sh audio set-volume 3 5 > $O/setvol.txt 2>&1
+parecord -d out.monitor --file-format=wav $O/out5.wav & REC=$!
+tone 4 > $O/apptone5.txt 2>&1; sleep 1; kill $REC; wait $REC 2>/dev/null
 # audioserver's end and what init does then
 for p in $(pgrep -x audioserver); do ours $p && kill -KILL $p; done
 for i in $(seq 300); do grep -q "app audio: uid $U on bus[0-9]* again" $O/broker.log && break; sleep 0.1; done
 ( sleep 2; pw-cli ls Node > $O/nodes2.txt 2>&1 ) & DUMP=$!
 tone 4 > $O/apptone2.txt 2>&1
 wait $DUMP
-python3 -I - $O/out.wav > $O/freq.txt <<'PY'
+for w in out out5; do python3 -I - $O/$w.wav > $O/freq${w#out}.txt <<'PY'
 import sys, wave, struct, math, cmath
 w = wave.open(sys.argv[1]); r = w.getframerate(); ch = w.getnchannels(); d = w.readframes(w.getnframes())
 s = struct.unpack('<%dh' % (len(d) // 2), d)[0::ch]
@@ -102,6 +106,7 @@ for k, c in enumerate(sec):   # RMS and the strongest of 200..2000 Hz (DFT in 20
     best = max(range(200, 2001, 20), key=lambda f: abs(sum(c[j] * cmath.exp(-2j * math.pi * f * j / r) for j in range(0, r, 8))))
     print('second', k, 'rms', int(rms), 'peak frequency', best if rms > 20 else '-')
 PY
+done
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 chk "audioserver starts as a native service of the list (uid audioserver)" "grep -q 'hals: started audioserver (/system/bin/audioserver) as uid 1041' $O/broker.log"
@@ -114,7 +119,8 @@ chk "a process of the app plays through AudioTrack and audioserver, no underrun"
 chk "the app's own PipeWire node android.app.UID named after its package" "grep -q 'node.name = \"android.app.$U\"' $O/nodes.txt && grep -q 'application.name = \"$PKG\"' $O/nodes.txt"
 chk "the app's node is linked to the sink while it plays" "grep -A1 '^android.app.$U:output_F[LR]' $O/links.txt | grep -q 'out:playback_F[LR]'"
 chk "the recording has the tone: 440 Hz in at least 5 seconds" "[ \$(grep -c 'peak frequency 440$' $O/freq.txt) -ge 5 ]"
-chk "its level is that of the default media volume (RMS 80 to 150)" "[ \$(awk '\$7 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq.txt | wc -l) -ge 5 ]"
+chk "at the default media volume (15 of 15) the level is unchanged, 0 dB (RMS 4200 to 5100)" "[ \$(awk '\$7 == 440 && \$4 >= 4200 && \$4 <= 5100' $O/freq.txt | wc -l) -ge 5 ]"
+chk "at index 5 of 15 the app's node has AOSP's curve, -32.5 dB (RMS 80 to 150)" "[ \$(awk '\$7 == 440 && \$4 >= 80 && \$4 <= 150' $O/freq5.txt | wc -l) -ge 2 ]"
 started() { [ "$(grep -c "hals: started $1 " $O/broker.log)" = 2 ]; }
 chk "audioserver killed: started again, with the audio HALs its rc file names" "grep -q 'hals: audioserver exited, restarting' $O/broker.log && started audioserver && started vendor.audio-hal-aidl && started vendor.audio-effect-hal-aidl"
 chk "... the new HAL learns the app of the bus" "grep -q 'app audio: uid $U on bus[0-9]* again' $O/broker.log"
