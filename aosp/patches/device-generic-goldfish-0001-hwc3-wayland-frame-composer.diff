@@ -71,7 +71,7 @@ diff --git a/hals/hwc3/DisplayFinder.cpp b/hals/hwc3/DisplayFinder.cpp
      } else if (IsInDrmDisplayFinderMode()) {
          if (drm == nullptr) {
 diff --git a/hals/hwc3/Layer.cpp b/hals/hwc3/Layer.cpp
-index d391f2b..3399c00 100644
+index d391f2b..9c6962d 100644
 --- a/hals/hwc3/Layer.cpp
 +++ b/hals/hwc3/Layer.cpp
 @@ -17,6 +17,7 @@
@@ -82,7 +82,7 @@ index d391f2b..3399c00 100644
  #include <sync/sync.h>
  
  #include <atomic>
-@@ -310,9 +311,16 @@ float Layer::getBrightness() const {
+@@ -310,9 +311,23 @@ float Layer::getBrightness() const {
  }
  
  HWC3::Error Layer::setPerFrameMetadataBlobs(
@@ -90,35 +90,48 @@ index d391f2b..3399c00 100644
 +    const std::vector<std::optional<PerFrameMetadataBlob>>& perFrameMetadata) {
      DEBUG_LOG("%s: layer:%" PRId64, __FUNCTION__, mId);
  
-+    // the task id SurfaceFlinger sends as a blob of its own key (frameworks-native-0022); other blobs: not used
++    // the task id and the window SurfaceFlinger sends as blobs of their own keys (frameworks-native-0022); other blobs:
++    // not used
 +    constexpr int32_t kTaskIdBlobKey = 0x41484c01;
++    constexpr int32_t kWindowBlobKey = 0x41484c02;
 +    for (const auto& blob : perFrameMetadata) {
 +        if (blob && static_cast<int32_t>(blob->key) == kTaskIdBlobKey && blob->blob.size() == sizeof(mTaskId)) {
 +            memcpy(&mTaskId, blob->blob.data(), sizeof(mTaskId));
++        }
++        if (blob && static_cast<int32_t>(blob->key) == kWindowBlobKey &&
++            blob->blob.size() == sizeof(mWindowType) + sizeof(mWindowId)) {
++            memcpy(&mWindowType, blob->blob.data(), sizeof(mWindowType));
++            memcpy(&mWindowId, blob->blob.data() + sizeof(mWindowType), sizeof(mWindowId));
 +        }
 +    }
      return HWC3::Error::None;
  }
  
 diff --git a/hals/hwc3/Layer.h b/hals/hwc3/Layer.h
-index 22ac4e9..d6dc310 100644
+index 22ac4e9..fdc7f6a 100644
 --- a/hals/hwc3/Layer.h
 +++ b/hals/hwc3/Layer.h
-@@ -90,6 +90,9 @@ class Layer {
+@@ -90,6 +90,13 @@ class Layer {
  
      HWC3::Error setPerFrameMetadataBlobs(
          const std::vector<std::optional<PerFrameMetadataBlob>>& perFrameMetadata);
 +    // the task the layer belongs to (SurfaceFlinger's generic layer metadata org.chromium.arc.V1_0.TaskId, sent as a
 +    // per-frame metadata blob, frameworks-native-0022); 0: none
 +    int32_t getTaskId() const { return mTaskId; }
++    // the window the layer belongs to (SurfaceFlinger's generic layer metadata org.ahl.V1_0.Window,
++    // frameworks-native-0022): WindowManager's window type and the id of the layer that carries it; 0: none
++    int32_t getWindowType() const { return mWindowType; }
++    uint32_t getWindowId() const { return mWindowId; }
  
      HWC3::Error setLuts(const Luts& luts);
      bool hasLuts() const;
-@@ -120,6 +123,7 @@ class Layer {
+@@ -120,6 +127,9 @@ class Layer {
      std::optional<std::array<float, 16>> mColorTransform;
      float mBrightness = 1.0f;
      bool mHasLuts = false;
 +    int32_t mTaskId = 0;
++    int32_t mWindowType = 0;
++    uint32_t mWindowId = 0;
  };
  
  }  // namespace aidl::android::hardware::graphics::composer3::impl

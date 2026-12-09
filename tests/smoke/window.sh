@@ -155,7 +155,7 @@ waitfor "hwc3-wayland: -> broker: gone $T4( |\$)" 10; waitfor "hwc3-wayland: -> 
 sleep 2; shot two
 timeout 60 bash $B/box.sh am cmd dumpsys activity activities > $O/activities.txt 2>&1
 timeout 60 bash $B/box.sh am cmd dumpsys activity containers > $O/containers.txt 2>&1
-at() { grep -oE "hwc3-wayland: task $1 at [0-9]+,[0-9]+ [0-9]+x[0-9]+" $L | tail -1 | awk '{split($5, p, ","); split($6, s, "x"); print p[1], p[2], s[1], s[2]}'; }
+at() { grep -oE -- "hwc3-wayland: task $1 at [0-9]+,[0-9]+ [0-9]+x[0-9]+" $L | tail -1 | awk '{split($5, p, ","); split($6, s, "x"); print p[1], p[2], s[1], s[2]}'; }
 TH=$(grep -oE '#[0-9]+ type=home A=[0-9]+:io.github.jimbambuli.apkstarter' $O/activities.txt | head -1 | cut -d' ' -f1 | tr -d '#')   # the starter app's
 read -r X1 Y1 W1 H1 < <(at $T1); read -r X2 Y2 W2 H2 < <(at $T2)   # where the tasks are on the display (the bridge's view)
 timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf.txt 2>&1
@@ -234,6 +234,32 @@ nf=$(grep -c "keyboard focus on task $T1\$" $L)
 if [ $C = kwin ]; then drive $P "close:=>HELLO onDestroy task $T1" >> $O/drive.txt 2>&1
 else waitfor "keyboard focus on task $T1\$" 5 $((nf + 1)) || waitfor "keyboard focus on task $T1\$" 1; combo 56 62 > /dev/null 2>&1; fi
 waitfor "hwc3-wayland: -> broker: gone $T1" 10; sleep 1
+# a dialog of the system (no task), over the app the user works in: hello, started again and clicked into (active), crashes
+# with its window shown (a broadcast asks it); the system's crash dialog (AppErrorDialog; AOSP's global setting
+# show_first_crash_dialog shows it at the first crash, as at a repeated one) is a window of the desktop of its own, activated
+# with a token for the click; the user clicks its button "Close app" (its place from WindowManager's view dump; KWin: on the
+# window by scripting; Mutter: the window centred, its setting center-new-windows)
+sh settings put global show_first_crash_dialog 1 > /dev/null 2>&1
+[ $C = mutter ] && { printf "[org/gnome/mutter]\ncenter-new-windows=true\n" >> $XDG_CONFIG_HOME/glib-2.0/settings/keyfile; sleep 1; }
+sh activity start-activity -n $P/.Main > $O/start-crash.txt 2>&1
+for i in $(seq 300); do T5=$(grep -oE "hwc3-wayland: task [0-9]+: app $P " $L | awk '{print $3}' | tr -d : | grep -vxE "$T1|$T4" | head -1); [ -n "$T5" ] && break; sleep 0.1; done
+waitfor "hwc3-wayland: -> broker: shown $T5( |\$)" 30; sleep 1; shot five
+read -r _ x y w h < <(grep -m1 '^area' $O/areas-five.txt 2>/dev/null)
+[ -n "$h" ] && click $((x + w / 2)) $((y + h / 2)) > $O/input-crash.txt 2>&1
+waitfor "hwc3-wayland: keyboard focus on task $T5\$" 5
+sh activity broadcast -a io.github.jimbambuli.ahl.hello.CRASH -p $P > $O/start-crash-2.txt 2>&1
+waitfor "hwc3-wayland: task -[0-9]+: a system dialog of no task" 20
+SW=$(grep -oE "hwc3-wayland: task -[0-9]+: a system dialog of no task" $L | tail -1 | awk '{print $3}' | tr -d :)
+waitfor "hwc3-wayland: task $SW: first frame" 20; sleep 1; shot crash
+read -r SX SY SWW SWH < <(at "$SW")
+for i in $(seq 50); do sh window dump-visible-window-views > $O/views-crash.zip 2> /dev/null
+  CB=$(python3 -I $B/viewdump.py $O/views-crash.zip 'Application Error' 2> /dev/null | tee $O/views-crash.txt | python3 -I $B/viewdump.py --pick id/aerr_close) && break; sleep 0.2; done
+read -r BX BY <<< "$CB"
+if [ -n "$BY" ] && [ -n "$SWH" ]; then
+  if [ $C = kwin ]; then drive android "tapxy:$((BX - SX)),$((BY - SY))" >> $O/drive.txt 2>&1
+  else click $(( (1600 - SWW) / 2 + BX - SX )) $(( (1400 - SWH) / 2 + BY - SY )) >> $O/input-crash.txt 2>&1; fi
+fi
+waitfor "hwc3-wayland: task $SW: xdg_toplevel destroyed" 10
 # the display's rate is the test monitor's: an app's Choreographer on its window (ndktest's part vsync: a view that draws
 # every frame, 300 frames each of Choreographer on the main thread, on a thread of its own and AChoreographer)
 N=io.github.jimbambuli.ahl.ndktest
@@ -288,6 +314,11 @@ DPI=$(awk -v s=$SC 'BEGIN {printf "%d", 160 * s + 0.5}'); SCF=$(awk -v s=$SC 'BE
 chk "the desktop's scale $SCF: the display has the output's pixels, the density is $DPI dpi (160 per logical pixel)" "grep -qE 'hwc3-wayland: connected; .*: display [0-9]+x[0-9]+, logical [0-9]+x[0-9]+, scale $SCF' $L && grep -qE 'desktop tasks: the desktop.s scale .*: density $DPI dpi' $O/broker.log && grep -q 'HELLO density $DPI task $T1' $L"
 chk "closing gamepad's window removes its task; hello's window stays and shows hello" "grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $T2' $L && ! sed -n '/broker: gone $T2/,/broker: close $T1/p' $L | grep -q 'broker: gone $T1' && wide '$RW' $O/areas-four.txt"
 chk "closing hello's window removes its task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' $L"
+PC=$(ln1 "hwc3-wayland: pointer button 272 down on task $SW "); GONE=$(ln1 "hwc3-wayland: task $SW: xdg_toplevel destroyed")
+chk "a dialog of the system of no task (hello's crash dialog, AppErrorDialog) is a window of the desktop of its own: named as the system, with its pixels as a subsurface" "[ -n '$SW' ] && grep -q 'HELLO crash asked task $T5' $L && grep -qE 'hwc3-wayland: task $SW: xdg_toplevel \"[^\"]*\" app id android ' $L && grep -qE 'hwc3-wayland: layer [0-9]+ of task $SW: a subsurface of its window' $L && grep -q 'hwc3-wayland: task $SW: first frame' $L"
+chk "... activated over hello, the active window, with a token for the user's click there; it has the keyboard" "grep -q 'hwc3-wayland: task $SW: started by task $T5: a token for its input' $L && grep -q 'hwc3-wayland: keyboard focus on task $SW\$' $L"
+chk "... the user's click on its button Close app ($CB) closes it: hello's process ends, the dialog's window goes" "[ -n '$PC' ] && [ -n '$GONE' ] && [ '$PC' -lt '$GONE' ] && grep -qE 'Process $P \\(pid [0-9]+\\) has died' $L"
+chk "no window timed out waiting for input (no ANR: the system dialog did not hold the focus unseen)" "! grep -q 'Input dispatching timed out' $L"
 :
 MHZ=$(grep -oE 'hwc3-wayland: connected; .* [0-9]+ mHz: display' $L | head -1 | awk '{print $(NF-2)}')
 HZ=$(awk -v m="$MHZ" 'BEGIN {printf "%.2f", m / 1000}')

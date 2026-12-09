@@ -60,6 +60,13 @@ public class Main extends Activity {
                         | android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
             }
         }, new android.content.IntentFilter("io.github.jimbambuli.ahl.hello.START_HIDDEN"), RECEIVER_EXPORTED);
+        // a crash of the app with its window shown (window.sh): the system's crash dialog (AppErrorDialog), a window of no task
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, android.content.Intent in) {
+                log("crash asked task " + getTaskId());
+                throw new IllegalStateException("HELLO crash asked by the test");
+            }
+        }, new android.content.IntentFilter("io.github.jimbambuli.ahl.hello.CRASH"), RECEIVER_EXPORTED);
         // the window's bounds on the display whenever its size changes (a desktop's resize: no relaunch below the app's size buckets)
         getWindow().getDecorView().addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)
