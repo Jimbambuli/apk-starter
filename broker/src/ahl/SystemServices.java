@@ -194,6 +194,12 @@ final class SystemServices {
                 new Class<?>[] {android.content.Context.class, com.android.server.pm.PackageManagerService.class}, ctx, pms));
         steps.put("locksettings", () -> ssm.startService("com.android.server.locksettings.LockSettingsService$Lifecycle"));
         steps.put("devicepolicy", () -> ssm.startService("com.android.server.devicepolicy.DevicePolicyManagerService$Lifecycle"));
+        steps.put("statusbar", () -> {
+            com.android.server.statusbar.StatusBarManagerService statusBar = new com.android.server.statusbar.StatusBarManagerService(ctx);
+            statusBar.publishGlobalActionsProvider();
+            android.os.ServiceManager.addService(android.content.Context.STATUS_BAR_SERVICE, statusBar, false,
+                    1 << 2 | 1 << 4);   // IServiceManager's DUMP_FLAG_PRIORITY_NORMAL | DUMP_FLAG_PROTO (not in the compile SDK)
+        });
         steps.put("deviceidle", () -> ssm.startService("com.android.server.DeviceIdleController"));
         steps.put("netmanagement", () -> {
             networkManagement = com.android.server.net.NetworkManagementService.create(ctx);

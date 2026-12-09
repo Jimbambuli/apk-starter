@@ -82,6 +82,8 @@ step hibernation        :1963 AppHibernationService
 step artmanager         :1967 DexOptHelper.initializeArtManagerLocal
 step locksettings       :1999 LockSettingsService
 step devicepolicy       startOtherServices DevicePolicyManagerService
+step statusbar          :2048-2057 StatusBarManagerService: the system's side of the status bar; with no SystemUI no bar registers
+#                       with it (its calls to the bar do nothing); BiometricService's context needs it (BiometricContextProvider)
 step deviceidle         :2032 DeviceIdleController
 step netmanagement      :2155-2158 NetworkManagementService
 step fonts              :2164-2165 FontManagerService: the system font map an app gets at bindApplication (AMS attachApplicationLocked)
