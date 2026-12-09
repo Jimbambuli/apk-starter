@@ -184,7 +184,10 @@ waitfor "hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH" 10; sleep 1; shot th
 nf=$(grep -c "keyboard focus on task $T2\$" $L)
 if [ $C = kwin ]; then drive $E "close:=>hwc3-wayland: -> broker: gone $T2" >> $O/drive.txt 2>&1
 else combo 56 15 > /dev/null 2>&1; waitfor "keyboard focus on task $T2\$" 5 $((nf + 1)) && combo 56 62 > /dev/null 2>&1; fi
-waitfor "hwc3-wayland: -> broker: gone $T2" 10; sleep 2; shot four
+waitfor "hwc3-wayland: -> broker: gone $T2" 10
+# KWin keeps a window's centre when scripting resizes it (hello's left edge left the screen): the user moves it back
+[ $C = kwin ] && drive $P "move:20,20" >> $O/drive.txt 2>&1
+sleep 2; shot four
 NL=$(wc -l < $L)   # the log before the wheel and the drag (the check of the resize above reads only that)
 # the desktop's wheel over hello's window: down one detent, then up one (KWin: fake input's axis 15, Mutter: a discrete step)
 read -r _ x y w h < <(grep -m1 '^area' $O/areas-four.txt 2>/dev/null)
@@ -257,7 +260,7 @@ chk "a key of the desktop's keyboard arrives in hello's activity" "grep -q 'HELL
 chk "a second app (gamepad): its own task and toplevel, named as the app, while hello's window stays" "[ -n '$T2' ] && [ '$T1' != '$T2' ] && grep -q 'hwc3-wayland: task $T2: xdg_toplevel \"Gamepad\" app id $E ' $L && ! sed -n '/broker: shown $T2/,/broker: close $T2/p' $L | grep -q 'broker: gone $T1'"
 chk "... the screenshot shows hello's pixels beside it, as wide as hello's task" "wide '$W1' $O/areas-two.txt"
 chk "the desktop activates gamepad's window (KWin: a click on it; Mutter: Alt+Tab): it has the keyboard: the key B does not reach hello" "grep -q 'hwc3-wayland: keyboard focus on task $T2' $L && grep -q 'desktop tasks: focus $T2' $O/broker.log && grep -q 'hwc3-wayland: key 48 up' $L && ! grep -q 'HELLO key .* KEYCODE_B' $L"
-chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = 600x700 ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && head -n $NL $L | grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
+chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = $(awk -v s=$SC 'BEGIN {printf "%dx%d", 600 * s, 700 * s}') ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && head -n $NL $L | grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
 chk "the desktop's wheel scrolls in hello's window where the pointer is: down (AXIS_VSCROLL < 0), then up" "grep -qE 'HELLO scroll v -[0-9.]+ h 0.0 at [0-9]+,[0-9]+ task $T1' $L && grep -qE 'HELLO scroll v [1-9][0-9.]* h 0.0 at [0-9]+,[0-9]+ task $T1' $L"
 chk "a drag of the window's size: $RN sizes from the desktop, the task at the last ($RS) $RT s after it (at most 1.5 s)" "[ '${RN:-0}' -ge 5 ] && awk -v t='$RT' 'BEGIN {exit !(t != \"never\" && t <= 1.5)}'"
 DPI=$(awk -v s=$SC 'BEGIN {printf "%d", 160 * s + 0.5}'); SCF=$(awk -v s=$SC 'BEGIN {printf "%.3f", s}')
