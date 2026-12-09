@@ -15,6 +15,9 @@ finish-args:
   - --device=dri
   # the broker (ConnectivityService) and apps holding INTERNET; apps without it get --no-network
   - --share=network
+  # the desktop's PipeWire: the audio HAL's streams (apk-starter names it to the broker as AHL_PIPEWIRE); thread priorities
+  # through the Realtime portal
+  - --filesystem=xdg-run/pipewire-0
   # the desktop's networks (ahl.HostNetwork)
   - --system-talk-name=org.freedesktop.NetworkManager
   # the desktop session's idle and lock state, which Android's display follows (ahl.DesktopIdle)
@@ -30,8 +33,9 @@ modules:
       # the render server of its processes with the GPU (components/venus.sh, broker/box.sh hal)
       - cp -a venus /app/ahl/
       - if [ -d starter ]; then cp -a starter /app/ahl/; fi
-      # the desktop bridge's D-Bus library against the runtime's GIO
-      - sh hostlibs.sh broker/flatpak-src /app/ahl/broker && rm -r /app/ahl/broker/flatpak-src
+      # our code that links the desktop side's libraries (the bridge's GIO, the VA-API helper's FFmpeg and libva) against the
+      # runtime's (flatpak/src/hostlibs.sh)
+      - sh hostlibs.sh /app/ahl && rm -r /app/ahl/broker/flatpak-src /app/ahl/own/flatpak-src
       # the test apps of the tree (components/broker.sh from tests/apps, for the smoke parts and flatpak/devcase.sh) are not
       # part of the product
       - find /app/ahl/broker -maxdepth 1 -name '*.apk' -delete

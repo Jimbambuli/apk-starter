@@ -22,5 +22,7 @@ build() {
   else meson setup $B $R/native $MESON_ARGS --prefix=/ --libdir=lib > $LOG.setup; fi
   nice -n 19 ionice -c3 meson compile -C $B -j 4
   DESTDIR=$OUT meson install -C $B --no-rebuild --quiet
+  # the VA-API helper's source for the Flatpak, which builds it against the runtime's FFmpeg (flatpak/src/hostlibs.sh)
+  mkdir -p $OUT/flatpak-src; cp $R/native/vaapi.c $R/aosp/vendor/ahl/hal/codec2/ahl_vaapi.h $OUT/flatpak-src/
   release_slots
 }
