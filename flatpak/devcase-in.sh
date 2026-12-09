@@ -37,6 +37,10 @@ case $C in
     for i in $(seq 600); do grep -qs 'WEB pixels' $O/logcat.txt && break; sleep 0.1; done
     grep -h 'WEB ' $O/logcat.txt > $O/web.txt
     ls /dev/socket/zygote_child > $O/zygote-child.txt 2>&1; grep -o '@com.android.internal.os.WebViewZygoteInit/[^ ]*' /proc/net/unix > $O/abstract.txt;;
+  win)   # hello's window on the test session's desktop (devcase.sh: KWin); the screenshot while it is shown
+    app $A/hello.apk io.github.jimbambuli.ahl.hello
+    for i in $(seq 300); do grep -qsE 'hwc3-wayland: -> broker: shown [0-9]+' $O/logcat.txt && break; sleep 0.1; done
+    sleep 2; : > $O/shot-now; for i in $(seq 150); do [ -e $O/shot-done ] && break; sleep 0.1; done;;
   starter) sleep 10;;   # the system services' steps (broker.log), the roles (logcat)
   dex)
     for a in hello; do p=io.github.jimbambuli.ahl.$a

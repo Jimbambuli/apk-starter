@@ -71,11 +71,53 @@
 
 static uint32_t told;   // one bit per deviation already reported
 
-static void* real(const char* name) { return dlsym(RTLD_NEXT, name); }
+// The functions this library stands in front of, resolved once while the process has one thread (its constructor, or an
+// earlier library's constructor calling one of them), never later at a call: dlsym takes the linker's lock, and some of
+// them are called with other locks held. Scudo names its mappings with prctl(PR_SET_VMA) under a size class' lock; a dlopen
+// on another thread holds the linker's lock and allocates in a library's constructor. A dlsym in prctl deadlocked both (an
+// app's RenderThread and every thread that allocated after it, before the app's first frame).
+static struct {
+    ssize_t (*readlink)(const char*, char*, size_t);
+    int (*connect)(int, const struct sockaddr*, socklen_t);
+    int (*unshare)(int);
+    int (*mount)(const char*, const char*, const char*, unsigned long, const void*);
+    int (*prctl)(int, ...);
+    int (*chown)(const char*, uid_t, gid_t);
+    int (*lchown)(const char*, uid_t, gid_t);
+    int (*fchown)(int, uid_t, gid_t);
+    int (*setpriority)(int, id_t, int);
+    int (*getsockopt)(int, int, int, void*, socklen_t*);
+    const prop_info* (*property_find)(const char*);
+    void (*property_read_callback)(const prop_info*, void (*)(void*, const char*, const char*, uint32_t), void*);
+    int (*property_get)(const char*, char*);
+    int (*log_print)(int, const char*, const char*, ...);   // liblog's, when the program has it
+} next;
+
+static int32_t resolved;
+
+static void resolve_next(void) {
+    next.readlink = (ssize_t (*)(const char*, char*, size_t))dlsym(RTLD_NEXT, "readlink");
+    next.connect = (int (*)(int, const struct sockaddr*, socklen_t))dlsym(RTLD_NEXT, "connect");
+    next.unshare = (int (*)(int))dlsym(RTLD_NEXT, "unshare");
+    next.mount = (int (*)(const char*, const char*, const char*, unsigned long, const void*))dlsym(RTLD_NEXT, "mount");
+    next.prctl = (int (*)(int, ...))dlsym(RTLD_NEXT, "prctl");
+    next.chown = (int (*)(const char*, uid_t, gid_t))dlsym(RTLD_NEXT, "chown");
+    next.lchown = (int (*)(const char*, uid_t, gid_t))dlsym(RTLD_NEXT, "lchown");
+    next.fchown = (int (*)(int, uid_t, gid_t))dlsym(RTLD_NEXT, "fchown");
+    next.setpriority = (int (*)(int, id_t, int))dlsym(RTLD_NEXT, "setpriority");
+    next.getsockopt = (int (*)(int, int, int, void*, socklen_t*))dlsym(RTLD_NEXT, "getsockopt");
+    next.property_find = (const prop_info* (*)(const char*))dlsym(RTLD_NEXT, "__system_property_find");
+    next.property_read_callback = (void (*)(const prop_info*, void (*)(void*, const char*, const char*, uint32_t), void*))
+                                  dlsym(RTLD_NEXT, "__system_property_read_callback");
+    next.property_get = (int (*)(const char*, char*))dlsym(RTLD_NEXT, "__system_property_get");
+    next.log_print = (int (*)(int, const char*, const char*, ...))dlsym(RTLD_DEFAULT, "__android_log_print");
+    __atomic_store_n(&resolved, 1, __ATOMIC_RELEASE);
+}
+#define NEXT(f) (__atomic_load_n(&resolved, __ATOMIC_ACQUIRE) != 0 ? next.f : (resolve_next(), next.f))
+
 static void tell(uint32_t bit, const char* what) {
     if ((__atomic_fetch_or(&told, 1u << bit, __ATOMIC_RELAXED) & (1u << bit)) != 0) return;
-    int (*p)(int, const char*, const char*, ...) = (int (*)(int, const char*, const char*, ...))dlsym(RTLD_DEFAULT, "__android_log_print");
-    if (p != NULL) p(5 /* ANDROID_LOG_WARN */, "ahl-appzygote", "pid %d: %s", getpid(), what);
+    if (NEXT(log_print) != NULL) next.log_print(5 /* ANDROID_LOG_WARN */, "ahl-appzygote", "pid %d: %s", getpid(), what);
 }
 
 static int32_t refused(int32_t rc) { return rc != 0 && (errno == EPERM || errno == EINVAL); }
@@ -132,7 +174,7 @@ gid_t getgid(void) { return own_gid >= 0 ? (gid_t)own_gid : app_uid >= 0 ? (gid_
 gid_t getegid(void) { return own_gid >= 0 ? (gid_t)own_gid : app_uid >= 0 ? (gid_t)app_uid : (gid_t)syscall(SYS_getegid); }
 
 ssize_t readlink(const char* p, char* buf, size_t n) {
-    ssize_t r = ((ssize_t (*)(const char*, char*, size_t))real("readlink"))(p, buf, n);
+    ssize_t r = NEXT(readlink)(p, buf, n);
     if (r <= 0 || world_len == 0 || strncmp(p, "/proc/self/fd/", 14) != 0 || (size_t)r <= world_len ||
         strncmp(buf, world, world_len) != 0 || buf[world_len] != '/') return r;
     memmove(buf, buf + world_len, (size_t)r - world_len);
@@ -141,7 +183,7 @@ ssize_t readlink(const char* p, char* buf, size_t n) {
 }
 
 int connect(int fd, const struct sockaddr* a, socklen_t len) {
-    int (*f)(int, const struct sockaddr*, socklen_t) = (int (*)(int, const struct sockaddr*, socklen_t))real("connect");
+    int (*f)(int, const struct sockaddr*, socklen_t) = NEXT(connect);
     const struct sockaddr_un* u = (const struct sockaddr_un*)a;
     if ((isolated < 0 && own_uid < 0) || a == NULL || a->sa_family != AF_UNIX || strcmp(u->sun_path, "/dev/socket/rpc_servicemanager") != 0) return f(fd, a, len);
     struct sockaddr_un own = {.sun_family = AF_UNIX};
@@ -165,14 +207,14 @@ int setgroups(size_t n, const gid_t* list) {
     return 0;
 }
 int unshare(int flags) {
-    int32_t rc = ((int (*)(int))real("unshare"))(flags);
+    int32_t rc = NEXT(unshare)(flags);
     if (rc == 0 || errno != EPERM || flags != CLONE_NEWNS) return rc;
     tell(3, "unshare(CLONE_NEWNS) refused by the sandbox, reported as done");
     errno = 0;
     return 0;
 }
 int mount(const char* src, const char* target, const char* type, unsigned long flags, const void* data) {
-    int32_t rc = ((int (*)(const char*, const char*, const char*, unsigned long, const void*))real("mount"))(src, target, type, flags, data);
+    int32_t rc = NEXT(mount)(src, target, type, flags, data);
     if (rc == 0 || errno != EPERM || target == NULL || strcmp(target, "/") != 0 || flags != (MS_SLAVE | MS_REC)) return rc;
     tell(4, "mount(/, MS_SLAVE|MS_REC) refused by the sandbox, reported as done");
     errno = 0;
@@ -183,7 +225,7 @@ int prctl(int op, ...) {
     va_start(ap, op);
     unsigned long a2 = va_arg(ap, unsigned long), a3 = va_arg(ap, unsigned long), a4 = va_arg(ap, unsigned long), a5 = va_arg(ap, unsigned long);
     va_end(ap);
-    int (*f)(int, ...) = (int (*)(int, ...))real("prctl");
+    int (*f)(int, ...) = NEXT(prctl);
     int32_t rc = f(op, a2, a3, a4, a5);
     if (rc == 0 || errno != EPERM || op != PR_CAPBSET_DROP) return rc;
     if (f(PR_CAPBSET_READ, a2, 0, 0, 0) == 0) tell(5, "prctl(PR_CAPBSET_DROP) of a capability not in the bounding set, reported as done");
@@ -198,9 +240,9 @@ static int32_t owner_kept(int32_t rc) {
     errno = 0;
     return 0;
 }
-int chown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("chown"))(p, u, g)); }
-int lchown(const char* p, uid_t u, gid_t g) { return owner_kept(((int (*)(const char*, uid_t, gid_t))real("lchown"))(p, u, g)); }
-int fchown(int fd, uid_t u, gid_t g) { return owner_kept(((int (*)(int, uid_t, gid_t))real("fchown"))(fd, u, g)); }
+int chown(const char* p, uid_t u, gid_t g) { return owner_kept(NEXT(chown)(p, u, g)); }
+int lchown(const char* p, uid_t u, gid_t g) { return owner_kept(NEXT(lchown)(p, u, g)); }
+int fchown(int fd, uid_t u, gid_t g) { return owner_kept(NEXT(fchown)(fd, u, g)); }
 int capset(cap_user_header_t h, const cap_user_data_t d) {
     int32_t rc = (int32_t)syscall(SYS_capset, h, d);   // bionic: a plain system call as well
     if (rc == 0 || errno != EPERM) return rc;
@@ -209,7 +251,7 @@ int capset(cap_user_header_t h, const cap_user_data_t d) {
     return 0;
 }
 int setpriority(int which, id_t who, int prio) {
-    int32_t rc = ((int (*)(int, id_t, int))real("setpriority"))(which, who, prio);
+    int32_t rc = NEXT(setpriority)(which, who, prio);
     if (rc == 0 || (errno != EACCES && errno != EPERM)) return rc;
     tell(8, "setpriority refused (RLIMIT_NICE), niceness kept, reported as done");
     errno = 0;
@@ -217,7 +259,7 @@ int setpriority(int which, id_t who, int prio) {
 }
 
 int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
-    int32_t rc = ((int (*)(int, int, int, void*, socklen_t*))real("getsockopt"))(fd, level, name, value, len);
+    int32_t rc = NEXT(getsockopt)(fd, level, name, value, len);
     if (rc != 0 || level != SOL_SOCKET || name != SO_PEERCRED || len == NULL || *len < sizeof(struct ucred)) return rc;
     struct ucred* c = (struct ucred*)value;
     if (c->pid != 0) {
@@ -242,19 +284,19 @@ static int32_t own(const char* name) {
     return -1;
 }
 const prop_info* __system_property_find(const char* name) {
-    const prop_info* pi = ((const prop_info* (*)(const char*))real("__system_property_find"))(name);
+    const prop_info* pi = NEXT(property_find)(name);
     int32_t i = own(name);
     if (i >= 0) own_info[i] = pi;
     return pi;
 }
 void __system_property_read_callback(const prop_info* pi, void (*cb)(void*, const char*, const char*, uint32_t), void* cookie) {
     for (uint32_t i = 0; i < 3; i++) if (pi != NULL && pi == own_info[i]) { cb(cookie, own_name[i], own_value[i], 0); return; }
-    ((void (*)(const prop_info*, void (*)(void*, const char*, const char*, uint32_t), void*))real("__system_property_read_callback"))(pi, cb, cookie);
+    NEXT(property_read_callback)(pi, cb, cookie);
 }
 int __system_property_get(const char* name, char* value) {
     int32_t i = own(name);
     if (i >= 0) { strcpy(value, own_value[i]); return (int)strlen(value); }
-    return ((int (*)(const char*, char*))real("__system_property_get"))(name, value);
+    return NEXT(property_get)(name, value);
 }
 
 // init's part of init.zygote64.rc: a listening socket NAME at /dev/socket/NAME, its descriptor in ANDROID_SOCKET_NAME
@@ -273,6 +315,7 @@ static void init_socket(const char* name) {
     setenv(k, v, 1);
 }
 __attribute__((constructor)) static void zygote_sockets(void) {
+    resolve_next();
     const char* v = getenv("AHL_UID");   // the zygote's views (Flatpak, above), kept by its children (forks), not in their environment
     if (v != NULL) { app_uid = (int32_t)strtol(v, NULL, 10); unsetenv("AHL_UID"); }
     if (getenv("AHL_UIDS") != NULL) { shared = 1; unsetenv("AHL_UIDS"); }
