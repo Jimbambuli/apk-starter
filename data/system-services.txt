@@ -112,6 +112,8 @@ step ready              :3107-3474 lock settings ready, boot phases 480-600, Per
 step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
 step desktopidle        AHL: Android's display follows the desktop session (logind IdleHint/LockedHint/PrepareForSleep, org.freedesktop.ScreenSaver)
 #                       and keeps it awake while Android keeps its display on (portal Inhibit, org.freedesktop.ScreenSaver.Inhibit): ahl.DesktopIdle
+step sessionend         AHL: the world ends with the desktop session (logind PrepareForShutdown under a delay inhibitor, the end of the
+#                       session's Flatpak portal): AOSP's shutdown, no sandbox starts after it: ahl.SessionEnd
 #
 # Stand-ins (named gaps, draft 7.2 §4): NAME DESCRIPTOR zero:METHODS, then why. The methods of zero: (comma-separated, * for
 # all) are answered without an exception and with zero values, every other one with EX_UNSUPPORTED_OPERATION (draft 7.2 §4:

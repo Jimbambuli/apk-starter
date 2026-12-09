@@ -2,7 +2,7 @@
 # life.sh TREE OUTDIR [PART...] : the broker's life in the Flatpak (command apk-starter), in a private headless session
 #   survive  it outlives the command (its instance, its pipe), has none of its variables; stop from another instance
 #   double   20 cold starts, two commands at once; idle: it ends 10 s after the last command; guard: kill -9 -1 only in
-#            the broker's own instance; portal: stop after flatpak-portal was restarted
+#            the broker's own instance; portal: the world ends with the session's Flatpak portal (no new sandbox)
 #   update   FP_UPDATE (a command that installs another commit of FP_REF) while an app runs, and while none does
 #   boot     the Background portal (a fake): asked when an alarm stands, entry gone at the end, alarms taken over after a hard end, a boot of the machine, refusal
 #   ready    "background" through the (fake) portal: asked at once, also after an earlier no; the broker stays; off: the entry goes, it ends
@@ -63,9 +63,13 @@ G
   FP_FILESYSTEMS=$RUN/fs FP_COMMAND=bash bash $F/fprun.sh $RUN/fs/g.sh > $O/guard.txt 2>&1
   chk "no kill -9 -1 in the caller's instance" "grep -q '^alive' $O/guard.txt && [ \$(grep -c 'nothing to do' $O/guard.txt) = 2 ]";;
 portal)
-  cli start $P > /dev/null 2>&1; kill $PP; wait $PP; portal
-  cli stop > $O/stop2.txt 2>&1; sleep 2; : > $O/left.txt; left > /dev/null
-  chk "stop after a restart of the portal" "grep -q '^stopped' $O/stop2.txt && ! grep -q dalvikvm64 $O/left.txt"; sed 's/^/after portal restart: /' $O/left.txt >> $O/times.txt
+  # as a desktop ends its session: its services stop (KDE's plasma-shutdown stops flatpak-portal.service before the reboot)
+  cli start $P > /dev/null 2>&1; until_ 20 grep -q activityResumed $W/log/broker.log; kill $PP; wait $PP
+  chk "the session's Flatpak portal ends: the world shuts down as a device (ahl.SessionEnd)" \
+    "until_ 30 '! runs' && grep -q 'session end: the session.s Flatpak portal ended' $W/log/broker.log && grep -q 'ShutdownThread: Performing low-level shutdown' $W/log/system.log"
+  chk "... and starts no sandbox after it (no new portal)" "! sed -n '/session end: /,\$p' $W/log/broker.log | grep -q 'hals: started\|forked by AOSP.s zygote'"
+  portal; : > $O/left.txt; left > /dev/null; sed 's/^/after the portal: /' $O/left.txt >> $O/times.txt
+  chk "... no process of the world is left" "! grep -q dalvikvm64 $O/left.txt"
   # known: the empty outer bwrap of a sub-sandbox stays when the portal that watched it is gone
   for q in $(awk '/ bwrap --args/ {print $1}' $O/left.txt | sort -u); do kill -9 $q; done; chk "nothing else is left" gone;;
 update) [ -n "$FP_UPDATE" ] || { echo "FAIL FP_UPDATE not set" >> $R; continue; }

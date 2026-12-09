@@ -361,6 +361,7 @@ final class SystemZygote {
         /** starts the sandbox with the zygote (box.sh appzygote NAME UID SOCK) and waits for its socket; shared: the list
          *  of the shared sandbox' packages (a file), null for an app's own sandbox */
         private void launch(String pkg, int uid, String code, boolean inet, boolean staged, String shared) throws Exception {
+            if (!SessionEnd.mayStart()) throw new java.io.IOException("the session ends: no sandbox for " + pkg);
             AppZygote z = this;
             reportExits(pkg, z);
             z.isolated = Broker.sockDir + "/" + (shared != null ? pkg : String.valueOf(uid)) + ".iso";
