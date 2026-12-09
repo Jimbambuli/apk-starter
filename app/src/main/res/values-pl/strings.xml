@@ -4,6 +4,7 @@
     <string name="back">Wstecz</string>
     <string name="search">Szukaj aplikacji</string>
     <string name="install_apk">Zainstaluj APK</string>
+    <string name="no_file_picker">Brak wyboru plików w systemie: nie można wybrać pliku APK.</string>
     <string name="sort">Sortuj</string>
     <string name="sort_name">Nazwa</string>
     <string name="sort_installed">Ostatnio zainstalowane</string>

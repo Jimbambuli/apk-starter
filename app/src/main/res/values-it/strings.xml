@@ -4,6 +4,7 @@
     <string name="back">Indietro</string>
     <string name="search">Cerca app</string>
     <string name="install_apk">Installa APK</string>
+    <string name="no_file_picker">Nessun selettore di file nel sistema: impossibile scegliere un file APK.</string>
     <string name="sort">Ordina</string>
     <string name="sort_name">Nome</string>
     <string name="sort_installed">Ultima installazione</string>
