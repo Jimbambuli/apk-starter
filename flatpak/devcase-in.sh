@@ -40,8 +40,7 @@ case $C in
   session)   # the session ends as KDE ends it: its services stop, flatpak-portal among them (devcase.sh on portal-end-now)
     app $A/hello.apk io.github.jimbambuli.ahl.hello
     for i in $(seq 300); do grep -qs 'HELLO onResume' $O/logcat.txt && break; sleep 0.1; done
-    : > $O/portal-end-now
-    for i in $(seq 300); do kill -0 $w 2> /dev/null || break; sleep 0.1; done; kill -0 $w 2> /dev/null || : > $O/world-ended;;
+    : > $O/portal-end-now; for i in $(seq 300); do sleep 0.1; done;;   # the world's end ends this shell too (device-world.sh: kill -1)
   win)   # hello's window on the test session's desktop (devcase.sh: KWin); the screenshot while it is shown
     # a second app (gamepad) first, then hello: hello's window is the newest, the desktop's top one. Then gamepad's task is
     # resized over hello's place on the display: each window shows the layers of its task only

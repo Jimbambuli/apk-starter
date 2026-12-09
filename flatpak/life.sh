@@ -65,8 +65,8 @@ G
 portal)
   # as a desktop ends its session: its services stop (KDE's plasma-shutdown stops flatpak-portal.service before the reboot)
   cli start $P > /dev/null 2>&1; until_ 20 grep -q activityResumed $W/log/broker.log; kill $PP; wait $PP
-  chk "the session's Flatpak portal ends: the world shuts down as a device (ahl.SessionEnd)" \
-    "until_ 30 '! runs' && grep -q 'session end: the session.s Flatpak portal ended' $W/log/broker.log && grep -q 'ShutdownThread: Performing low-level shutdown' $W/log/system.log"
+  chk "the session's Flatpak portal ends: the broker ends at once (ahl.SessionEnd)" \
+    "until_ 30 '! runs' && grep -q 'session end: the session.s Flatpak portal ended.*: the broker ends' $W/log/broker.log"
   chk "... and starts no sandbox after it (no new portal)" "! sed -n '/session end: /,\$p' $W/log/broker.log | grep -q 'hals: started\|forked by AOSP.s zygote'"
   portal; : > $O/left.txt; left > /dev/null; sed 's/^/after the portal: /' $O/left.txt >> $O/times.txt
   chk "... no process of the world is left" "! grep -q dalvikvm64 $O/left.txt"
