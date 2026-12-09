@@ -68,6 +68,7 @@ step displayready       startOtherServices MakeDisplayReady
 step storage            :1912 StorageManagerService
 step storagestats       :1922 StorageStatsService
 step uimode             :1933 UiModeManagerService
+step locale             :1936-1942 LocaleManagerService (an app's LocaleManager: its own languages; Settings' page of an app)
 step hibernation        :1963 AppHibernationService
 step artmanager         :1967 DexOptHelper.initializeArtManagerLocal
 step locksettings       :1999 LockSettingsService
@@ -89,10 +90,12 @@ step trust              :2555-2556 TrustManagerService (KeyguardManager: MediaPr
 step mediasession       startOtherServices MediaSessionService
 step mediarouter        :2744-2751 MediaRouterService (MediaProjectionManagerService's constructor registers with it), its systemRunning at "ready" (:3538-3542)
 step shortcut           :2837-2842 ShortcutService, LauncherAppsService (an app's shortcuts; the default launcher confirms a pin request)
+step crossprofileapps   :2845-2847 CrossProfileAppsService (an app's CrossProfileApps; Settings' page of an app asks it)
 step mediaprojection    :2865-2866 MediaProjectionManagerService (an app's screen capture; the consent dialog is SystemUI's
 #                       config_mediaProjectionPermissionDialogComponent, not in the device world)
 step colordisplay       startOtherServices ColorDisplayService
 step grammatical        startOtherServices GrammaticalInflectionService
+step slice              :2935-2939 SliceManagerService (not with FEATURE_SLICES_DISABLED; an app's SliceManager, Settings' slices)
 step stats              :2950 StatsCompanion (service-statsd.jar)
 step autofill           :3049-3053 AutofillManagerService (FEATURE_AUTOFILL: the product's android.software.autofill.xml)
 step credential         :3055-3065 CredentialManagerService (FEATURE_CREDENTIALS: the product's android.software.credentials.xml)

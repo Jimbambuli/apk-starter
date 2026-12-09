@@ -183,6 +183,7 @@ final class SystemServices {
         steps.put("storage", () -> ssm.startService("com.android.server.StorageManagerService$Lifecycle"));
         steps.put("storagestats", () -> ssm.startService("com.android.server.usage.StorageStatsService$Lifecycle"));
         steps.put("uimode", () -> ssm.startService("com.android.server.UiModeManagerService"));
+        steps.put("locale", () -> ssm.startService("com.android.server.locales.LocaleManagerService"));
         steps.put("hibernation", () -> ssm.startService(com.android.server.apphibernation.AppHibernationService.class));
         steps.put("artmanager", () -> call("com.android.server.pm.DexOptHelper", "initializeArtManagerLocal",
                 new Class<?>[] {android.content.Context.class, com.android.server.pm.PackageManagerService.class}, ctx, pms));
@@ -235,9 +236,14 @@ final class SystemServices {
             ssm.startService("com.android.server.pm.ShortcutService$Lifecycle");
             ssm.startService("com.android.server.pm.LauncherAppsService");
         });
+        steps.put("crossprofileapps", () -> ssm.startService("com.android.server.pm.CrossProfileAppsService"));
         steps.put("mediaprojection", () -> ssm.startService("com.android.server.media.projection.MediaProjectionManagerService"));
         steps.put("colordisplay", () -> ssm.startService(com.android.server.display.color.ColorDisplayService.class));
         steps.put("grammatical", () -> ssm.startService("com.android.server.grammaticalinflection.GrammaticalInflectionService"));
+        steps.put("slice", () -> {
+            if (!ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_SLICES_DISABLED))
+                ssm.startService("com.android.server.slice.SliceManagerService$Lifecycle");
+        });
         steps.put("stats", () -> ssm.startServiceFromJar("com.android.server.stats.StatsCompanion$Lifecycle",
                 "/apex/com.android.os.statsd/javalib/service-statsd.jar"));
         steps.put("autofill", () -> {
