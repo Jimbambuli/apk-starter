@@ -155,7 +155,13 @@ public class MainActivity extends AppCompatActivity {
                 show();
             }
         });
-        findViewById(R.id.fab).setOnClickListener(v -> pick.launch(new String[]{"*/*"}));
+        findViewById(R.id.fab).setOnClickListener(v -> {
+            try {
+                pick.launch(new String[]{"*/*"});
+            } catch (android.content.ActivityNotFoundException e) {   // no file picker (DocumentsUI) in the system
+                message(getString(R.string.no_file_picker));
+            }
+        });
         findViewById(R.id.menu_button).setOnClickListener(this::menu);
         panes.setOnDragListener(this::onDrag);
 

@@ -4,6 +4,7 @@
     <string name="back">Terug</string>
     <string name="search">Apps zoeken</string>
     <string name="install_apk">APK installeren</string>
+    <string name="no_file_picker">Geen bestandskiezer in het systeem: kan geen APK-bestand kiezen.</string>
     <string name="sort">Sorteren</string>
     <string name="sort_name">Naam</string>
     <string name="sort_installed">Laatst geïnstalleerd</string>
