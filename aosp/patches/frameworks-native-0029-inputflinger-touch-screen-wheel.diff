@@ -1,0 +1,106 @@
+diff --git a/services/inputflinger/reader/mapper/TouchInputMapper.cpp b/services/inputflinger/reader/mapper/TouchInputMapper.cpp
+--- a/services/inputflinger/reader/mapper/TouchInputMapper.cpp
++++ b/services/inputflinger/reader/mapper/TouchInputMapper.cpp
+@@ -1272,6 +1272,8 @@
+     std::list<NotifyArgs> out = cancelTouch(when, when);
+ 
+     mCursorButtonAccumulator.reset(getDeviceContext());
++    mCursorScrollAccumulator.configure(getDeviceContext());
++    mCursorScrollAccumulator.reset(getDeviceContext());
+     mTouchButtonAccumulator.reset();
+ 
+     mRawStatesPending.clear();
+@@ -1306,6 +1308,7 @@
+ 
+ std::list<NotifyArgs> TouchInputMapper::process(const RawEvent& rawEvent) {
+     mCursorButtonAccumulator.process(rawEvent);
++    mCursorScrollAccumulator.process(rawEvent);
+     mTouchButtonAccumulator.process(rawEvent);
+ 
+     std::list<NotifyArgs> out;
+@@ -1334,6 +1337,11 @@
+                                          mTouchButtonAccumulator.getButtonState() |
+                                                  mCursorButtonAccumulator.getButtonState());
+ 
++    // Sync the wheel: a device with a mouse tool and a wheel (an absolute mouse) scrolls where its pointer is.
++    next.rawVScroll = mCursorScrollAccumulator.getRelativeVWheel();
++    next.rawHScroll = mCursorScrollAccumulator.getRelativeHWheel();
++    mCursorScrollAccumulator.finishSync();
++
+     // Sync touch
+     syncTouch(when, &next);
+ 
+@@ -1488,6 +1496,7 @@
+         out += dispatchHoverExit(when, readTime, policyFlags);
+         out += dispatchTouches(when, readTime, policyFlags);
+         out += dispatchHoverEnterAndMove(when, readTime, policyFlags);
++        out += dispatchScroll(when, readTime, policyFlags);
+         out += dispatchButtonPress(when, readTime, policyFlags);
+     }
+ 
+@@ -2002,6 +2011,26 @@
+     return out;
+ }
+ 
++std::list<NotifyArgs> TouchInputMapper::dispatchScroll(nsecs_t when, nsecs_t readTime,
++                                                       uint32_t policyFlags) {
++    // A wheel scrolls at the position of the device's one pointer, hovering or touching, as a mouse's
++    // wheel does at the cursor (CursorInputMapper). Without a pointer there is no position to scroll at.
++    std::list<NotifyArgs> out;
++    const float vscroll = mCurrentRawState.rawVScroll, hscroll = mCurrentRawState.rawHScroll;
++    const CookedPointerData& cooked = mCurrentCookedState.cookedPointerData;
++    if ((vscroll == 0 && hscroll == 0) || cooked.pointerCount != 1) return out;
++    BitSet32 idBits = cooked.touchingIdBits.isEmpty() ? cooked.hoveringIdBits : cooked.touchingIdBits;
++    if (idBits.isEmpty()) return out;
++    CoordsArray coords = cooked.pointerCoords;
++    coords[cooked.idToIndex[idBits.firstMarkedBit()]].setAxisValue(AMOTION_EVENT_AXIS_VSCROLL, vscroll);
++    coords[cooked.idToIndex[idBits.firstMarkedBit()]].setAxisValue(AMOTION_EVENT_AXIS_HSCROLL, hscroll);
++    out.push_back(dispatchMotion(when, readTime, policyFlags, resolveDisplayId(),
++                                 AMOTION_EVENT_ACTION_SCROLL, 0, 0, getContext()->getGlobalMetaState(),
++                                 mCurrentRawState.buttonState, cooked.pointerProperties, coords,
++                                 cooked.idToIndex, idBits, -1));
++    return out;
++}
++
+ std::list<NotifyArgs> TouchInputMapper::dispatchButtonPress(nsecs_t when, nsecs_t readTime,
+                                                             uint32_t policyFlags) {
+     std::list<NotifyArgs> out;
+diff --git a/services/inputflinger/reader/mapper/TouchInputMapper.h b/services/inputflinger/reader/mapper/TouchInputMapper.h
+--- a/services/inputflinger/reader/mapper/TouchInputMapper.h
++++ b/services/inputflinger/reader/mapper/TouchInputMapper.h
+@@ -37,6 +37,7 @@
+ #include <utils/Timers.h>
+ 
+ #include "CursorButtonAccumulator.h"
++#include "CursorScrollAccumulator.h"
+ #include "EventHub.h"
+ #include "InputMapper.h"
+ #include "InputReaderBase.h"
+@@ -183,6 +184,7 @@
+ 
+ protected:
+     CursorButtonAccumulator mCursorButtonAccumulator;
++    CursorScrollAccumulator mCursorScrollAccumulator;
+     TouchButtonAccumulator mTouchButtonAccumulator;
+ 
+     struct VirtualKey {
+@@ -324,6 +326,10 @@
+ 
+         int32_t buttonState{};
+ 
++        // The wheel's motion since the last sample (REL_WHEEL, REL_HWHEEL), in detents.
++        float rawVScroll{};
++        float rawHScroll{};
++
+         inline void clear() { *this = RawState(); }
+     };
+ 
+@@ -520,6 +526,8 @@
+                                                                   uint32_t policyFlags);
+     [[nodiscard]] std::list<NotifyArgs> dispatchButtonRelease(nsecs_t when, nsecs_t readTime,
+                                                               uint32_t policyFlags);
++    [[nodiscard]] std::list<NotifyArgs> dispatchScroll(nsecs_t when, nsecs_t readTime,
++                                                       uint32_t policyFlags);
+     [[nodiscard]] std::list<NotifyArgs> dispatchButtonPress(nsecs_t when, nsecs_t readTime,
+                                                             uint32_t policyFlags);
+     const BitSet32& findActiveIdBits(const CookedPointerData& cookedPointerData);

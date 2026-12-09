@@ -34,8 +34,15 @@ import java.nio.charset.StandardCharsets;
  * by the app the user works in: the caller of the start (as ActivityInterceptorCallback.onActivityLaunched has it, the
  * product's place among the start interceptors) is the app of the task the desktop has active. The bridge turns that into
  * an activation the compositor decides on; Android's own choice (the started task is in front) is not the desktop's.
+ * Resizing (as WMShell's drag of a caption's edge, DragPositioningCallback: the task takes the bounds of the drag's latest
+ * position): the desktop sends a size for each step of a drag; a size that a newer one replaced before it was applied is
+ * not applied any more, so the task follows the drag instead of every step it made.
+ * The display's density is the desktop's scale (the bridge's "scale", 1/120): 160 dpi per logical pixel of the desktop, so a
+ * dp is a logical pixel of the desktop, through WindowManager's forced density (the user's display size, as Settings sets it).
  * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "close ID", "focus ID", "blur ID", "refused ID ACTIVE",
- * "resize ID W H" (others are only reported: "gone", "shown", "decoration"); out "app ID APPID TITLE" (again when
+ * "resize ID W H" (display pixels), "scale S" (others are only reported: "gone", "shown", "decoration"); out "kept ID" (a resize
+ * left the task's size as it was: the bridge answers the desktop's configure with the window as it is), "pointer ID touch|mouse"
+ * (after "app": the pointer over its window is a finger, the app's setting "mouse", or the mouse), "app ID APPID TITLE" (again when
  * the title changes), "home ID", "removed ID", "activate ID TOKEN" (started from the launcher with TOKEN), "launched ID BY"
  * (started by the app of task BY, the desktop's active one).
  */
@@ -56,6 +63,10 @@ final class DesktopTasks {
     // the desktop launcher's activation token of the start of a package that is under way (the shell's, AppConfig)
     private static final java.util.Map<String, String> launcherTokens = new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile int active;   // the task whose window the desktop has active ("focus"), 0 for none
+    // resizes of the desktop: the latest size of a task not yet applied (W, H), applied on RESIZE in the order they came
+    private static final java.util.Map<Integer, int[]> sizes = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ExecutorService RESIZE = java.util.concurrent.Executors.newSingleThreadExecutor(
+            r -> { Thread t = new Thread(r, "desktop-tasks-resize"); t.setDaemon(true); return t; });
 
     /** the launcher's activation token of the shell's next start of pkg (null: none any more) */
     static void launcherToken(String pkg, String token) {
@@ -134,7 +145,17 @@ final class DesktopTasks {
                         // its window goes now: after the last task's layers SurfaceFlinger may compose no further frame
                         if (removed) send("removed " + id);
                     } else if (w[0].equals("resize") && w.length > 3) {
-                        resize(atm, id, Integer.parseInt(w[2]), Integer.parseInt(w[3]));
+                        final int task = id;
+                        if (sizes.put(task, new int[] {Integer.parseInt(w[2]), Integer.parseInt(w[3])}) == null)
+                            RESIZE.execute(() -> {   // the size the desktop asked for last when this runs; later ones queue again
+                                int[] size = sizes.remove(task);
+                                long t2 = Binder.clearCallingIdentity();
+                                try { if (size != null) resize(atm, task, size[0], size[1]); }
+                                catch (RuntimeException e) { D.log("desktop tasks: resize " + task + ": " + e); }
+                                finally { Binder.restoreCallingIdentity(t2); }
+                            });
+                    } else if (w[0].equals("scale") && w.length > 1) {
+                        density(id);
                     } else if (w[0].equals("focus")) {
                         active = id;
                         atm.setFocusedTask(id);
@@ -182,6 +203,9 @@ final class DesktopTasks {
         if (line.equals(told.put(i.taskId, line)) && !fresh) return;
         D.log("desktop tasks: told " + line + " at uptime " + android.os.SystemClock.uptimeMillis() + " ms");
         send(line);
+        ComponentName base = i.baseActivity != null ? i.baseActivity : i.topActivity;
+        if (line.startsWith("app ") && base != null)   // the starter's setting "mouse as touch": the left button is a finger
+            send("pointer " + i.taskId + ("1".equals(AppConfig.get(base.getPackageName(), "mouse")) ? " touch" : " mouse"));
     }
 
     /**
@@ -263,13 +287,25 @@ final class DesktopTasks {
     /** the desktop's size of the window (W x H) is the task's, at its place on the display, within the display */
     private static void resize(com.android.server.wm.ActivityTaskManagerService atm, int id, int width, int height) {
         ActivityManager.RunningTaskInfo me = info(atm, id);
-        if (!freeform(me)) return;
+        if (!freeform(me)) { send("kept " + id); return; }
         Rect b = me.configuration.windowConfiguration.getBounds(), max = me.configuration.windowConfiguration.getMaxBounds();
         Rect to = new Rect(b.left, b.top, b.left + Math.min(width, max.width()), b.top + Math.min(height, max.height()));
         to.offset(Math.min(0, max.right - to.right), Math.min(0, max.bottom - to.bottom));
-        if (to.equals(b)) return;
+        if (to.equals(b)) { send("kept " + id); return; }   // the window's answer to the desktop is its size as it is
         D.log("desktop tasks: task " + id + " " + b.toShortString() + " resized: " + to.toShortString());
         atm.resizeTask(id, to, ActivityTaskManager.RESIZE_MODE_USER);
+    }
+
+    /** the display's density from the desktop's scale (scale120: 1/120): 160 dpi per logical pixel, a dp is one of the desktop's */
+    private static void density(int scale120) {
+        if (scale120 <= 0) return;
+        int dpi = Math.round(android.util.DisplayMetrics.DENSITY_DEFAULT * scale120 / 120f);
+        try {
+            android.view.IWindowManager wm = android.view.WindowManagerGlobal.getWindowManagerService();
+            int now = wm.getBaseDisplayDensity(android.view.Display.DEFAULT_DISPLAY);
+            D.log("desktop tasks: the desktop's scale " + scale120 / 120f + ": density " + dpi + " dpi (was " + now + ")");
+            if (now != dpi) wm.setForcedDisplayDensityForUser(android.view.Display.DEFAULT_DISPLAY, dpi, android.os.UserHandle.USER_SYSTEM);
+        } catch (android.os.RemoteException e) { D.log("desktop tasks: density: " + e); }
     }
 
     /** "APPID TITLE" of the task's app (its base activity): the title is its task description's label, else the app's */

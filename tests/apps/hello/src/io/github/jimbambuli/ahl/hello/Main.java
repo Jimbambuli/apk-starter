@@ -166,6 +166,13 @@ public class Main extends Activity {
         return super.dispatchTouchEvent(e);
     }
 
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {   // the desktop's wheel (window.sh)
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_SCROLL)
+            log("scroll v " + e.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL) + " h " + e.getAxisValue(android.view.MotionEvent.AXIS_HSCROLL)
+                    + " at " + (int) e.getX() + "," + (int) e.getY() + " task " + getTaskId());
+        return super.dispatchGenericMotionEvent(e);
+    }
+
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
         log("key " + (e.getAction() == android.view.KeyEvent.ACTION_DOWN ? "down " : "up ") + android.view.KeyEvent.keyCodeToString(e.getKeyCode()) + " task " + getTaskId());
         // the user's key L starts another app (window.sh: a start by the app of the active window, from the user's input)
@@ -180,6 +187,7 @@ public class Main extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        log("density " + getResources().getDisplayMetrics().densityDpi + " task " + getTaskId());
         for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET",
                 "android.permission.FAKE_PACKAGE_SIGNATURE"})
             log("checkSelfPermission(" + p + ") = " + (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
