@@ -40,6 +40,12 @@ case $C in
   win)   # hello's window on the test session's desktop (devcase.sh: KWin); the screenshot while it is shown
     app $A/hello.apk io.github.jimbambuli.ahl.hello
     for i in $(seq 300); do grep -qsE 'hwc3-wayland: -> broker: shown [0-9]+' $O/logcat.txt && break; sleep 0.1; done
+    # a second app beside it, then hello's task resized over the second one's place on the display: each window shows the
+    # layers of its task only
+    app $A/gamepad.apk io.github.jimbambuli.ahl.gamepad
+    t=$(grep -oE 'hwc3-wayland: task [0-9]+: app io.github.jimbambuli.ahl.hello ' $O/logcat.txt | head -1 | awk '{print $3}' | tr -d :)
+    sh activity task resize $t 0 0 600 700 > $O/resize.txt 2>&1
+    for i in $(seq 100); do grep -qsE "hwc3-wayland: task $t at 0,0 600x700" $O/logcat.txt && break; sleep 0.1; done
     sleep 2; : > $O/shot-now; for i in $(seq 150); do [ -e $O/shot-done ] && break; sleep 0.1; done;;
   starter) sleep 10;;   # the system services' steps (broker.log), the roles (logcat)
   dex)
