@@ -105,7 +105,8 @@ case $C in
   starter)
     chk "the PackageManagerService comes up with the starter app (one uninstaller: AOSP's PackageInstaller)" "grep -q 'system services: step pms ok' $O/broker.log"
     chk "every step of the system services ok" "grep -q 'system services: step' $O/broker.log && ! grep -q 'system services: step .* FAILED' $O/broker.log"
-    chk "the starter app holds the role HOME" "grep -aq 'role holder, package: io.github.jimbambuli.apkstarter, role: android.app.role.HOME' $O/logcat.txt";;
+    chk "the starter app holds the role HOME" "grep -aq 'role holder, package: io.github.jimbambuli.apkstarter, role: android.app.role.HOME' $O/logcat.txt"
+    chk "DeviceLockService runs (FEATURE_DEVICE_LOCK of its APEX): its controller app does not crash" "grep -q 'system services: step devicelock ok' $O/broker.log && ! grep -qs 'FATAL EXCEPTION' $O/log/com.android.devicelockcontroller.log";;
   win)
     T1=$(grep -oE 'hwc3-wayland: task [0-9]+: app io.github.jimbambuli.ahl.hello ' $O/logcat.txt | head -1 | awk '{print $3}' | tr -d :)
     chk "composer3 with the Wayland bridge is the display: connected to the test session's $COMP" "grep -q 'hwc3-wayland: connected' $O/logcat.txt"
