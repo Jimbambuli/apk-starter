@@ -22,7 +22,7 @@ for i in $(seq 100); do [ $(n Install) = 1 ] && break; sleep 0.1; done
 start st $ST/.Main; sleep 1
 chk "installed: the portal asked and wrote PREFIX + package, StartupWMClass the same" "[ \$(n 'PrepareInstall Start test') = 1 ] && grep '^Install ' $O/portal.log | grep -qF \"'$PRODUCT.$ST.desktop'\" && grep '^Install ' $O/portal.log | grep -qF 'StartupWMClass=$PRODUCT.$ST'"
 chk "its window's app id is the entry's id" "told $PRODUCT.$ST"
-sh activity start-activity -W --activity-new-task --activity-multiple-task -n io.github.jimbambuli.apkstarter/io.github.jimbambuli.ahl.st.Starter > $O/start-starter.txt 2>&1; sleep 1
+sh activity start-activity -W -f 0x18000000 -n io.github.jimbambuli.apkstarter/io.github.jimbambuli.ahl.st.Starter > $O/start-starter.txt 2>&1; sleep 1
 chk "the starter app's window has the Flatpak's own id" "told $PRODUCT"
 # the portal forgets its entries (a new one), the next start offers the missing entry again; the dialog ends another way (2)
 touch $O/pf.menu-fail; kill $PF; wait $PF 2>/dev/null; fake
