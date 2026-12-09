@@ -64,9 +64,14 @@ public final class ConfirmActivity extends AppCompatActivity {
         MaterialAlertDialogBuilder d = new MaterialAlertDialogBuilder(this)
                 .setTitle(label(source))
                 .setMessage(R.string.untrusted_external_source_warning)
-                .setPositiveButton(R.string.external_sources_settings, (x, w) -> startActivityForResult(
-                        new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                android.net.Uri.fromParts("package", source, null)), REQUEST_TRUST_EXTERNAL_SOURCE))
+                .setPositiveButton(R.string.external_sources_settings, (x, w) -> {
+                    try {
+                        startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                android.net.Uri.fromParts("package", source, null)), REQUEST_TRUST_EXTERNAL_SOURCE);
+                    } catch (android.content.ActivityNotFoundException e) {   // no settings page in the system: not trusted
+                        answer(id, false);
+                    }
+                })
                 .setNegativeButton(android.R.string.cancel, (x, w) -> answer(id, false))
                 .setOnCancelListener(x -> answer(id, false));
         try {

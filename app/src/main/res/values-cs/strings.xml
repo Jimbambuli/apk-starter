@@ -5,6 +5,7 @@
     <string name="search">Hledat aplikace</string>
     <string name="install_apk">Instalovat APK</string>
     <string name="no_file_picker">V systému není výběr souborů: soubor APK nelze vybrat.</string>
+    <string name="no_system_page">Pro toto není stránka systému: žádná aktivita systému ji nezobrazuje.</string>
     <string name="sort">Řadit</string>
     <string name="sort_name">Název</string>
     <string name="sort_installed">Naposledy nainstalováno</string>

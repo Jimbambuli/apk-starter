@@ -626,7 +626,7 @@ public class MainActivity extends AppCompatActivity {
     /** Uninstall: as the system's installer (DELETE_PACKAGES) after asking here; otherwise the system asks. */
     void uninstall(String pkg, CharSequence label) {
         if (checkSelfPermission(android.Manifest.permission.DELETE_PACKAGES) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
+            openSystemPage(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
             return;
         }
         askUninstall(this, pkg, label, () -> { });
@@ -752,6 +752,16 @@ public class MainActivity extends AppCompatActivity {
             });
         }
         d.show();
+    }
+
+    /** A page of the system (Settings, the package installer): a message, not a crash, when no activity of the system
+     *  handles it. */
+    void openSystemPage(Intent page) {
+        try {
+            startActivity(page);
+        } catch (android.content.ActivityNotFoundException e) {
+            message(getString(R.string.no_system_page));
+        }
     }
 
     void message(String text) {
