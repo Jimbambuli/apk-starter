@@ -88,7 +88,7 @@ final class DetailPane {
             Intent settingsPage = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + a.getPackageName()));
             if (settingsPage.resolveActivity(a.getPackageManager()) != null) {      // no button without a page behind it
                 MaterialButton grant = textButton(R.string.usage_access);
-                grant.setOnClickListener(v -> a.startActivity(settingsPage));
+                grant.setOnClickListener(v -> a.openSystemPage(settingsPage));
                 root.addView(grant);
             }
         }
@@ -242,7 +242,7 @@ final class DetailPane {
     }
 
     private void appInfo(String pkg) {
-        a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
+        a.openSystemPage(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
     }
 
     private void save(String pkg, String key, String value) {

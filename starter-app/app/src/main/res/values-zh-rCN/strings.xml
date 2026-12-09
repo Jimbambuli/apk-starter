@@ -4,6 +4,8 @@
     <string name="back">返回</string>
     <string name="search">搜索应用</string>
     <string name="install_apk">安装 APK</string>
+    <string name="no_file_picker">系统中没有文件选择器：无法选择 APK 文件。</string>
+    <string name="no_system_page">系统中没有对应页面：系统中没有可显示它的活动。</string>
     <string name="sort">排序</string>
     <string name="sort_name">名称</string>
     <string name="sort_installed">最近安装</string>

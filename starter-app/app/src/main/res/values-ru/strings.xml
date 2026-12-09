@@ -4,6 +4,8 @@
     <string name="back">Назад</string>
     <string name="search">Поиск приложений</string>
     <string name="install_apk">Установить APK</string>
+    <string name="no_file_picker">В системе нет выбора файлов: невозможно выбрать файл APK.</string>
+    <string name="no_system_page">Нет страницы системы для этого: ни одна активность системы её не показывает.</string>
     <string name="sort">Сортировка</string>
     <string name="sort_name">Название</string>
     <string name="sort_installed">Последняя установка</string>

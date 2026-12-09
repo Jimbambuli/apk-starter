@@ -39,24 +39,31 @@
         android:theme="@style/Theme.Starter">
         <!-- resizing between phone and desktop width only re-lays out (SlidingPaneLayout), so install results that
              arrive while the system's confirmation is open are not lost to a recreated activity -->
-        <!-- directBootAware: ActivityManagerService starts the home activity when the system is ready, before the user is
-             unlocked; PackageManager resolves only direct boot aware components then -->
+        <!-- the home screen (role android.app.role.HOME): what Home and `am start -c android.intent.category.HOME` open. Its
+             own activity and task (taskAffinity ""): the desktop shows no window for the home task, the starter's
+             MainActivity is a task with a window. directBootAware: ActivityManagerService starts the home activity when the
+             system is ready, before the user is unlocked; PackageManager resolves only direct boot aware components then -->
+        <activity
+            android:name=".HomeActivity"
+            android:exported="true"
+            android:directBootAware="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:directBootAware="true"
             android:launchMode="singleTask"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <!-- the home screen (role android.app.role.HOME): what Home and `am start -c android.intent.category.HOME` open,
-                 as a launcher's main activity -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- «double-click in the file manager»: open APK files and split bundles with the starter -->
             <intent-filter>

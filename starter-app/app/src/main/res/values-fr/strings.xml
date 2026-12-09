@@ -4,6 +4,8 @@
     <string name="back">Retour</string>
     <string name="search">Rechercher des applis</string>
     <string name="install_apk">Installer un APK</string>
+    <string name="no_file_picker">Aucun sélecteur de fichiers dans le système : impossible de choisir un fichier APK.</string>
+    <string name="no_system_page">Aucune page du système pour cela : aucune activité du système ne l\'affiche.</string>
     <string name="sort">Trier</string>
     <string name="sort_name">Nom</string>
     <string name="sort_installed">Dernière installation</string>

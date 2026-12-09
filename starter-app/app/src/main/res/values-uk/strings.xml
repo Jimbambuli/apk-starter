@@ -4,6 +4,8 @@
     <string name="back">Назад</string>
     <string name="search">Пошук застосунків</string>
     <string name="install_apk">Встановити APK</string>
+    <string name="no_file_picker">У системі немає вибору файлів: неможливо вибрати файл APK.</string>
+    <string name="no_system_page">Немає сторінки системи для цього: жодна активність системи її не показує.</string>
     <string name="sort">Сортувати</string>
     <string name="sort_name">Назва</string>
     <string name="sort_installed">Останнє встановлення</string>
