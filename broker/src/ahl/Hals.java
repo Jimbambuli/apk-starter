@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Hals {
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
     private static final Map<String, Integer> AID = Map.of("system", 1000, "media", 1013, "keystore", 1017, "mediaex", 1040, "audioserver", 1041,
-            "mediacodec", 1046, "artd", 1082, "nobody", 9999);
+            "mediacodec", 1046, "cameraserver", 1047, "gpu_service", 1072, "artd", 1082, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;
