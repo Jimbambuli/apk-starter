@@ -44,7 +44,8 @@ import java.nio.charset.StandardCharsets;
  * left the task's size as it was: the bridge answers the desktop's configure with the window as it is), "pointer ID touch|mouse"
  * (after "app": the pointer over its window is a finger, the app's setting "mouse", or the mouse), "app ID APPID TITLE" (again when
  * the title changes), "home ID", "removed ID", "activate ID TOKEN" (started from the launcher with TOKEN), "launched ID BY"
- * (started by the app of task BY, the desktop's active one).
+ * (started by the app of task BY, the desktop's active one), "system APPID TITLE" (at the connection: the windows of the
+ * system's dialogs of no task, which the bridge shows without a word on each, AHL draft 7.3 §8).
  */
 final class DesktopTasks {
     private DesktopTasks() {}
@@ -116,6 +117,7 @@ final class DesktopTasks {
                 LocalSocket c = srv.accept();
                 D.log("desktop tasks: the Wayland bridge connected");
                 synchronized (DesktopTasks.class) { bridge = c.getOutputStream(); }
+                TASKS.execute(() -> send("system " + system(ctx)));   // the windows of the system's dialogs (no task)
                 TASKS.execute(() -> {   // every task there is, once: the bridge may have layers of tasks it waits for
                     for (ActivityManager.RunningTaskInfo i : atm.getTasks(Integer.MAX_VALUE)) {
                         untold.remove(i.taskId);
@@ -309,6 +311,16 @@ final class DesktopTasks {
     }
 
     /** "APPID TITLE" of the task's app (its base activity): the title is its task description's label, else the app's */
+    /** "APPID TITLE" of the windows of the system's dialogs of no task (a crash or ANR dialog): those of the package android,
+     *  which shows them */
+    private static String system(android.content.Context ctx) {
+        CharSequence label = "android";
+        try {
+            label = ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo("android", 0));
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) { }
+        return (DesktopEntries.PORTAL ? DesktopEntries.PREFIX + "android" : "android") + " " + label.toString().replace('\n', ' ');
+    }
+
     private static String app(android.content.Context ctx, ActivityManager.RunningTaskInfo i) {
         ComponentName base = i.baseActivity != null ? i.baseActivity : i.topActivity;
         if (base == null) return null;
