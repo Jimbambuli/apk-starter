@@ -1,6 +1,7 @@
-// libahl_pipewire: one playback or capture stream of the desktop's PipeWire for the audio HAL (aosp/vendor/ahl/hal/audio,
-// interface pipewire.h there). The HAL's worker thread moves data through a ring buffer; PipeWire's process callback
-// (its real-time thread) takes it out or puts it in, so the sound server's clock paces the HAL as an ALSA device's would.
+// libahl_pipewire: the playback and capture streams of the desktop's PipeWire for the audio HAL (aosp/vendor/ahl/hal/audio,
+// interface pipewire.h there), all of one client of the sound server per process. The HAL's worker thread moves a stream's
+// data through a ring buffer; PipeWire's process callback (its real-time thread) takes it out or puts it in, so the sound
+// server's clock paces the HAL as an ALSA device's would.
 #include <errno.h>
 #include <pthread.h>
 #include <pipewire/extensions/metadata.h>
@@ -15,7 +16,7 @@
 #define EXPORT __attribute__((visibility("default")))
 
 struct ahl_pw_stream {
-    struct pw_thread_loop* loop;
+    struct pw_thread_loop* loop;   // the client's (one per process)
     struct pw_stream* stream;
     struct spa_hook listener;
     struct spa_ringbuffer ring;
@@ -83,121 +84,146 @@ static enum spa_audio_format spa_format(uint32_t f) {
     }
 }
 
-EXPORT void ahl_pw_close(ahl_pw_stream* s) {
-    if (s == NULL) return;
-    if (s->loop != NULL) pw_thread_loop_stop(s->loop);
-    if (s->stream != NULL) pw_stream_destroy(s->stream);
-    if (s->loop != NULL) pw_thread_loop_destroy(s->loop);
-    free(s->data);
-    free(s);
-}
-
-static void init_pipewire(void) {
-    pw_init(NULL, NULL);
-}
-
-static void init_once(void) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, init_pipewire);
-}
-
-// ---- the graph's period: the sound server's settings (metadata "settings": clock.quantum and clock.rate, or their forced values)
-struct settings {
-    struct pw_main_loop* loop;
-    struct pw_core* core;
+// ---- the process's one client of the sound server, as a desktop program has one: a thread loop, its context and the
+// connection, for every stream and for the graph's clock. The context loads PipeWire's client modules once; among them
+// module-rt asks rtkit or the Realtime portal over D-Bus and waits for the answers (2 s each, three of them when the
+// portal does not answer), which must not come again with each query of the period or each stream. Only the sound server
+// that PIPEWIRE_REMOTE names is used (box.sh: the launcher's AHL_PIPEWIRE, never guessed): without one there is no client
+// at all, as an audio HAL without its card.
+static struct client {
+    struct pw_thread_loop* loop;
+    struct pw_context* context;
+    struct pw_core* core;          // NULL: not connected
     struct pw_registry* registry;
-    struct pw_metadata* metadata;
+    struct pw_metadata* metadata;  // "settings"
     struct spa_hook core_listener, registry_listener, metadata_listener;
     int32_t seq;
+    uint8_t synced;                // the first round trip of the connection is done: the settings are known
+    uint8_t broken;                // the connection failed (the sound server ended): connected again when next needed
     uint32_t quantum, force_quantum, rate, force_rate;
-};
+} pw;
 
+static void client_create(void) {
+    if (getenv("PIPEWIRE_REMOTE") == NULL) return;
+    pw_init(NULL, NULL);
+    pw.loop = pw_thread_loop_new("ahl-pipewire", NULL);
+    if (pw.loop != NULL) pw.context = pw_context_new(pw_thread_loop_get_loop(pw.loop), NULL, 0);
+    if (pw.context == NULL || pw_thread_loop_start(pw.loop) != 0) pw.context = NULL;
+}
+
+// the client, created on first use: false without a sound server named, or if PipeWire could not set it up
+static uint8_t client(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, client_create);
+    return pw.context != NULL;
+}
+
+// the graph's clock: the sound server's settings (metadata "settings": clock.quantum and clock.rate, or their forced
+// values), kept current while connected
 static int on_setting(void* d, uint32_t subject, const char* key, const char* type, const char* value) {
-    struct settings* q = d;
-    (void)type;
-    if (subject != PW_ID_CORE || key == NULL || value == NULL) return 0;
-    const uint32_t v = (uint32_t)strtoul(value, NULL, 10);
-    if (strcmp(key, "clock.quantum") == 0) q->quantum = v;
-    else if (strcmp(key, "clock.force-quantum") == 0) q->force_quantum = v;
-    else if (strcmp(key, "clock.rate") == 0) q->rate = v;
-    else if (strcmp(key, "clock.force-rate") == 0) q->force_rate = v;
+    (void)d; (void)type;
+    if (subject != PW_ID_CORE) return 0;
+    if (key == NULL) { pw.quantum = pw.force_quantum = pw.rate = pw.force_rate = 0; return 0; }   // all removed
+    const uint32_t v = value != NULL ? (uint32_t)strtoul(value, NULL, 10) : 0;
+    if (strcmp(key, "clock.quantum") == 0) pw.quantum = v;
+    else if (strcmp(key, "clock.force-quantum") == 0) pw.force_quantum = v;
+    else if (strcmp(key, "clock.rate") == 0) pw.rate = v;
+    else if (strcmp(key, "clock.force-rate") == 0) pw.force_rate = v;
     return 0;
 }
 
 static const struct pw_metadata_events SETTINGS_EVENTS = { PW_VERSION_METADATA_EVENTS, .property = on_setting };
 
 static void on_global(void* d, uint32_t id, uint32_t permissions, const char* type, uint32_t version, const struct spa_dict* props) {
-    struct settings* q = d;
-    (void)permissions; (void)version;
-    if (q->metadata != NULL || strcmp(type, PW_TYPE_INTERFACE_Metadata) != 0) return;
+    (void)d; (void)permissions; (void)version;
+    if (pw.metadata != NULL || strcmp(type, PW_TYPE_INTERFACE_Metadata) != 0) return;
     const char* name = props != NULL ? spa_dict_lookup(props, PW_KEY_METADATA_NAME) : NULL;
     if (name == NULL || strcmp(name, "settings") != 0) return;
-    q->metadata = pw_registry_bind(q->registry, id, type, PW_VERSION_METADATA, 0);
-    if (q->metadata == NULL) return;
-    pw_metadata_add_listener(q->metadata, &q->metadata_listener, &SETTINGS_EVENTS, q);
-    q->seq = pw_core_sync(q->core, PW_ID_CORE, q->seq);   // its properties come before this round trip ends
+    pw.metadata = pw_registry_bind(pw.registry, id, type, PW_VERSION_METADATA, 0);
+    if (pw.metadata == NULL) return;
+    pw_metadata_add_listener(pw.metadata, &pw.metadata_listener, &SETTINGS_EVENTS, NULL);
+    pw.seq = pw_core_sync(pw.core, PW_ID_CORE, pw.seq);   // its properties come before this round trip ends
 }
 
 static const struct pw_registry_events REGISTRY_EVENTS = { PW_VERSION_REGISTRY_EVENTS, .global = on_global };
 
 static void on_done(void* d, uint32_t id, int seq) {
-    struct settings* q = d;
-    if (id == PW_ID_CORE && seq == q->seq) pw_main_loop_quit(q->loop);
+    (void)d;
+    if (id != PW_ID_CORE || seq != pw.seq) return;
+    pw.synced = 1;
+    pw_thread_loop_signal(pw.loop, false);
 }
 
 static void on_core_error(void* d, uint32_t id, int seq, int res, const char* message) {
-    struct settings* q = d;
-    (void)seq; (void)res; (void)message;
-    if (id == PW_ID_CORE) pw_main_loop_quit(q->loop);
+    (void)d; (void)seq; (void)message;
+    if (id != PW_ID_CORE || res != -EPIPE) return;
+    pw.broken = 1;
+    pw_thread_loop_signal(pw.loop, false);
 }
 
 static const struct pw_core_events CORE_EVENTS = { PW_VERSION_CORE_EVENTS, .done = on_done, .error = on_core_error };
 
-static void on_timeout(void* d, uint64_t expirations) {
-    struct settings* q = d;
-    (void)expirations;
-    pw_main_loop_quit(q->loop);
+static void client_disconnect(void) {
+    if (pw.metadata != NULL) { spa_hook_remove(&pw.metadata_listener); pw_proxy_destroy((struct pw_proxy*)pw.metadata); }
+    if (pw.registry != NULL) { spa_hook_remove(&pw.registry_listener); pw_proxy_destroy((struct pw_proxy*)pw.registry); }
+    if (pw.core != NULL) { spa_hook_remove(&pw.core_listener); pw_core_disconnect(pw.core); }
+    pw.metadata = NULL; pw.registry = NULL; pw.core = NULL;
+    pw.synced = pw.broken = 0;
+    pw.quantum = pw.force_quantum = pw.rate = pw.force_rate = 0;
+}
+
+// connected and its settings known, with the loop's lock held: 0, or < 0 (-errno). A sound server that does not answer
+// is not waited for: one second, as a stream's transfer gives it.
+static int32_t client_connect(void) {
+    if (pw.broken) client_disconnect();
+    if (pw.core == NULL) {
+        pw.core = pw_context_connect(pw.context, NULL, 0);
+        if (pw.core == NULL) return -errno;
+        pw_core_add_listener(pw.core, &pw.core_listener, &CORE_EVENTS, NULL);
+        pw.registry = pw_core_get_registry(pw.core, PW_VERSION_REGISTRY, 0);
+        pw_registry_add_listener(pw.registry, &pw.registry_listener, &REGISTRY_EVENTS, NULL);
+        pw.seq = pw_core_sync(pw.core, PW_ID_CORE, 0);
+    }
+    struct timespec until;
+    pw_thread_loop_get_time(pw.loop, &until, SPA_NSEC_PER_SEC);
+    while (!pw.synced && !pw.broken) {
+        if (pw_thread_loop_timed_wait_full(pw.loop, &until) != 0) break;
+    }
+    return pw.broken ? -EPIPE : pw.synced ? 0 : -ETIMEDOUT;
+}
+
+EXPORT void ahl_pw_close(ahl_pw_stream* s) {
+    if (s == NULL) return;
+    if (s->stream != NULL) {
+        pw_thread_loop_lock(s->loop);
+        pw_stream_destroy(s->stream);
+        pw_thread_loop_unlock(s->loop);
+    }
+    free(s->data);
+    free(s);
 }
 
 EXPORT int32_t ahl_pw_period(uint32_t rate, uint32_t* frames) {
-    init_once();
-    struct settings q = { 0 };
-    int32_t r = -ENOMEM;
-    q.loop = pw_main_loop_new(NULL);
-    struct pw_context* context = q.loop != NULL ? pw_context_new(pw_main_loop_get_loop(q.loop), NULL, 0) : NULL;
-    if (context != NULL) q.core = pw_context_connect(context, NULL, 0);
-    if (q.core != NULL) {
-        pw_core_add_listener(q.core, &q.core_listener, &CORE_EVENTS, &q);
-        q.registry = pw_core_get_registry(q.core, PW_VERSION_REGISTRY, 0);
-        pw_registry_add_listener(q.registry, &q.registry_listener, &REGISTRY_EVENTS, &q);
-        q.seq = pw_core_sync(q.core, PW_ID_CORE, 0);
-        // a sound server that does not answer is not waited for: one second, as a stream's transfer gives it
-        struct spa_source* timer = pw_loop_add_timer(pw_main_loop_get_loop(q.loop), on_timeout, &q);
-        struct timespec value = { .tv_sec = 1 };
-        if (timer != NULL) pw_loop_update_timer(pw_main_loop_get_loop(q.loop), timer, &value, NULL, false);
-        pw_main_loop_run(q.loop);
-        if (q.metadata != NULL) pw_proxy_destroy((struct pw_proxy*)q.metadata);
-        pw_proxy_destroy((struct pw_proxy*)q.registry);
-        pw_core_disconnect(q.core);
-        const uint32_t quantum = q.force_quantum != 0 ? q.force_quantum : q.quantum;
-        const uint32_t graph = q.force_rate != 0 ? q.force_rate : q.rate;
-        r = -ENODATA;
-        if (quantum != 0 && graph != 0) { *frames = (uint32_t)(((uint64_t)quantum * rate + graph - 1) / graph); r = 0; }
-    } else if (context != NULL) {
-        r = -ECONNREFUSED;
-    }
-    if (context != NULL) pw_context_destroy(context);
-    if (q.loop != NULL) pw_main_loop_destroy(q.loop);
-    return r;
+    if (!client()) return -ECONNREFUSED;
+    pw_thread_loop_lock(pw.loop);
+    int32_t r = client_connect();
+    const uint32_t quantum = pw.force_quantum != 0 ? pw.force_quantum : pw.quantum;
+    const uint32_t graph = pw.force_rate != 0 ? pw.force_rate : pw.rate;
+    pw_thread_loop_unlock(pw.loop);
+    if (r < 0) return r;
+    if (quantum == 0 || graph == 0) return -ENODATA;
+    *frames = (uint32_t)(((uint64_t)quantum * rate + graph - 1) / graph);
+    return 0;
 }
 
 EXPORT ahl_pw_stream* ahl_pw_open(uint8_t is_input, uint32_t rate, uint32_t channels, uint32_t format,
                                   uint32_t buffer_frames, const char* name, const char* app) {
-    init_once();
     enum spa_audio_format f = spa_format(format);
     if (f == SPA_AUDIO_FORMAT_UNKNOWN || channels == 0 || channels > SPA_AUDIO_MAX_CHANNELS || rate == 0) return NULL;
+    if (!client()) return NULL;
     struct ahl_pw_stream* s = calloc(1, sizeof(*s));
     if (s == NULL) return NULL;
+    s->loop = pw.loop;
     s->input = is_input;
     s->rate = rate;
     s->stride = channels * (format == AHL_PW_S16 ? 2u : format == AHL_PW_S24_PACKED ? 3u : 4u);
@@ -206,8 +232,7 @@ EXPORT ahl_pw_stream* ahl_pw_open(uint8_t is_input, uint32_t rate, uint32_t chan
     for (s->size = 4096; s->size < want; s->size <<= 1) { }
     s->data = calloc(1, s->size);
     spa_ringbuffer_init(&s->ring);
-    s->loop = pw_thread_loop_new(name, NULL);
-    if (s->data == NULL || s->loop == NULL) { ahl_pw_close(s); return NULL; }
+    if (s->data == NULL) { ahl_pw_close(s); return NULL; }
 
     char latency[32];
     snprintf(latency, sizeof(latency), "%u/%u", buffer_frames, rate);
@@ -226,8 +251,10 @@ EXPORT ahl_pw_stream* ahl_pw_open(uint8_t is_input, uint32_t rate, uint32_t chan
             NULL);
     if (package != NULL) pw_properties_setf(props, "android.uid", "%.*s", (int)(package - app), app);
     pw_thread_loop_lock(s->loop);
-    if (pw_thread_loop_start(s->loop) != 0) { pw_thread_loop_unlock(s->loop); pw_properties_free(props); ahl_pw_close(s); return NULL; }
-    s->stream = pw_stream_new_simple(pw_thread_loop_get_loop(s->loop), name, props, &EVENTS, s);
+    int32_t r = client_connect();
+    if (r < 0) { pw_thread_loop_unlock(s->loop); pw_properties_free(props); ahl_pw_close(s); return NULL; }
+    s->stream = pw_stream_new(pw.core, name, props);
+    if (s->stream != NULL) pw_stream_add_listener(s->stream, &s->listener, &EVENTS, s);
     uint8_t pod[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
     struct spa_audio_info_raw info = { .format = f, .rate = rate, .channels = channels };
@@ -235,7 +262,7 @@ EXPORT ahl_pw_stream* ahl_pw_open(uint8_t is_input, uint32_t rate, uint32_t chan
     else if (channels == 2) { info.position[0] = SPA_AUDIO_CHANNEL_FL; info.position[1] = SPA_AUDIO_CHANNEL_FR; }
     else SPA_FLAG_SET(info.flags, SPA_AUDIO_FLAG_UNPOSITIONED);
     const struct spa_pod* params[1] = { spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info) };
-    int32_t r = s->stream == NULL ? -ENOMEM
+    r = s->stream == NULL ? -ENOMEM
             : pw_stream_connect(s->stream, is_input ? PW_DIRECTION_INPUT : PW_DIRECTION_OUTPUT, PW_ID_ANY,
                                 PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS, params, 1);
     pw_thread_loop_unlock(s->loop);

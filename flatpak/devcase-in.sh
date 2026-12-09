@@ -3,6 +3,7 @@
 O=$1; export AHL_TREE=/app/ahl AHL_HOME=$2; C=$3; B=/app/ahl/broker; A=$O/apk   # A: the test apps (devcase.sh)
 [ "$C" = starter ] || export AHL_STARTER_APK=$A/ststarter.apk   # the starter app: its stand-in, as the smoke parts (case starter: the real one)
 [ "$C" = starter ] && [ -f $A/starter.apk ] && export AHL_STARTER_APK=$A/starter.apk   # another real one (FP_STARTER_APK)
+[ -S $XDG_RUNTIME_DIR/pipewire-0 ] && export AHL_PIPEWIRE=$XDG_RUNTIME_DIR/pipewire-0   # the desktop's PipeWire, as apk-starter names it
 bash $B/device-world.sh > $O/broker.log 2>&1 & w=$!
 for i in $(seq 300); do [ -S /dev/socket/logdr ] && break; sleep 0.1; done
 env -i /system/bin/logcat -b all > $O/logcat.txt 2>&1 &

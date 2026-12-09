@@ -15,6 +15,9 @@ finish-args:
   - --device=dri
   # the broker (ConnectivityService) and apps holding INTERNET; apps without it get --no-network
   - --share=network
+  # the desktop's PipeWire: the audio HAL's streams (apk-starter names it to the broker as AHL_PIPEWIRE); thread priorities
+  # through the Realtime portal
+  - --filesystem=xdg-run/pipewire-0
   # the desktop's networks (ahl.HostNetwork)
   - --system-talk-name=org.freedesktop.NetworkManager
   # the desktop session's idle and lock state, which Android's display follows (ahl.DesktopIdle)
