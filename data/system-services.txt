@@ -108,7 +108,8 @@ step mediarouter        :2744-2751 MediaRouterService (MediaProjectionManagerSer
 step biometric          :2754-2787 BiometricService and AuthService (BiometricManager, BiometricPrompt, KeyguardManager's checks);
 #                       FaceService, IrisService and FingerprintService only with their feature: none without the sensor, as on a
 #                       device without one (a fingerprint reader of the desktop through fprintd is a round of its own)
-step authenticationpolicy :2800-2802 AuthenticationPolicyService (not on a watch, TV or car)
+step authenticationpolicy :2789-2803 SecureLockDeviceService (flag secure_lockdown, on in bp4a), AuthenticationPolicyService (not on a
+#                       watch, TV or car)
 step shortcut           :2837-2842 ShortcutService, LauncherAppsService (an app's shortcuts; the default launcher confirms a pin request)
 step crossprofileapps   :2845-2847 CrossProfileAppsService (an app's CrossProfileApps; Settings' page of an app asks it)
 step mediaprojection    :2865-2866 MediaProjectionManagerService (an app's screen capture; the consent dialog is SystemUI's

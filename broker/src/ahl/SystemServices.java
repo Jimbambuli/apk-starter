@@ -255,7 +255,14 @@ final class SystemServices {
             ssm.startService("com.android.server.biometrics.BiometricService");
             ssm.startService("com.android.server.biometrics.AuthService");
         });
-        steps.put("authenticationpolicy", () -> ssm.startService("com.android.server.security.authenticationpolicy.AuthenticationPolicyService"));
+        // :2789-2803 (not on a watch, TV or car). SystemServer's flags are fixed read only in this build, their values inlined where
+        // they are read, their classes not in the boot class path (ClassNotFoundException from the broker): secure_lockdown on
+        // (release bp4a: SecureLockDeviceService, whose local service AuthenticationPolicyService's constructor requires),
+        // identity_check_watch off (not in bp4a: WatchRangingService not started)
+        steps.put("authenticationpolicy", () -> {
+            ssm.startService("com.android.server.security.authenticationpolicy.SecureLockDeviceService$Lifecycle");
+            ssm.startService("com.android.server.security.authenticationpolicy.AuthenticationPolicyService");
+        });
         steps.put("shortcut", () -> {   // LauncherAppsService uses ShortcutService
             ssm.startService("com.android.server.pm.ShortcutService$Lifecycle");
             ssm.startService("com.android.server.pm.LauncherAppsService");
