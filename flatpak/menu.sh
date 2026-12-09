@@ -22,12 +22,21 @@ has '^Install '
 \$CLI shell config menu io.github.jimbambuli.ahl.st off > $O/off.txt 2>&1
 \$CLI shell config menu io.github.jimbambuli.ahl.st on > $O/on.txt 2>&1; for i in \$(seq 100); do [ \$(grep -c '^Install ' $O/portal.log) = 2 ] && break; sleep 0.1; done
 \$CLI --uri ahlst://menu io.github.jimbambuli.ahl.st > $O/uri.txt 2>&1
+sleep 2; cp $AHL_HOME/log/broker.log $O/broker-1.log
 /usr/libexec/xdg-permission-store > $O/permission-store.log 2>&1 & DP1=\$!; /usr/libexec/xdg-document-portal > $O/document-portal.log 2>&1 & DP2=\$!
 for i in \$(seq 50); do findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && break; sleep 0.1; done
 FP_FORWARD=1 \$CLI --uri @@u file://$O/else/notiz.txt @@ io.github.jimbambuli.ahl.st > $O/file.txt 2>&1; sleep 3
 \$CLI --install $RUN/apk/st2.apk > $O/update.txt 2>&1; echo "rc \$?" >> $O/update.txt
 \$CLI --remove io.github.jimbambuli.ahl.st > $O/remove.txt 2>&1
 has '^Uninstall .*st.desktop'
+# an entry that did not come at the installation (the portal's dialog ended another way) is offered at the next start; the
+# user's no (dialog cancelled) is kept as the switch "menu" off; the windows' app id names the entry there is
+touch $O/no.menu-fail; \$CLI $RUN/apk/st.apk > $O/open2.txt 2>&1; rm $O/no.menu-fail; \$CLI stop > $O/stop1.txt 2>&1
+touch $O/no.menu-no; \$CLI --uri ahlst://again io.github.jimbambuli.ahl.st > $O/uri2.txt 2>&1
+for i in \$(seq 100); do [ \$(grep -c '^PrepareInstall Start' $O/portal.log) = 4 ] && break; sleep 0.1; done; sleep 2
+\$CLI shell config get io.github.jimbambuli.ahl.st > $O/get2.txt 2>&1; rm $O/no.menu-no; \$CLI stop > $O/stop2.txt 2>&1
+\$CLI --uri ahlst://third io.github.jimbambuli.ahl.st > $O/uri3.txt 2>&1; sleep 3
+\$CLI --remove io.github.jimbambuli.ahl.st > $O/remove2.txt 2>&1
 \$CLI --list > $O/list.txt 2>&1
 \$CLI stop > $O/stop.txt 2>&1; kill \$KP \$PP \$DP1 \$DP2; wait
 findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && fusermount3 -u $XDG_RUNTIME_DIR/doc
@@ -45,4 +54,8 @@ chk "a link" "grep -q 'data ahlst://menu' $L"
 chk "a file outside its directories (--file-forwarding): content://, read" "grep -q 'ST file android.intent.action.VIEW text/plain content://io.github.jimbambuli.apkstarter.desktop.documents/document/f%3A[0-9]* read hallo datei' $L && grep -q 'ST file write denied' $L"
 chk "an update asks nothing" "grep -qx 'rc 0' $O/update.txt && [ \$(grep -c '^PrepareInstall Start' $O/portal.log) = 2 ]"
 chk "--remove: entry gone" "[ \$(grep -c '^Uninstall .*$ID' $O/portal.log) = 2 ] && [ ! -s $O/list.txt ]"
+BL=$AHL_HOME/log/broker.log
+chk "the window's app id is the entry's id (PREFIX + package, as StartupWMClass)" "grep -q 'told app [0-9]* ${ID%.desktop} ' $O/broker-1.log && grep '^Install .*$ID' $O/portal.log | grep -qF 'StartupWMClass=${ID%.desktop}'"
+chk "the dialog ended another way: no entry, offered again at the next start" "[ \$(grep -c '^PrepareInstall Start' $O/portal.log) = 4 ] && grep -q 'io.github.jimbambuli.ahl.st has no desktop entry: offered again' $BL"
+chk "the user's no is kept (menu off), not asked again; the window has the Flatpak's id" "grep -q 'menu=off' $O/get2.txt && [ \$(grep -c '^PrepareInstall Start' $O/portal.log) = 4 ] && grep -q 'data ahlst://third' $L && grep -q 'told app [0-9]* io.github.Jimbambuli.ApkStarter Start test' $BL"
 cat $R; [ $ok = 0 ]

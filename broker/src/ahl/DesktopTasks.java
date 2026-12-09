@@ -74,7 +74,22 @@ final class DesktopTasks {
         if (token == null || token.isEmpty()) launcherTokens.remove(pkg); else launcherTokens.put(pkg, token);
     }
 
+    private static com.android.server.wm.ActivityTaskManagerService served;   // serve's, for retell
+    private static android.content.Context servedCtx;
+
+    /** the windows of pkg's tasks get their app id again (its desktop entry came) */
+    static void retell(String pkg) {
+        if (served == null) return;
+        TASKS.execute(() -> {
+            for (ActivityManager.RunningTaskInfo i : served.getTasks(Integer.MAX_VALUE)) {
+                ComponentName base = i.baseActivity != null ? i.baseActivity : i.topActivity;
+                if (told.containsKey(i.taskId) && base != null && base.getPackageName().equals(pkg)) tell(served, servedCtx, i, false);
+            }
+        });
+    }
+
     static void serve(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx) throws java.io.IOException {
+        served = atm; servedCtx = ctx;
         LocalSocket l = listening = new LocalSocket(LocalSocket.SOCKET_STREAM);
         l.bind(new LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.FILESYSTEM));
         LocalServerSocket srv = new LocalServerSocket(l.getFileDescriptor());
@@ -312,13 +327,13 @@ final class DesktopTasks {
 
     /** "APPID TITLE" of the task's app (its base activity): the title is its task description's label, else the app's */
     /** "APPID TITLE" of the windows of the system's dialogs of no task (a crash or ANR dialog): those of the package android,
-     *  which shows them */
+     *  which shows them; in a Flatpak with the Flatpak's entry (android has none) */
     private static String system(android.content.Context ctx) {
         CharSequence label = "android";
         try {
             label = ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo("android", 0));
         } catch (android.content.pm.PackageManager.NameNotFoundException e) { }
-        return (DesktopEntries.PORTAL ? DesktopEntries.PREFIX + "android" : "android") + " " + label.toString().replace('\n', ' ');
+        return (DesktopEntries.PORTAL ? DesktopEntries.PRODUCT : "android") + " " + label.toString().replace('\n', ' ');
     }
 
     private static String app(android.content.Context ctx, ActivityManager.RunningTaskInfo i) {
@@ -332,6 +347,16 @@ final class DesktopTasks {
                 label = ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo(pkg, 0));
             } catch (android.content.pm.PackageManager.NameNotFoundException e) { }
         }
-        return (DesktopEntries.PORTAL ? DesktopEntries.PREFIX + pkg : pkg) + " " + label.toString().replace('\n', ' ');
+        return appId(pkg) + " " + label.toString().replace('\n', ' ');
+    }
+
+    /** The xdg_toplevel app id of pkg's windows: the id of the desktop entry that starts it, so the desktop shows its icon and
+     *  groups its windows (KWin and GNOME Shell find the entry by the app id). In a Flatpak: the app's entry (the portal's,
+     *  PREFIX + package); the starter app's is the Flatpak's own; an app without one (the user said no) has the Flatpak's.
+     *  Natively the package, the StartupWMClass of its entry. */
+    static String appId(String pkg) {
+        if (!DesktopEntries.PORTAL) return pkg;
+        if (pkg.equals(AppConfig.STARTER) || Boolean.FALSE.equals(DesktopEntries.has(pkg))) return DesktopEntries.PRODUCT;
+        return DesktopEntries.PREFIX + pkg;
     }
 }
