@@ -182,7 +182,43 @@ public class Main extends Activity {
                     .setClassName("io.github.jimbambuli.ahl.st", "io.github.jimbambuli.ahl.st.Main")
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
         }
+        // G: a dialog, P: a popup window, each of a colour of its own; the same key again takes it away (window.sh: windows of
+        // the task other than the activity's are in the task's window on the desktop)
+        if (e.getAction() == android.view.KeyEvent.ACTION_UP && e.getKeyCode() == android.view.KeyEvent.KEYCODE_G) dialog();
+        if (e.getAction() == android.view.KeyEvent.ACTION_UP && e.getKeyCode() == android.view.KeyEvent.KEYCODE_P) {
+            if (popup == null) {
+                popup = new android.widget.PopupWindow(coloured(0xfff9a825), 200, 120);
+                popup.showAtLocation(getWindow().getDecorView(), android.view.Gravity.TOP | android.view.Gravity.LEFT, 40, 40);
+                log("popup shown task " + getTaskId());
+            } else {
+                popup.dismiss();
+                popup = null;
+                log("popup dismissed task " + getTaskId());
+            }
+        }
         return super.dispatchKeyEvent(e);
+    }
+
+    private android.widget.PopupWindow popup;
+
+    private android.view.View coloured(int colour) {
+        android.view.View v = new android.view.View(this);
+        v.setBackgroundColor(colour);
+        return v;
+    }
+
+    private void dialog() {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        d.setContentView(coloured(0xffc2185b), new android.view.ViewGroup.LayoutParams(240, 160));
+        d.setOnKeyListener((dialog, code, event) -> {   // the dialog has the keys while it is shown
+            if (event.getAction() != android.view.KeyEvent.ACTION_UP || code != android.view.KeyEvent.KEYCODE_G) return false;
+            dialog.dismiss();
+            log("dialog dismissed task " + getTaskId());
+            return true;
+        });
+        d.show();
+        log("dialog shown task " + getTaskId());
     }
 
     @Override protected void onResume() {
