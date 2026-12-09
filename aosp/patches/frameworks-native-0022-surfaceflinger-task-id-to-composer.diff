@@ -1,8 +1,19 @@
 diff --git a/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp b/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp
-index 0ab9a4c..aedd3d7 100644
+index 0ab9a4c..160b82e 100644
 --- a/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp
 +++ b/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp
-@@ -1485,16 +1485,50 @@ V2_4::Error AidlComposer::setContentType(Display display,
+@@ -458,6 +458,10 @@ Error AidlComposer::createLayer(Display display, Layer* outLayer) {
+ 
+ Error AidlComposer::destroyLayer(Display display, Layer layer) {
+     Error error = Error::NONE;
++    {
++        std::scoped_lock lock(mLayerMetadataMutex);
++        mLayerMetadataBlobs.erase({display, layer});
++    }
+     if (!mEnableLayerCommandBatchingFlag) {
+         const auto status = mAidlComposerClient->destroyLayer(translate<int64_t>(display),
+                                                               translate<int64_t>(layer));
+@@ -1485,16 +1489,59 @@ V2_4::Error AidlComposer::setContentType(Display display,
      return V2_4::Error::NONE;
  }
  
@@ -30,14 +41,23 @@ index 0ab9a4c..aedd3d7 100644
 +    if (blobKey == 0) {
 +        return V2_4::Error::UNSUPPORTED;
 +    }
++    std::vector<AidlPerFrameMetadataBlob> blobs;
++    {
++        std::scoped_lock lock(mLayerMetadataMutex);
++        auto& known = mLayerMetadataBlobs[{display, layer}];
++        known[blobKey] = value;
++        for (const auto& [k, v] : known) {
++            AidlPerFrameMetadataBlob blob;
++            blob.key = static_cast<AidlPerFrameMetadataKey>(k);
++            blob.blob = v;
++            blobs.push_back(std::move(blob));
++        }
++    }
 +    V2_4::Error error = V2_4::Error::NONE;
 +    mMutex.lock_shared();
 +    if (auto writer = getWriter(display)) {
-+        AidlPerFrameMetadataBlob blob;
-+        blob.key = static_cast<AidlPerFrameMetadataKey>(blobKey);
-+        blob.blob = value;
 +        writer->get().setLayerPerFrameMetadataBlobs(translate<int64_t>(display),
-+                                                    translate<int64_t>(layer), {blob});
++                                                    translate<int64_t>(layer), blobs);
 +    } else {
 +        error = V2_4::Error::BAD_DISPLAY;
 +    }
@@ -60,6 +80,31 @@ index 0ab9a4c..aedd3d7 100644
  }
  
  Error AidlComposer::setBootDisplayConfig(Display display, Config config) {
+diff --git a/services/surfaceflinger/DisplayHardware/AidlComposerHal.h b/services/surfaceflinger/DisplayHardware/AidlComposerHal.h
+index 818ca0c..d4b44ab 100644
+--- a/services/surfaceflinger/DisplayHardware/AidlComposerHal.h
++++ b/services/surfaceflinger/DisplayHardware/AidlComposerHal.h
+@@ -23,6 +23,8 @@
+ #include <ui/ScreenPartStatus.h>
+ 
+ #include <functional>
++#include <map>
++#include <mutex>
+ #include <optional>
+ #include <string>
+ #include <string_view>
+@@ -308,6 +310,11 @@ private:
+     // threading annotations.
+     ftl::SharedMutex mMutex;
+ 
++    // the generic metadata of each layer as per-frame metadata blobs (setLayerGenericMetadata): a layer's command takes its
++    // blobs at once, so each call sends all of the layer's, not only its own key's (a later call would replace them)
++    std::mutex mLayerMetadataMutex;   // guards mLayerMetadataBlobs
++    std::map<std::pair<Display, Layer>, std::map<int32_t, std::vector<uint8_t>>> mLayerMetadataBlobs;
++
+     int32_t mComposerInterfaceVersion = 1;
+     bool mEnableLayerCommandBatchingFlag = false;
+     std::atomic<int64_t> mLayerID = 1;
 diff --git a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
 index 813656a..aaccfa5 100644
 --- a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
