@@ -250,6 +250,7 @@ final class SystemServices {
                             "credential_manager", "enable_credential_manager", true))   // NAMESPACE_CREDENTIAL, DEVICE_CONFIG_ENABLE_CREDENTIAL_MANAGER
                 ssm.startService("com.android.server.credentials.CredentialManagerService");
         });
+        steps.put("clipboard", () -> ssm.startService(com.android.server.clipboard.ClipboardService.class));
         steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
         steps.put("devicelock", () -> {
             if (ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_DEVICE_LOCK))

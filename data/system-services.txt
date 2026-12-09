@@ -96,6 +96,8 @@ step grammatical        startOtherServices GrammaticalInflectionService
 step stats              :2950 StatsCompanion (service-statsd.jar)
 step autofill           :3049-3053 AutofillManagerService (FEATURE_AUTOFILL: the product's android.software.autofill.xml)
 step credential         :3055-3065 CredentialManagerService (FEATURE_CREDENTIALS: the product's android.software.credentials.xml)
+step clipboard          :3077-3079 ClipboardService (after autofill and content capture; an app's ClipboardManager: copy and paste
+#                       between the apps of the world; the desktop's clipboard (wl_data_device) is not connected)
 step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.jar)
 step devicelock         :3304-3309 DeviceLockService (service-devicelock.jar; FEATURE_DEVICE_LOCK, which the APEX com.android.devicelock
 #                       declares: its controller app, DeviceLockController, asks it at BOOT_COMPLETED)

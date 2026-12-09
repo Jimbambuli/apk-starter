@@ -14,6 +14,7 @@ import android.provider.Settings;
  * "CONTRACT ...":
  *  - SearchManager (getSystemService(SEARCH_SERVICE): its constructor needs the service "search");
  *  - DropBoxManager (getSystemService(DROPBOX_SERVICE)): there and answering;
+ *  - ClipboardManager: a clip set is there;
  *  - the system's page of this app (Settings.ACTION_APPLICATION_DETAILS_SETTINGS): an activity handles it, and it starts.
  */
 public class Main extends Activity {
@@ -33,6 +34,13 @@ public class Main extends Activity {
             log("dropbox " + (dropbox != null) + " tag " + (dropbox != null && dropbox.isTagEnabled("contract_test")));
         } catch (RuntimeException e) {
             log("dropbox failed " + e);
+        }
+        try {
+            android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("contract", "contract clip"));
+            log("clipboard " + clipboard.hasPrimaryClip());
+        } catch (RuntimeException e) {
+            log("clipboard failed " + e);
         }
         Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null));
         ResolveInfo page = getPackageManager().resolveActivity(details, 0);
