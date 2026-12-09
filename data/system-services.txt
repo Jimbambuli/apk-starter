@@ -97,7 +97,8 @@ step network            the network_stack counterpart (named exception, draft 7.
 #                       networks as NetworkAgents (ahl.NetworkAgents, the desktop side over the desktop bridge)
 step notification       :2342 NotificationManagerService
 step location           :2361-2363 LocationManagerService (LocationManager: PermissionController asks it which packages are location
-#                       providers); no provider yet: no GNSS HAL, no network or fused provider package, as a device without them
+#                       providers); AOSP's FusedLocation as its fused provider, no GNSS HAL and no network provider: no location, as a device
+#                       without them
 #                       (the desktop's location through the location portal (GeoClue) as a provider is a round of its own)
 step search             :2408-2416 SearchManagerService (not on a watch; SearchManager: an app's getSystemService(SEARCH_SERVICE))
 step audio              :2440-2442 AudioService (the app buses of AHL's audio HAL with it: ahl.AppAudio)

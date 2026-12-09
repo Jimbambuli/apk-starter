@@ -8,7 +8,8 @@
 #  - the system's page of the app (Settings.ACTION_APPLICATION_DETAILS_SETTINGS): AOSP's Settings handles it, the app starts
 #    it, Settings' activity is shown (its first frame) and its process does not crash;
 #  - KeyChainService (the KeyChain app): it resolves as DevicePolicyManagerService resolves it (no "could not resolve");
-#  - the services of a device without the hardware: LocationManager with no provider but "passive", CameraManager with 0
+#  - the services of a device without the hardware: LocationManager with the providers passive and fused (AOSP's
+#    FusedLocation, without a GNSS or network source), CameraManager with 0
 #    cameras and cameraserver there (no "Camera service is unavailable"), gpuservice there (no "Failed to get gpu service"),
 #    BiometricManager: BIOMETRIC_ERROR_NO_HARDWARE (12, not 1: no service), TextServicesManager;
 #  - the flag storage: AconfigPackage.load of a package of the system and of a mainline module (conscrypt) in the app;
@@ -40,7 +41,7 @@ chk "the app's details page: AOSP's Settings handles it" "grep -q 'CONTRACT deta
 chk "... the app starts it, Settings' activity is shown" "grep -q 'CONTRACT details started' $O/app.log && grep -q 'Displayed com.android.settings/' $L"
 chk "... Settings' process does not crash" "[ -s $O/settings.log ] && ! grep -q 'FATAL EXCEPTION' $O/settings.log"
 chk "KeyChainService resolves (the KeyChain app)" "grep -q 'name=com.android.keychain.KeyChainService' $O/keychain.txt && ! grep -q 'could not resolve KeyChainService' $L"
-chk "LocationManager: there, no provider but passive" "grep -q 'CONTRACT location true providers \[passive\]' $O/app.log"
+chk "LocationManager: there, providers passive and fused (FusedLocation, no source)" "grep -q 'CONTRACT location true providers \[passive, fused\]' $O/app.log"
 chk "CameraManager: 0 cameras, cameraserver there" "grep -q 'CONTRACT camera true ids 0' $O/app.log && ! grep -q 'Camera service is unavailable' $O/app.log"
 chk "gpuservice there (GraphicsEnv)" "! grep -qE 'Failed to get gpu service|No GPU service' $O/app.log"
 chk "BiometricManager: no hardware (BiometricService, AuthService)" "grep -q 'CONTRACT biometric true canAuthenticate 12' $O/app.log"
