@@ -111,7 +111,9 @@ case $C in
     T2=$(grep -oE 'hwc3-wayland: task [0-9]+: app io.github.jimbambuli.ahl.gamepad ' $O/logcat.txt | head -1 | awk '{print $3}' | tr -d :)
     chk "$COMP's screenshot shows hello's pixels (#2a7f62)" "awk '\$1 == \"area\" && \$4 >= 64 && \$5 >= 64 {f = 1} END {exit !f}' $O/areas.txt"
     chk "a second app (gamepad) is a second toplevel; hello's task, resized to 600x700 at 0,0, lies over gamepad's on the display ($(grep -oE "hwc3-wayland: task $T2 at [0-9]+,[0-9]+ [0-9]+x[0-9]+" $O/logcat.txt | tail -1 | cut -d' ' -f5-))" "[ -n '$T2' ] && grep -q 'hwc3-wayland: task $T1 at 0,0 600x700' $O/logcat.txt && grep -qE 'hwc3-wayland: task $T2 at ([0-9]|[1-5][0-9]{1,2}),' $O/logcat.txt"
-    chk "... each window shows the layers of its task only: hello's pixels across the 600 of hello's window, in no other window" "awk '\$1 == \"area\" {if (!n++) {x = \$2; w = \$4} else if (\$2 - x > 16 || x - \$2 > 16 || \$4 - w > 16 || w - \$4 > 16) bad = 1} END {exit !(n && !bad && w > 584 && w <= 608)}' $O/areas.txt";;
+    # the desktop places the windows itself (gamepad's may cover the middle of hello's): hello's pixels reach from the left to
+    # the right edge of hello's window, 600 apart
+    chk "... each window shows the layers of its task only: hello's pixels from the left to the right edge of hello's window (600), not beyond" "awk '\$1 == \"area\" {if (!n++ || \$2 < l) l = \$2; if (\$2 + \$4 > r) r = \$2 + \$4} END {exit !(n && r - l > 584 && r - l <= 608)}' $O/areas.txt";;
   dex)
     chk "hello: installed through PackageManagerService" "grep -q '^Success' $O/install-hello.txt"
     chk "hello: its code next to the APK (oat/x86_64/base.odex, base.vdex)" "grep -q '/oat/x86_64/base.odex [1-9]' $O/oat-hello.txt && grep -q '/oat/x86_64/base.vdex [1-9]' $O/oat-hello.txt"
