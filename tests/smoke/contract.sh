@@ -1,6 +1,6 @@
 #!/bin/bash
 # Smoke test "contract": what apps expect of the system beside their window, as on a device (draft 7.3 §7: no gaps), on the
-# driver world.sh without a desktop session. The app io.github.jimbambuli.ahl.contract (public SDK calls only), installed through
+# driver world.sh in a desktop session of its own (Settings' page is a window). The app io.github.jimbambuli.ahl.contract (public SDK calls only), installed through
 # PackageManagerService and started through ActivityManagerService:
 #  - SearchManager: getSystemService(SEARCH_SERVICE) gives one (SearchManagerService, started where SystemServer starts it);
 #  - DropBoxManager: there and answering; the system's own entries reach DropBoxManagerService (dumpsys dropbox);
@@ -9,7 +9,7 @@
 #    it, Settings' activity is shown (its first frame) and its process does not crash;
 #  - KeyChainService (the KeyChain app): it resolves as DevicePolicyManagerService resolves it (no "could not resolve").
 # usage: contract.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
-. $(dirname $(readlink -f $0))/world.sh; world_init "$1" "$2"
+. $(dirname $(readlink -f $0))/world.sh; world_init "$1" "$2" desktop -- "$@"
 P=io.github.jimbambuli.ahl.contract
 world_start
 install_apks $B/contract.apk

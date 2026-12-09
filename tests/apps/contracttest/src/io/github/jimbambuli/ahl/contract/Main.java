@@ -14,10 +14,11 @@ import android.provider.Settings;
  * "CONTRACT ...":
  *  - SearchManager (getSystemService(SEARCH_SERVICE): its constructor needs the service "search");
  *  - DropBoxManager (getSystemService(DROPBOX_SERVICE)): there and answering;
- *  - ClipboardManager: a clip set is there;
+ *  - ClipboardManager: a clip set is there, once the window has the focus;
  *  - the system's page of this app (Settings.ACTION_APPLICATION_DETAILS_SETTINGS): an activity handles it, and it starts.
  */
 public class Main extends Activity {
+    private boolean clipped;
     static void log(String s) { System.err.println("CONTRACT " + s); }
 
     @Override public void onCreate(Bundle s) {
@@ -35,10 +36,17 @@ public class Main extends Activity {
         } catch (RuntimeException e) {
             log("dropbox failed " + e);
         }
+    }
+
+    /** the clipboard is the focused app's (ClipboardService: clipboardAccessAllowed), then the system's page of the app */
+    @Override public void onWindowFocusChanged(boolean focused) {
+        if (!focused || clipped) return;
+        clipped = true;
         try {
             android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("contract", "contract clip"));
-            log("clipboard " + clipboard.hasPrimaryClip());
+            CharSequence back = clipboard.hasPrimaryClip() ? clipboard.getPrimaryClip().getItemAt(0).getText() : null;
+            log("clipboard " + "contract clip".equals(String.valueOf(back)));
         } catch (RuntimeException e) {
             log("clipboard failed " + e);
         }
