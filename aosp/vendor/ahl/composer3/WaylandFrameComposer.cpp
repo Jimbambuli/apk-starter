@@ -5,6 +5,7 @@
 #include <inttypes.h>
 #include <android-base/unique_fd.h>
 #include <cros_gralloc_handle.h>
+#include <drm_fourcc.h>
 #include <linux/dma-buf.h>
 #include <linux/input-event-codes.h>
 #include <log/log.h>
@@ -14,6 +15,7 @@
 #include <string.h>
 #include <sync/sync.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -24,6 +26,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <array>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -82,6 +85,17 @@ int64_t nowNs() {
     return static_cast<int64_t>(t.tv_sec) * 1000000000 + t.tv_nsec;
 }
 
+// the DRM format of the same pixels without their alpha (a layer with BlendMode NONE)
+uint32_t opaqueFormat(uint32_t format) {
+    switch (format) {
+        case DRM_FORMAT_ABGR8888: return DRM_FORMAT_XBGR8888;
+        case DRM_FORMAT_ARGB8888: return DRM_FORMAT_XRGB8888;
+        case DRM_FORMAT_ABGR2101010: return DRM_FORMAT_XBGR2101010;
+        case DRM_FORMAT_ABGR16161616F: return DRM_FORMAT_XBGR16161616F;
+        default: return format;
+    }
+}
+
 int32_t connectUnix(const std::string& path, int32_t type) {
     ::android::base::unique_fd fd(socket(AF_UNIX, type | SOCK_CLOEXEC, 0));
     sockaddr_un a{};
@@ -99,6 +113,31 @@ struct WaylandFrameComposer::State {
         wl_buffer* wl = nullptr;
         ::android::base::unique_fd fd;   // the dma-buf, for the present fence
         bool busy = false;               // attached and not yet released by the compositor
+    };
+    // one pixel of a colour (wl_shm, premultiplied ARGB8888), as large as its surface's viewport makes it
+    struct Pixel {
+        wl_buffer* wl = nullptr;
+        uint32_t* at = nullptr;
+    };
+    // a layer of a task that the desktop composes (Composition DEVICE or SOLID_COLOR, validateDisplay): a wl_subsurface of
+    // its task's toplevel, below the toplevel's own surface, showing the layer's buffer (the app's dma-buf, no copy) or its
+    // colour. What SurfaceFlinger gave last is kept here, so a window configured after its app's only frame shows it
+    struct Plane {
+        int32_t task = 0;
+        wl_surface* surface = nullptr;   // made when its task's window is committed (commit)
+        wl_subsurface* sub = nullptr;
+        wp_viewport* viewport = nullptr;
+        std::map<ino_t, std::unique_ptr<Buffer>> buffers;   // one wl_buffer per buffer of the layer's queue
+        Buffer* current = nullptr;    // the buffer SurfaceFlinger gave last
+        Buffer* attached = nullptr;   // the one its surface shows
+        bool colour = false, opaque = false;   // a colour instead of a buffer; a buffer without alpha (BlendMode NONE)
+        uint32_t argb = 0;
+        Pixel pixel;
+        common::Rect frame{0, 0, 0, 0};       // on the display
+        common::FRect crop{0, 0, 0, 0};       // of its buffer
+        int32_t z = 0;
+        bool dirty = true;    // something of it is not committed yet
+        uint64_t seen = 0;    // the last frame that had it
     };
     struct Task {
         State* st = nullptr;
@@ -121,6 +160,9 @@ struct WaylandFrameComposer::State {
         int32_t askedW = 0, askedH = 0;   // the size it asked for (logical)
         int32_t sinceW = 0, sinceH = 0;   // the task's size (pixels) when it came
         uint32_t inputSerial = 0;   // the serial of the desktop's last button or key release on its window (0: none yet)
+        bool client = false;        // layers of it are in the client target (validateDisplay): its surface shows its part of it
+        bool dirty = true;          // its window has something to commit (commit)
+        std::vector<int64_t> order;   // its planes as they are stacked, bottom to top
     };
     // how a task's window may be activated (xdg-activation-v1), as the broker told it: a token of the desktop's launcher
     // (apk-starter's XDG_ACTIVATION_TOKEN), or "by" the app of the task the desktop had active, whose window got the user's
@@ -132,6 +174,8 @@ struct WaylandFrameComposer::State {
 
     wl_display* dpy = nullptr;
     wl_compositor* compositor = nullptr;
+    wl_subcompositor* subcompositor = nullptr;
+    wl_shm* shm = nullptr;
     xdg_wm_base* wm = nullptr;
     wp_viewporter* viewporter = nullptr;
     zwp_linux_dmabuf_v1* dmabuf = nullptr;
@@ -159,8 +203,16 @@ struct WaylandFrameComposer::State {
     std::mutex mu;   // buffers, tasks, last; the event thread dispatches without it
     std::condition_variable released;
     std::map<ino_t, std::unique_ptr<Buffer>> buffers;
-    Buffer* last = nullptr;
+    Buffer* last = nullptr;   // the client target of the last frame; none if that frame had no layer in it
     std::map<int32_t, std::unique_ptr<Task>> tasks;
+    std::map<int64_t, std::unique_ptr<Plane>> planes;   // by layer
+    Pixel clear;   // a transparent pixel: a window's own surface while none of its layers is in the client target
+    std::set<std::pair<uint32_t, uint64_t>> formats;   // the dma-buf formats and modifiers the compositor takes
+    // the last validateDisplay's result: the layers the desktop composes, the tasks with layers in the client target, and
+    // why a layer of a task is in the client target (logged when it changes)
+    std::set<int64_t> deviceLayers;
+    std::set<int32_t> clientTasks;
+    std::map<int64_t, const char*> why;
     std::set<int32_t> removed;   // tasks the broker removed or named home: their layers make no (new) window
     std::map<int32_t, std::pair<std::string, std::string>> told;   // app id and title of tasks told before their first layers
     std::map<int32_t, Asked> asked;   // activations of windows not yet configured
@@ -190,6 +242,7 @@ struct WaylandFrameComposer::State {
     int64_t activateDeadline = 0;
 
     uint64_t frames = 0, acquireFences = 0, acquireSignaled = 0, presentFences = 0, releasedInTime = 0;
+    uint64_t clientFrames = 0;   // frames with a task's layer in the client target
 
     // the display's vsyncs from the desktop (wp_presentation): the feedback of a frame of the window that has the
     // keyboard (else of the first shown one) gives the time it was shown and the refresh of the output it is on; the
@@ -205,29 +258,6 @@ struct WaylandFrameComposer::State {
     int64_t offRate = 0;   // the output period that differs from the display's (logged once per value)
     uint64_t presented = 0, discarded = 0, anchored = 0;
     int64_t measured = 0;   // the period between the last two presentations, from their times and MSC
-
-    // the task's part of the client target b on its window (mu held)
-    void show(Task* t, Buffer* b) {
-        if (t->configureSerial != 0 && (t->w != t->sinceW || t->h != t->sinceH)) {   // the configure's answer
-            xdg_surface_ack_configure(t->xsurface, t->configureSerial);
-            t->configureSerial = 0;
-        }
-        wl_surface_attach(t->surface, b->wl, 0, 0);
-        wp_viewport_set_source(t->viewport, wl_fixed_from_int(t->x), wl_fixed_from_int(t->y), wl_fixed_from_int(t->w),
-                               wl_fixed_from_int(t->h));
-        wp_viewport_set_destination(t->viewport, logical(t->w), logical(t->h));
-        wl_surface_damage_buffer(t->surface, 0, 0, INT32_MAX, INT32_MAX);
-        wl_surface_commit(t->surface);
-        b->busy = true;
-        if (t->shown) return;
-        t->shown = true;
-        ALOGI("hwc3-wayland: task %d: first frame %.1f ms after its first layers", t->id,
-              static_cast<double>(nowNs() - t->seenAt) / 1e6);
-        tell("shown %d", t->id);
-        // a new window the compositor did not activate (yet): Android's focus, which its start moved there, goes back to
-        // the active window; the compositor's activation of it (configure, "focus") moves it again (§9)
-        if (!t->activated) refuse(t->id);
-    }
 
     void tell(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
         char line[256];
@@ -263,7 +293,15 @@ struct WaylandFrameComposer::State {
     }
 
     void taskLine(const std::string& line);
-    void layout(Display* display, int64_t now, int32_t width, int32_t height);
+    std::map<int32_t, std::array<int32_t, 5>> bounds(Display* display) const;
+    void layout(Display* display, int64_t now);
+    const char* clientReason(Layer* layer, const std::array<int32_t, 5>& task, const std::vector<common::Rect>& below) const;
+    bool makePixel(Pixel* p);
+    Buffer* import(std::map<ino_t, std::unique_ptr<Buffer>>* cache, const cros_gralloc_handle* ch, bool opaque);
+    void update(Plane* p, Layer* layer, std::vector<std::pair<int64_t, Buffer*>>* replaced);
+    void dropSurface(Plane* p);
+    void dropBuffers(Plane* p);
+    void commit(Task* t);
     void createToplevel(Task* t, const std::string& title, const std::string& appId);
     void destroyToplevel(Task* t);
     void activateWith(Task* t);
@@ -283,7 +321,7 @@ const xdg_wm_base_listener kWm = {wmPing};
 void surfaceConfigure(void* data, xdg_surface* xs, uint32_t serial) {
     auto* t = static_cast<State::Task*>(data);
     std::scoped_lock l(t->st->mu);
-    if (t->configured) {   // a new size: acknowledged with the commit that shows it (show), else now
+    if (t->configured) {   // a new size: acknowledged with the commit that shows it (commit), else now
         const bool resize = t->askedW > 0 && t->askedH > 0 &&
                 (t->askedW != t->st->logical(t->w) || t->askedH != t->st->logical(t->h));
         if (!resize) {
@@ -299,10 +337,10 @@ void surfaceConfigure(void* data, xdg_surface* xs, uint32_t serial) {
     ALOGI("hwc3-wayland: task %d: toplevel configured", t->id);
     t->configured = true;
     t->st->activateWith(t);   // before its first buffer: the compositor decides with it when it maps the window
-    // the frame with its first layers came before this: it is shown now, from the client target of that frame, which
-    // SurfaceFlinger keeps until its next one. An app that draws once gives no later frame to show it with
-    if (t->st->last != nullptr && t->missingSince == 0) {
-        t->st->show(t, t->st->last);
+    // the frame with its first layers came before this: it is shown now, from what that frame gave (its layers' buffers,
+    // which SurfaceFlinger keeps until their next ones). An app that draws once gives no later frame to show it with
+    if (t->missingSince == 0) {
+        t->st->commit(t);
         wl_display_flush(t->st->dpy);
     }
 }
@@ -582,6 +620,14 @@ void feedbackDiscarded(void* data, struct wp_presentation_feedback* f) {
 }
 const wp_presentation_feedback_listener kFeedback = {feedbackSyncOutput, feedbackPresented, feedbackDiscarded};
 
+// ---- the dma-buf formats the compositor takes (zwp_linux_dmabuf_v1 version 3: told at the bind)
+
+void dmabufFormat(void*, zwp_linux_dmabuf_v1*, uint32_t) {}
+void dmabufModifier(void* data, zwp_linux_dmabuf_v1*, uint32_t format, uint32_t hi, uint32_t lo) {
+    static_cast<State*>(data)->formats.emplace(format, (static_cast<uint64_t>(hi) << 32) | lo);
+}
+const zwp_linux_dmabuf_v1_listener kDmabuf = {dmabufFormat, dmabufModifier};
+
 // ---- registry
 
 void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32_t version) {
@@ -596,6 +642,11 @@ void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32
         st->viewporter = static_cast<wp_viewporter*>(bind(&wp_viewporter_interface, 1));
     } else if (!strcmp(iface, zwp_linux_dmabuf_v1_interface.name)) {
         st->dmabuf = static_cast<zwp_linux_dmabuf_v1*>(bind(&zwp_linux_dmabuf_v1_interface, 3));
+        zwp_linux_dmabuf_v1_add_listener(st->dmabuf, &kDmabuf, st);
+    } else if (!strcmp(iface, wl_subcompositor_interface.name)) {
+        st->subcompositor = static_cast<wl_subcompositor*>(bind(&wl_subcompositor_interface, 1));
+    } else if (!strcmp(iface, wl_shm_interface.name)) {
+        st->shm = static_cast<wl_shm*>(bind(&wl_shm_interface, 1));
     } else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) {
         st->decorations = static_cast<zxdg_decoration_manager_v1*>(bind(&zxdg_decoration_manager_v1_interface, 1));
     } else if (!strcmp(iface, xdg_activation_v1_interface.name)) {
@@ -661,6 +712,9 @@ void State::createToplevel(Task* t, const std::string& title, const std::string&
 
 void State::destroyToplevel(Task* t) {
     if (pointerTask == t) pointerTask = nullptr;
+    for (auto& [id, p] : planes)
+        if (p->task == t->id) dropSurface(p.get());
+    t->order.clear();
     if (t->decoration) zxdg_toplevel_decoration_v1_destroy(t->decoration);
     wp_viewport_destroy(t->viewport);
     xdg_toplevel_destroy(t->toplevel);
@@ -751,7 +805,7 @@ void State::taskLine(const std::string& line) {
         if (it == tasks.end() || it->second->configureSerial == 0) return;
         xdg_surface_ack_configure(it->second->xsurface, it->second->configureSerial);
         it->second->configureSerial = 0;
-        if (last != nullptr && it->second->shown) show(it->second.get(), last);
+        if (it->second->shown) commit(it->second.get());
         return;
     }
     char token[256];
@@ -791,16 +845,14 @@ void State::taskLine(const std::string& line) {
 }
 
 // which task is where: SurfaceFlinger's layers carry their task's id (frameworks-native-0022, Layer::getTaskId); a task is
-// the bounds of its layers' display frames on the display. A task seen the first time gets its toplevel once the broker told
-// its app (now, or later in taskLine), one without layers in the frames of kGoneAfterNs loses it (loop). Android's top task
-// is the one with the highest layer.
-void State::layout(Display* display, int64_t now, int32_t width, int32_t height) {
-    std::map<int32_t, std::array<int32_t, 5>> seen;   // id -> left, top, right, bottom, z
+// the bounds of its layers' display frames on the display (left, top, right, bottom, and the highest z of its layers)
+std::map<int32_t, std::array<int32_t, 5>> State::bounds(Display* display) const {
+    std::map<int32_t, std::array<int32_t, 5>> seen;
     for (Layer* layer : display->getOrderedLayers()) {
         const int32_t id = layer->getTaskId();
         if (id <= 0 || removed.count(id) != 0) continue;
-        common::Rect f = layer->getDisplayFrame();   // within the client target: wp_viewport's source must be
-        f.left = std::max(f.left, 0), f.top = std::max(f.top, 0), f.right = std::min(f.right, width), f.bottom = std::min(f.bottom, height);
+        common::Rect f = layer->getDisplayFrame();   // within the display: wp_viewport's source must be
+        f.left = std::max(f.left, 0), f.top = std::max(f.top, 0), f.right = std::min(f.right, displayWidth), f.bottom = std::min(f.bottom, displayHeight);
         if (f.right <= f.left || f.bottom <= f.top) continue;
         auto [it, fresh] = seen.try_emplace(id, std::array<int32_t, 5>{f.left, f.top, f.right, f.bottom, layer->getZOrder()});
         if (fresh) continue;
@@ -808,6 +860,13 @@ void State::layout(Display* display, int64_t now, int32_t width, int32_t height)
         b = {std::min(b[0], f.left), std::min(b[1], f.top), std::max(b[2], f.right), std::max(b[3], f.bottom),
              std::max(b[4], layer->getZOrder())};
     }
+    return seen;
+}
+
+// A task seen the first time gets its toplevel once the broker told its app (now, or later in taskLine), one without layers
+// in the frames of kGoneAfterNs loses it (loop). Android's top task is the one with the highest layer.
+void State::layout(Display* display, int64_t now) {
+    const std::map<int32_t, std::array<int32_t, 5>> seen = bounds(display);
     for (auto& [id, t] : tasks)
         if (seen.count(id) == 0 && t->missingSince == 0) t->missingSince = now;
     int32_t top = 0, topZ = INT32_MIN;
@@ -821,8 +880,12 @@ void State::layout(Display* display, int64_t now, int32_t width, int32_t height)
             t->seenAt = now;
         }
         const int32_t x = b[0], y = b[1];
-        if (fresh || x != t->x || y != t->y || b[2] - x != t->w || b[3] - y != t->h)
+        if (fresh || x != t->x || y != t->y || b[2] - x != t->w || b[3] - y != t->h) {
             ALOGI("hwc3-wayland: task %d at %d,%d %dx%d", id, x, y, b[2] - x, b[3] - y);
+            t->dirty = true;
+            for (auto& [layer, p] : planes)   // their places are relative to the task's
+                if (p->task == id) p->dirty = true;
+        }
         t->x = x, t->y = y, t->w = b[2] - x, t->h = b[3] - y, t->z = b[4], t->missingSince = 0;
         if (fresh) {   // no window before the broker told its app: the home task gets none (draft 7.2 §8)
             auto named = told.find(id);
@@ -843,6 +906,217 @@ void State::layout(Display* display, int64_t now, int32_t width, int32_t height)
         // without a word from the broker how (activateWith), nothing shows that the user wants it: no activation
         if (t->configured && !t->activated && activateId != top && asked.count(top) == 0) refuse(top);
     }
+}
+
+// Which of a task's layers the desktop composes (AHL draft 7.3 §8, decision 9.12.2026): each as a wl_subsurface of its task's
+// window, so a window shows the layers of its task and nothing else, wherever the tasks lie on the display. A layer stays
+// in SurfaceFlinger's client target (the reason, else nullptr) when SurfaceFlinger composes it itself (shadows, blur and
+// the like), when a subsurface cannot show it the same on every desktop (core Wayland, wp_viewporter and linux-dmabuf only:
+// no plane alpha, no coverage blending, no buffer transform, no colour transform, a place off the desktop's logical
+// pixels at a fractional scale, a format the compositor does not take), or when it lies over such a layer of its task
+// (the client target is the window's top surface).
+const char* State::clientReason(Layer* layer, const std::array<int32_t, 5>& task, const std::vector<common::Rect>& below) const {
+    const Composition type = layer->getCompositionType();
+    if (type == Composition::CLIENT) return "SurfaceFlinger composes it";
+    if (subcompositor == nullptr || shm == nullptr || clear.wl == nullptr) return "the compositor has no subsurfaces or wl_shm";
+    const common::Rect f = layer->getDisplayFrame();
+    for (const common::Rect& c : below)
+        if (f.left < c.right && c.left < f.right && f.top < c.bottom && c.top < f.bottom) return "over a layer in the client target";
+    const auto whole = [this](int32_t pixels) { return std::fabs(pixels / scale - std::round(pixels / scale)) < 1e-3; };
+    const int32_t w = f.right - f.left, h = f.bottom - f.top;
+    if (!whole(f.left - task[0]) || !whole(f.top - task[1]) || (w != task[2] - task[0] && !whole(w)) ||
+        (h != task[3] - task[1] && !whole(h)))
+        return "off the desktop's logical pixels";
+    if (type == Composition::SOLID_COLOR) return nullptr;
+    if (type != Composition::DEVICE) return "its composition type";
+    if (layer->getPlaneAlpha() < 1.0f) return "a plane alpha";
+    if (layer->getBlendMode() == common::BlendMode::COVERAGE) return "coverage blending";
+    if (layer->getTransform() != common::Transform::NONE) return "a buffer transform";
+    if (const auto& m = layer->getColorTransform()) {
+        for (size_t i = 0; i < 16; i++)
+            if (std::fabs((*m)[i] - (i % 5 == 0 ? 1.0f : 0.0f)) > 1e-6f) return "a colour transform";
+    }
+    const buffer_handle_t handle = layer->getBuffer().getBuffer();
+    if (handle == nullptr) return "no buffer";
+    const auto* ch = reinterpret_cast<const cros_gralloc_handle*>(handle);
+    const uint32_t format = layer->getBlendMode() == common::BlendMode::NONE ? opaqueFormat(ch->format) : ch->format;
+    if (formats.count({format, ch->format_modifier}) == 0) return "a format the compositor does not take";
+    const common::FRect c = layer->getSourceCrop();
+    if (c.left < 0 || c.top < 0 || c.right > ch->width || c.bottom > ch->height || c.right - c.left < 1 || c.bottom - c.top < 1)
+        return "a source crop outside its buffer";
+    return nullptr;
+}
+
+bool State::makePixel(Pixel* p) {
+    ::android::base::unique_fd fd(memfd_create("ahl-pixel", MFD_CLOEXEC));
+    if (!fd.ok() || ftruncate(fd.get(), sizeof(uint32_t)) != 0) return false;
+    void* at = mmap(nullptr, sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd.get(), 0);
+    if (at == MAP_FAILED) return false;
+    wl_shm_pool* pool = wl_shm_create_pool(shm, fd.get(), sizeof(uint32_t));
+    p->wl = wl_shm_pool_create_buffer(pool, 0, 1, 1, sizeof(uint32_t), WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    p->at = static_cast<uint32_t*>(at);
+    *p->at = 0;
+    return true;
+}
+
+// the wl_buffer of a gralloc buffer (its dma-buf, by inode: the handle of a buffer differs between imports), made once
+State::Buffer* State::import(std::map<ino_t, std::unique_ptr<Buffer>>* cache, const cros_gralloc_handle* ch, bool opaque) {
+    struct stat st{};
+    if (fstat(ch->fds[0], &st) != 0) return nullptr;
+    auto& b = (*cache)[st.st_ino];
+    if (b != nullptr) return b.get();
+    b = std::make_unique<Buffer>();
+    b->st = this;
+    b->fd.reset(dup(ch->fds[0]));   // keeps the inode, and gives the buffer's fences
+    zwp_linux_buffer_params_v1* params = zwp_linux_dmabuf_v1_create_params(dmabuf);
+    for (uint32_t i = 0; i < ch->num_planes; i++)
+        zwp_linux_buffer_params_v1_add(params, ch->fds[i], i, ch->offsets[i], ch->strides[i],
+                                       static_cast<uint32_t>(ch->format_modifier >> 32),
+                                       static_cast<uint32_t>(ch->format_modifier & 0xffffffff));
+    b->wl = zwp_linux_buffer_params_v1_create_immed(params, static_cast<int32_t>(ch->width), static_cast<int32_t>(ch->height),
+                                                    opaque ? opaqueFormat(ch->format) : ch->format, 0);
+    zwp_linux_buffer_params_v1_destroy(params);
+    wl_buffer_add_listener(b->wl, &kBuffer, b.get());
+    return b.get();
+}
+
+void State::dropSurface(Plane* p) {
+    if (p->surface == nullptr) return;
+    wp_viewport_destroy(p->viewport);
+    wl_subsurface_destroy(p->sub);
+    wl_surface_destroy(p->surface);
+    p->surface = nullptr, p->sub = nullptr, p->viewport = nullptr, p->attached = nullptr;
+    p->dirty = true;
+}
+
+void State::dropBuffers(Plane* p) {
+    for (auto& [inode, b] : p->buffers) wl_buffer_destroy(b->wl);
+    p->buffers.clear();
+    p->current = p->attached = nullptr;
+}
+
+// what SurfaceFlinger gave for a layer the desktop composes, into its plane (mu held); a buffer that another one replaced
+// goes to `replaced` (its release fence, presentDisplay)
+void State::update(Plane* p, Layer* layer, std::vector<std::pair<int64_t, Buffer*>>* replaced) {
+    const int32_t task = layer->getTaskId();
+    if (p->task != task) {   // a subsurface belongs to one window
+        dropSurface(p);
+        for (int32_t id : {p->task, task}) {
+            auto it = tasks.find(id);
+            if (it != tasks.end()) it->second->dirty = true;
+        }
+        p->task = task;
+    }
+    const common::Rect f = layer->getDisplayFrame();
+    if (f != p->frame || layer->getZOrder() != p->z) p->frame = f, p->z = layer->getZOrder(), p->dirty = true;
+    if (layer->getCompositionType() == Composition::SOLID_COLOR) {
+        const Color c = layer->getColor();
+        const float a = std::clamp(c.a * layer->getPlaneAlpha(), 0.0f, 1.0f);
+        const auto part = [a](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * a * 255)); };
+        const uint32_t argb = (part(1.0f) << 24) | (part(c.r) << 16) | (part(c.g) << 8) | part(c.b);
+        if (!p->colour || argb != p->argb) p->dirty = true;
+        if (!p->colour) dropBuffers(p);
+        p->colour = true, p->argb = argb;
+    } else {
+        const auto* ch = reinterpret_cast<const cros_gralloc_handle*>(layer->getBuffer().getBuffer());
+        const bool opaque = layer->getBlendMode() == common::BlendMode::NONE;
+        if (p->colour || opaque != p->opaque) dropBuffers(p);
+        p->colour = false, p->opaque = opaque;
+        Buffer* b = import(&p->buffers, ch, opaque);
+        if (b != nullptr && b != p->current) {
+            if (p->current != nullptr) replaced->emplace_back(layer->getId(), p->current);
+            p->current = b, p->dirty = true;
+        }
+        const common::FRect c = layer->getSourceCrop();
+        if (c != p->crop) p->crop = c, p->dirty = true;
+    }
+    if (p->dirty) {
+        auto it = tasks.find(task);
+        if (it != tasks.end()) it->second->dirty = true;
+    }
+}
+
+// a task's window as the last frame has it, in one commit of its toplevel (mu held; the window is configured): its planes
+// (subsurfaces, synchronised: their state applies with the toplevel's commit), below the toplevel's own surface, which
+// shows the task's part of the client target while layers of the task are in it, else nothing (a transparent pixel)
+void State::commit(Task* t) {
+    if (t->configureSerial != 0 && (t->w != t->sinceW || t->h != t->sinceH)) {   // the configure's answer
+        xdg_surface_ack_configure(t->xsurface, t->configureSerial);
+        t->configureSerial = 0;
+    }
+    std::vector<std::pair<int64_t, Plane*>> order;
+    for (auto& [id, p] : planes)
+        if (p->task == t->id && (p->colour || p->current != nullptr)) order.emplace_back(id, p.get());
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.second->z < b.second->z; });
+    for (auto& [id, p] : order) {
+        if (p->surface == nullptr) {
+            p->surface = wl_compositor_create_surface(compositor);
+            p->sub = wl_subcompositor_get_subsurface(subcompositor, p->surface, t->surface);
+            p->viewport = wp_viewporter_get_viewport(viewporter, p->surface);
+            wl_region* none = wl_compositor_create_region(compositor);   // the pointer is on the toplevel's surface
+            wl_surface_set_input_region(p->surface, none);
+            wl_region_destroy(none);
+            p->dirty = true;
+        }
+        if (!p->dirty) continue;
+        if (p->colour) {
+            if (p->pixel.wl == nullptr && !makePixel(&p->pixel)) continue;
+            *p->pixel.at = p->argb;
+            wl_surface_attach(p->surface, p->pixel.wl, 0, 0);
+            wl_surface_damage_buffer(p->surface, 0, 0, 1, 1);
+            wp_viewport_set_source(p->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1));
+        } else {
+            if (p->attached != p->current) {
+                wl_surface_attach(p->surface, p->current->wl, 0, 0);
+                wl_surface_damage_buffer(p->surface, 0, 0, INT32_MAX, INT32_MAX);
+                p->current->busy = true;
+                p->attached = p->current;
+            }
+            wp_viewport_set_source(p->viewport, wl_fixed_from_double(p->crop.left), wl_fixed_from_double(p->crop.top),
+                                   wl_fixed_from_double(p->crop.right - p->crop.left), wl_fixed_from_double(p->crop.bottom - p->crop.top));
+        }
+        wp_viewport_set_destination(p->viewport, logical(p->frame.right - p->frame.left), logical(p->frame.bottom - p->frame.top));
+        wl_subsurface_set_position(p->sub, static_cast<int32_t>(std::lround((p->frame.left - t->x) / scale)),
+                                   static_cast<int32_t>(std::lround((p->frame.top - t->y) / scale)));
+        wl_surface_commit(p->surface);
+        p->dirty = false;
+    }
+    std::vector<int64_t> ids;
+    for (auto& [id, p] : order)
+        if (p->surface != nullptr) ids.push_back(id);
+    if (ids != t->order) {   // top to bottom, each below the one before; the top one below the toplevel's surface
+        wl_surface* above = t->surface;
+        for (auto it = order.rbegin(); it != order.rend(); ++it) {
+            if (it->second->surface == nullptr) continue;
+            wl_subsurface_place_below(it->second->sub, above);
+            above = it->second->surface;
+        }
+        t->order = ids;
+    }
+    Buffer* target = t->client ? last : nullptr;
+    if (target != nullptr) {
+        wl_surface_attach(t->surface, target->wl, 0, 0);
+        wp_viewport_set_source(t->viewport, wl_fixed_from_int(t->x), wl_fixed_from_int(t->y), wl_fixed_from_int(t->w),
+                               wl_fixed_from_int(t->h));
+        target->busy = true;
+    } else {
+        wl_surface_attach(t->surface, clear.wl, 0, 0);
+        wp_viewport_set_source(t->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1));
+    }
+    wp_viewport_set_destination(t->viewport, logical(t->w), logical(t->h));
+    xdg_surface_set_window_geometry(t->xsurface, 0, 0, logical(t->w), logical(t->h));
+    wl_surface_damage_buffer(t->surface, 0, 0, INT32_MAX, INT32_MAX);
+    wl_surface_commit(t->surface);
+    t->dirty = false;
+    if (t->shown) return;
+    t->shown = true;
+    ALOGI("hwc3-wayland: task %d: first frame %.1f ms after its first layers", t->id,
+          static_cast<double>(nowNs() - t->seenAt) / 1e6);
+    tell("shown %d", t->id);
+    // a new window the compositor did not activate (yet): Android's focus, which its start moved there, goes back to
+    // the active window; the compositor's activation of it (configure, "focus") moves it again (§9)
+    if (!t->activated) refuse(t->id);
 }
 
 void State::loop() {
@@ -958,6 +1232,7 @@ HWC3::Error WaylandFrameComposer::init() {
         s.dpy = nullptr;
         return HWC3::Error::None;
     }
+    if (s.shm != nullptr && !s.makePixel(&s.clear)) ALOGE("hwc3-wayland: no wl_shm pixel: every layer stays in the client target");
     if (s.xdgOutputs != nullptr) {   // the outputs' logical sizes
         for (auto& o : s.outputs) zxdg_output_v1_add_listener(zxdg_output_manager_v1_get_xdg_output(s.xdgOutputs, o->wl), &kXdgOutput, o.get());
         wl_display_roundtrip(s.dpy);
@@ -1023,83 +1298,157 @@ HWC3::Error WaylandFrameComposer::onActiveConfigChange(Display* display) {
     return HWC3::Error::None;
 }
 
-// everything is composed by SurfaceFlinger into the client target (§8: start point after P5)
+// The desktop composes: a task's layers stay DEVICE (or SOLID_COLOR) and become subsurfaces of the task's window; those
+// that cannot (clientReason) go to SurfaceFlinger's client target. Layers of no task and of the home task belong to the
+// display, not to a window: they are left as SurfaceFlinger asked for them and shown in no window.
 HWC3::Error WaylandFrameComposer::validateDisplay(Display* display, DisplayChanges* outChanges) {
-    for (Layer* layer : display->getOrderedLayers())
+    State& s = *mState;
+    std::scoped_lock l(s.mu);
+    s.deviceLayers.clear();
+    s.clientTasks.clear();
+    const auto bounds = s.bounds(display);
+    std::map<int32_t, std::vector<common::Rect>> client;   // the frames of a task's layers in the client target so far
+    std::map<int64_t, const char*> why;
+    for (Layer* layer : display->getOrderedLayers()) {
+        const int32_t id = layer->getTaskId();
+        const auto task = bounds.find(id);
+        if (task == bounds.end()) continue;
+        const char* reason = s.clientReason(layer, task->second, client[id]);
+        const auto before = s.why.find(layer->getId());
+        if (before == s.why.end() || before->second != reason)
+            ALOGI("hwc3-wayland: layer %" PRId64 " of task %d: %s%s", layer->getId(), id,
+                  reason ? "in the client target: " : "a subsurface of its window", reason ? reason : "");
+        why[layer->getId()] = reason;
+        if (reason == nullptr) {
+            s.deviceLayers.insert(layer->getId());
+            continue;
+        }
+        client[id].push_back(layer->getDisplayFrame());
+        s.clientTasks.insert(id);
         if (layer->getCompositionType() != Composition::CLIENT)
             outChanges->addLayerCompositionChange(display->getId(), layer->getId(), Composition::CLIENT);
+    }
+    s.why = std::move(why);
     return HWC3::Error::None;
 }
 
 HWC3::Error WaylandFrameComposer::presentDisplay(
     Display* display, ::android::base::unique_fd* outDisplayFence,
-    std::unordered_map<int64_t, ::android::base::unique_fd>* /*outLayerFences*/) {
+    std::unordered_map<int64_t, ::android::base::unique_fd>* outLayerFences) {
     State& s = *mState;
-    buffer_handle_t handle = display->getClientTarget().getBuffer();
-    if (handle == nullptr || s.dpy == nullptr) return HWC3::Error::None;
-    // the client target is SurfaceFlinger's composition: the compositor gets it finished (no explicit sync protocol here)
-    ::android::base::unique_fd acquire = display->getClientTarget().getFence();
-    s.frames++;
-    if (acquire.ok()) {
-        s.acquireFences++;
-        if (sync_wait(acquire.get(), 1000) == 0) s.acquireSignaled++;
+    if (s.dpy == nullptr) return HWC3::Error::None;
+    // the compositor gets buffers finished (no explicit sync protocol here): the layers' and the client target's
+    for (Layer* layer : display->getOrderedLayers()) {
+        if (layer->getCompositionType() != Composition::DEVICE) continue;
+        ::android::base::unique_fd acquire = layer->getBuffer().getFence();
+        if (acquire.ok()) (void)sync_wait(acquire.get(), 1000);
     }
-    const auto* ch = reinterpret_cast<const cros_gralloc_handle*>(handle);
-    struct stat st{};
-    if (fstat(ch->fds[0], &st) != 0) return HWC3::Error::BadParameter;
-
     std::unique_lock l(s.mu);
-    auto& b = s.buffers[st.st_ino];
-    if (b == nullptr) {   // one wl_buffer per client target buffer: the same dma-buf for every task's surface
-        b = std::make_unique<State::Buffer>();
-        b->st = &s;
-        b->fd.reset(dup(ch->fds[0]));
-        zwp_linux_buffer_params_v1* params = zwp_linux_dmabuf_v1_create_params(s.dmabuf);
-        zwp_linux_buffer_params_v1_add(params, ch->fds[0], 0, ch->offsets[0], ch->strides[0],
-                                       static_cast<uint32_t>(ch->format_modifier >> 32),
-                                       static_cast<uint32_t>(ch->format_modifier & 0xffffffff));
-        b->wl = zwp_linux_buffer_params_v1_create_immed(params, static_cast<int32_t>(ch->width),
-                                                        static_cast<int32_t>(ch->height), ch->format, 0);
-        zwp_linux_buffer_params_v1_destroy(params);
-        wl_buffer_add_listener(b->wl, &kBuffer, b.get());
-        ALOGI("hwc3-wayland: client target buffer %ux%u fourcc %.4s modifier %" PRIx64 " stride %u", ch->width,
-              ch->height, reinterpret_cast<const char*>(&ch->format), ch->format_modifier, ch->strides[0]);
+    s.frames++;
+    State::Buffer* target = nullptr;   // the client target, if a task has layers in it
+    buffer_handle_t handle = display->getClientTarget().getBuffer();
+    if (!s.clientTasks.empty() && handle != nullptr) {
+        ::android::base::unique_fd acquire = display->getClientTarget().getFence();
+        if (acquire.ok()) {
+            s.acquireFences++;
+            l.unlock();
+            const bool signaled = sync_wait(acquire.get(), 1000) == 0;
+            l.lock();
+            if (signaled) s.acquireSignaled++;
+        }
+        const auto* ch = reinterpret_cast<const cros_gralloc_handle*>(handle);
+        const size_t known = s.buffers.size();
+        target = s.import(&s.buffers, ch, false);   // one wl_buffer per client target buffer: the same for every task's surface
+        if (target == nullptr) return HWC3::Error::BadParameter;
+        if (s.buffers.size() != known)
+            ALOGI("hwc3-wayland: client target buffer %ux%u fourcc %.4s modifier %" PRIx64 " stride %u", ch->width,
+                  ch->height, reinterpret_cast<const char*>(&ch->format), ch->format_modifier, ch->strides[0]);
+        s.clientFrames++;
     }
-    s.layout(display, nowNs(), static_cast<int32_t>(ch->width), static_cast<int32_t>(ch->height));
+    s.layout(display, nowNs());
+    std::vector<std::pair<int64_t, State::Buffer*>> replaced;   // layers' previous buffers
+    for (Layer* layer : display->getOrderedLayers()) {
+        if (s.deviceLayers.count(layer->getId()) == 0) continue;
+        auto& p = s.planes[layer->getId()];
+        if (p == nullptr) p = std::make_unique<State::Plane>();
+        p->seen = s.frames;
+        s.update(p.get(), layer, &replaced);
+    }
+    for (auto it = s.planes.begin(); it != s.planes.end();) {   // layers that are gone, or in the client target now
+        State::Plane* p = it->second.get();
+        if (p->seen == s.frames) {
+            ++it;
+            continue;
+        }
+        auto t = s.tasks.find(p->task);
+        if (t != s.tasks.end()) t->second->dirty = true, t->second->order.clear();
+        s.dropSurface(p);
+        s.dropBuffers(p);
+        if (p->pixel.wl != nullptr) {
+            wl_buffer_destroy(p->pixel.wl);
+            munmap(p->pixel.at, sizeof(uint32_t));
+        }
+        replaced.erase(std::remove_if(replaced.begin(), replaced.end(), [&](const auto& r) { return r.first == it->first; }),
+                       replaced.end());
+        it = s.planes.erase(it);
+    }
     State::Buffer* prev = s.last;
-    s.last = b.get();
+    s.last = target;
     uint32_t shown = 0;
-    // the window whose frame tells the display's vsyncs: the one with the keyboard, else the first one shown
+    for (auto& [id, t] : s.tasks) {
+        const bool client = s.clientTasks.count(id) != 0;
+        if (client != t->client || client) t->dirty = true;   // the client target is new with every frame that has one
+        t->client = client;
+    }
+    // the window whose frame tells the display's vsyncs: the one with the keyboard, else the first one shown, when this
+    // frame has something for it
     State::Task* paced = nullptr;
     for (auto& [id, t] : s.tasks)
-        if (t->configured && (paced == nullptr || id == s.keyboardTask)) paced = t.get();
+        if (t->configured && t->dirty && (paced == nullptr || id == s.keyboardTask)) paced = t.get();
     if (paced != nullptr && s.presentation != nullptr && s.feedback == nullptr) {
         s.feedback = wp_presentation_feedback(s.presentation, paced->surface);
         wp_presentation_feedback_add_listener(s.feedback, &kFeedback, &s);
     }
     for (auto& [id, t] : s.tasks) {
-        if (!t->configured) continue;
-        s.show(t.get(), b.get());
+        if (!t->configured || !t->dirty) continue;
+        s.commit(t.get());
         shown++;
     }
     wl_display_flush(s.dpy);
-    // the present fence: the previous client target is given back (wl_buffer.release) and the compositor's reads of it are done
-    // (the dma-buf's implicit fences as a sync_file); SurfaceFlinger releases the previous buffer with it
-    if (prev != nullptr && prev != b.get()) {
-        if (prev->busy) {
-            s.released.wait_for(l, std::chrono::milliseconds(50), [prev] { return !prev->busy; });
-            if (!prev->busy) s.releasedInTime++;
-        }
-        dma_buf_export_sync_file e{.flags = DMA_BUF_SYNC_WRITE, .fd = -1};
-        if (ioctl(prev->fd.get(), DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &e) == 0 && e.fd >= 0) {
-            outDisplayFence->reset(e.fd);
+    // the fences: a buffer that this frame replaced is given back (wl_buffer.release) and the compositor's reads of it are
+    // done (the dma-buf's implicit fences as a sync_file): a layer's previous buffer as the layer's release fence, the
+    // previous client target as the present fence; SurfaceFlinger releases the buffers with them
+    if (prev != nullptr && prev != target) replaced.emplace_back(-1, prev);
+    if (!replaced.empty()) {
+        const auto idle = [&replaced] {
+            return std::none_of(replaced.begin(), replaced.end(), [](const auto& r) { return r.second->busy; });
+        };
+        if (s.released.wait_for(l, std::chrono::milliseconds(50), idle)) s.releasedInTime++;
+        for (auto& [layer, b] : replaced) {
+            dma_buf_export_sync_file e{.flags = DMA_BUF_SYNC_WRITE, .fd = -1};
+            if (ioctl(b->fd.get(), DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &e) != 0 || e.fd < 0) continue;
+            if (layer < 0) outDisplayFence->reset(e.fd); else (*outLayerFences)[layer].reset(e.fd);
             s.presentFences++;
         }
     }
+    for (auto& [id, p] : s.planes) {   // a layer's queue changed its buffers (a new size): the ones no longer used go
+        if (p->buffers.size() <= 8) continue;
+        for (auto it = p->buffers.begin(); it != p->buffers.end();) {
+            State::Buffer* b = it->second.get();
+            if (b == p->current || b == p->attached || b->busy) {
+                ++it;
+                continue;
+            }
+            wl_buffer_destroy(b->wl);
+            it = p->buffers.erase(it);
+        }
+    }
     if (s.frames % 300 == 1)
-        ALOGI("hwc3-wayland: frames %" PRIu64 ", acquire fences %" PRIu64 " (signaled %" PRIu64 "), present fences %" PRIu64
-              ", previous released in time %" PRIu64 ", tasks %zu, shown %u",
-              s.frames, s.acquireFences, s.acquireSignaled, s.presentFences, s.releasedInTime, s.tasks.size(), shown);
+        ALOGI("hwc3-wayland: frames %" PRIu64 " (%" PRIu64 " with layers of a task in the client target), planes %zu, acquire"
+              " fences %" PRIu64 " (signaled %" PRIu64 "), release fences %" PRIu64 ", previous buffers released in time %"
+              PRIu64 ", tasks %zu, committed %u",
+              s.frames, s.clientFrames, s.planes.size(), s.acquireFences, s.acquireSignaled, s.presentFences,
+              s.releasedInTime, s.tasks.size(), shown);
     return HWC3::Error::None;
 }
 
