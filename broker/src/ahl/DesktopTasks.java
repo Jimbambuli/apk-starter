@@ -40,7 +40,8 @@ import java.nio.charset.StandardCharsets;
  * The display's density is the desktop's scale (the bridge's "scale", 1/120): 160 dpi per logical pixel of the desktop, so a
  * dp is a logical pixel of the desktop, through WindowManager's forced density (the user's display size, as Settings sets it).
  * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "close ID", "focus ID", "blur ID", "refused ID ACTIVE",
- * "resize ID W H" (display pixels), "scale S" (others are only reported: "gone", "shown", "decoration"); out "app ID APPID TITLE" (again when
+ * "resize ID W H" (display pixels), "scale S" (others are only reported: "gone", "shown", "decoration"); out "kept ID" (a resize
+ * left the task's size as it was: the bridge answers the desktop's configure with the window as it is), "app ID APPID TITLE" (again when
  * the title changes), "home ID", "removed ID", "activate ID TOKEN" (started from the launcher with TOKEN), "launched ID BY"
  * (started by the app of task BY, the desktop's active one).
  */
@@ -282,11 +283,11 @@ final class DesktopTasks {
     /** the desktop's size of the window (W x H) is the task's, at its place on the display, within the display */
     private static void resize(com.android.server.wm.ActivityTaskManagerService atm, int id, int width, int height) {
         ActivityManager.RunningTaskInfo me = info(atm, id);
-        if (!freeform(me)) return;
+        if (!freeform(me)) { send("kept " + id); return; }
         Rect b = me.configuration.windowConfiguration.getBounds(), max = me.configuration.windowConfiguration.getMaxBounds();
         Rect to = new Rect(b.left, b.top, b.left + Math.min(width, max.width()), b.top + Math.min(height, max.height()));
         to.offset(Math.min(0, max.right - to.right), Math.min(0, max.bottom - to.bottom));
-        if (to.equals(b)) return;
+        if (to.equals(b)) { send("kept " + id); return; }   // the window's answer to the desktop is its size as it is
         D.log("desktop tasks: task " + id + " " + b.toShortString() + " resized: " + to.toShortString());
         atm.resizeTask(id, to, ActivityTaskManager.RESIZE_MODE_USER);
     }

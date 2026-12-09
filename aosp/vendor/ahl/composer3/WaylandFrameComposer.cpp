@@ -114,6 +114,12 @@ struct WaylandFrameComposer::State {
         int64_t seenAt = 0;         // its first frame with layers; it has no toplevel until the broker told its app
         bool overdue = false;       // not told within kToldWithinNs (logged once)
         std::string appId;          // its xdg_toplevel's
+        // the desktop's last configure that asks for another size (xdg_surface serial, 0: none open): acknowledged with the
+        // commit that shows the task at a new size (the size asked for, or the one Android gave it), or when the broker kept
+        // the task's size ("kept"), so the compositor places the window by the size it shows (xdg-shell: ack, then commit)
+        uint32_t configureSerial = 0;
+        int32_t askedW = 0, askedH = 0;   // the size it asked for (logical)
+        int32_t sinceW = 0, sinceH = 0;   // the task's size (pixels) when it came
         uint32_t inputSerial = 0;   // the serial of the desktop's last button or key release on its window (0: none yet)
     };
     // how a task's window may be activated (xdg-activation-v1), as the broker told it: a token of the desktop's launcher
@@ -198,6 +204,10 @@ struct WaylandFrameComposer::State {
 
     // the task's part of the client target b on its window (mu held)
     void show(Task* t, Buffer* b) {
+        if (t->configureSerial != 0 && (t->w != t->sinceW || t->h != t->sinceH)) {   // the configure's answer
+            xdg_surface_ack_configure(t->xsurface, t->configureSerial);
+            t->configureSerial = 0;
+        }
         wl_surface_attach(t->surface, b->wl, 0, 0);
         wp_viewport_set_source(t->viewport, wl_fixed_from_int(t->x), wl_fixed_from_int(t->y), wl_fixed_from_int(t->w),
                                wl_fixed_from_int(t->h));
@@ -268,9 +278,20 @@ const xdg_wm_base_listener kWm = {wmPing};
 
 void surfaceConfigure(void* data, xdg_surface* xs, uint32_t serial) {
     auto* t = static_cast<State::Task*>(data);
-    xdg_surface_ack_configure(xs, serial);
     std::scoped_lock l(t->st->mu);
-    if (t->configured) return;
+    if (t->configured) {   // a new size: acknowledged with the commit that shows it (show), else now
+        const bool resize = t->askedW > 0 && t->askedH > 0 &&
+                (t->askedW != t->st->logical(t->w) || t->askedH != t->st->logical(t->h));
+        if (!resize) {
+            t->configureSerial = 0;
+            xdg_surface_ack_configure(xs, serial);
+            return;
+        }
+        if (t->configureSerial == 0) t->sinceW = t->w, t->sinceH = t->h;
+        t->configureSerial = serial;
+        return;
+    }
+    xdg_surface_ack_configure(xs, serial);   // the first: before the first buffer
     ALOGI("hwc3-wayland: task %d: toplevel configured", t->id);
     t->configured = true;
     t->st->activateWith(t);   // before its first buffer: the compositor decides with it when it maps the window
@@ -292,6 +313,10 @@ void toplevelConfigure(void* data, xdg_toplevel*, int32_t width, int32_t height,
     if (activated != t->activated) {
         t->activated = activated;
         t->st->tell("%s %d", activated ? "focus" : "blur", t->id);
+    }
+    {
+        std::scoped_lock l(t->st->mu);
+        t->askedW = width, t->askedH = height;
     }
     // the desktop's size is logical; the task's is in the display's pixels
     if (width > 0 && height > 0 && (width != t->st->logical(t->w) || height != t->st->logical(t->h)))
@@ -671,7 +696,8 @@ void State::refuse(int32_t id) {
 // desktop (draft 7.2 §8): it gets none, its layers make none; "removed ID", the task is gone (its window goes without
 // waiting for a frame without its layers); "activate ID TOKEN", an activity was started into the task from the desktop's
 // launcher with this token; "launched ID BY", an activity was started into the task by the app of task BY, the task the
-// desktop had active (xdg-activation-v1, activateWith)
+// desktop had active (xdg-activation-v1, activateWith); "kept ID", the broker left the task's size as it was after the desktop's
+// "resize" (the open configure is acknowledged now)
 void State::taskLine(const std::string& line) {
     int32_t id = 0, n = 0;
     char appId[256];
@@ -693,6 +719,15 @@ void State::taskLine(const std::string& line) {
         }
         if (topTask == id) topTask = 0;
         tasks.erase(it);
+        return;
+    }
+    if (sscanf(line.c_str(), "kept %d", &id) == 1) {   // the broker left the task's size as it was: the configure's answer
+        std::unique_lock l(mu);
+        auto it = tasks.find(id);
+        if (it == tasks.end() || it->second->configureSerial == 0) return;
+        xdg_surface_ack_configure(it->second->xsurface, it->second->configureSerial);
+        it->second->configureSerial = 0;
+        if (last != nullptr && it->second->shown) show(it->second.get(), last);
         return;
     }
     char token[256];

@@ -30,7 +30,7 @@
 #    tool on the touch screen, frameworks-native-0029); a drag of the window's size (a burst of the desktop's sizes) ends
 #    with the task at the last size soon after the last step (ahl.DesktopTasks applies the latest size, not every step);
 #  - the desktop's scale (AHL_TEST_SCALE, KWin): the display has the output's pixels, the density is 160 dpi times the scale.
-# env AHL_TEST_SCALE=S (KWin only, default 1): the scale of KWin's virtual output (kwin_wayland --scale).
+# env AHL_TEST_SCALE=S (KWin only, default 1): the scale of KWin's virtual output (kscreen-doctor).
 # env AHL_TEST_REFRESH=HZ (Mutter only, default 60): the rate of Mutter's virtual monitor; KWin's virtual output has its own.
 # env AHL_TEST_COMPOSITOR=kwin (default) | mutter: the test session's compositor. Mutter's seat gets its keyboard from a
 #   remote desktop session with a screen cast of its monitor (mutterseat.py, over a PipeWire of the session): keys, clicks
@@ -57,12 +57,14 @@ printf '[Windows]\nFocusStealingPreventionLevel=2\n' > $XDG_CONFIG_HOME/kwinrc
 policy() { printf "[org/gnome/desktop/wm/preferences]\nfocus-new-windows='%s'\n" $1 > $XDG_CONFIG_HOME/glib-2.0/settings/keyfile; }
 policy smart
 if [ $C = kwin ]; then
-  QT_LOGGING_RULES="kwin_core.debug=true" KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahlwin --width 1600 --height 1400 --scale $SC > $O/kwin.log 2>&1 & KP=$!
+  QT_LOGGING_RULES="kwin_core.debug=true" KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahlwin --width 1600 --height 1400 > $O/kwin.log 2>&1 & KP=$!
 else
   MUTTER_DEBUG=focus,startup,prefs GSETTINGS_BACKEND=keyfile mutter --headless --wayland --no-x11 --wayland-display ahlwin --virtual-monitor 1600x1400@${AHL_TEST_REFRESH:-60} > $O/kwin.log 2>&1 & KP=$!
 fi
 for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/ahlwin ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=ahlwin
+# the output's scale (KWin: its output management, as the display settings set it), before the world starts
+[ $C = kwin ] && [ "$SC" != 1 ] && kscreen-doctor output.1.scale.$SC > $O/scale.txt 2>&1
 SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
   --dev-bind-try /dev/udmabuf /dev/udmabuf --dev-bind-try /dev/dri /dev/dri --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H
