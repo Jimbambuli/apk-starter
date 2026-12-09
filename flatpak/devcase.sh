@@ -7,8 +7,8 @@
 #   net    systest's step net on a fake NetworkManager (tests/smoke/nmfake.py) as the system bus: DnsResolver in ahl_resolv, https
 #   web    the WebView test app: AOSP's WebView provider, its renderer an isolated process of the app
 #   dex    hello's install dexopt by artd (dex2oat), its odex/vdex
-#   audio  audioserver, AudioService and the audio HAL on a private PipeWire (the manifest's xdg-run/pipewire-0, named to the
-#          broker as apk-starter does), an app's bus, its AudioTrack plays (systest's step audio) through its own node of the
+#   audio  audioserver, AudioService and the audio HAL on a private PipeWire (through the manifest right xdg-run/pipewire-0, named to the
+#          broker as AHL_PIPEWIRE), an app's bus, its AudioTrack plays (systest's step audio) through its own node of the
 #          PipeWire graph; the session's Realtime portal never answers (tests/smoke/portalhung.py) and the HAL does not wait for it
 #   starter the real starter app as the world's privileged app of /product (the Flatpak's, or FP_STARTER_APK): the
 #          PackageManagerService comes up beside AOSP's PackageInstaller, the starter holds the role HOME
@@ -37,6 +37,7 @@ timeout -k 5 ${FMAX:-400} dbus-run-session -- bash -c '
     export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR XDG_CONFIG_HOME='$O'/cfg PULSE_RUNTIME_PATH=$XDG_RUNTIME_DIR/pulse; mkdir -p '$O'/cfg
     pipewire > '$O'/pipewire.log 2>&1 & for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done
     wireplumber > '$O'/wireplumber.log 2>&1 & pipewire-pulse > '$O'/pipewire-pulse.log 2>&1 & sleep 1
+    export AHL_PIPEWIRE=$XDG_RUNTIME_DIR/pipewire-0   # where the manifest right xdg-run/pipewire-0 shares it (a runtime dir other than /run/user/UID: at its own path)
     python3 -I '$S'/portalhung.py > '$O'/portalhung.log 2>&1 &   # a Realtime portal that never answers (a hung xdg-desktop-portal)
     for i in $(seq 50); do grep -q "^owned" '$O'/portalhung.log && break; sleep 0.1; done
     ( for i in $(seq 1200); do [ -e '$O'/audio-now ] && break; sleep 0.25; done; pw-dump > '$O'/pwdump.json 2>/dev/null ) & fi   # while the app runs (in.sh)
