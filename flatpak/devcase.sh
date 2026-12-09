@@ -121,6 +121,7 @@ case $C in
     chk "artd started on its first lookup, dex2oat run by it" "grep -q 'hals: started artd' $O/broker.log && grep -aq 'artd *: Running dex2oat' $O/logcat.txt"
     chk "no dexopt failed" "! grep -aqE 'ArtService: (Unexpected package-level exception|Failed to dexopt)' $O/logcat.txt";;
 esac
+chk "the Codec2 HAL stays up: its VA-API helper links the runtime's FFmpeg" "grep -q 'hals: started vendor.media.c2-ahl' $O/broker.log && ! grep -q 'vendor.media.c2-ahl exited' $O/broker.log"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $O/logcat.txt"
 chk "every process ended with the sandbox" "[ ! -s $O/left.txt ]"
 cat $O/summary.txt; exit $ok
