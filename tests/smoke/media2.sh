@@ -19,7 +19,8 @@
 #    decodes the whole track; its PCM is the same as ffmpeg's with the same decoder library (libfdk_aac) up to the last
 #    AAC frame; the app's AAudio stream reaches the private PipeWire on the app's own node
 #    (android.app.UID, as part devaudio) and the recording of the sink has 440 Hz at a level above silence;
-#  - every process ends with the broker.
+#  - every process ends with the broker; the same file plays a second time in the world, and again after a restart of the
+#    world on its data (as the next start of apk-starter), each time by the same decoder, bit-exact.
 # usage: media2.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker; DV=$(readlink -f $T/device)
 PKG=io.github.jimbambuli.ahl.hello
@@ -46,12 +47,19 @@ SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs /
   --dev-bind-try /dev/udmabuf /dev/udmabuf --dev-bind-try /dev/dri /dev/dri --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H
   --setenv AHL_PIPEWIRE $O/xdg/pipewire-0 --setenv AHL_STARTER_APK /app/ahl/broker/ststarter.apk)   # as part sysserv, with the PipeWire
 for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
-setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$!
-  for i in $(seq 300); do [ -S /dev/socket/logdr ] && break; sleep 0.1; done
-  env -i /system/bin/logcat -b all > '$O'/logcat.txt 2>&1 &
-  for i in $(seq 1800); do [ -e '$O'/done ] && break; kill -0 $w || break; sleep 0.1; done
-  kill $w; wait $w' > $O/broker.log 2>&1 & BW=$!
-for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+world() {   # world N: the world on the data of $H (N: its logs' suffix, "" the first), returns when the broker serves
+  setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$!
+    for i in $(seq 300); do [ -S /dev/socket/logdr ] && break; sleep 0.1; done
+    env -i /system/bin/logcat -b all > '$O'/logcat'$1'.txt 2>&1 &
+    for i in $(seq 1800); do [ -e '$O'/done ] && break; kill -0 $w || break; sleep 0.1; done
+    kill $w; wait $w' > $O/broker$1.log 2>&1 & BW=$!
+  for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker$1.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+}
+world_end() {   # the world ends (as apk-starter's): up to 10 s, under load a killed process takes a while to end (A1-1)
+  touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+  kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done; rm -f $O/done
+}
+world
 export AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
@@ -74,6 +82,7 @@ play() {   # play FILE NAME [VIDEO_CODEC|- [p010]]: ahl_mediaplay in a process o
   echo "rc $?" >> $O/$2.txt
 }
 play $O/a.mp4 play; cp $O/play.txt $O/mediaplay.txt
+play $O/a.mp4 again   # a second time in the same world
 wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
 # the hardware decoders (AHL's Codec2 HAL on VA-API, AHL draft 7.3 §7): the HAL logs what its helper decodes; where the
 # machine's VA-API driver decodes H.264, MediaCodec chooses c2.ahl.avc.decoder by type for the file above. For each type the
@@ -167,9 +176,19 @@ chk "the sink's recording has 440 Hz above silence in at least two seconds" "[ \
 cat $O/pcm.txt >> $O/summary.txt; grep -h 'frames played' $O/mediaplay.txt >> $O/summary.txt; grep '^second' $O/freq.txt >> $O/summary.txt
 echo "reference $REF decoded ${GOT:-none}" >> $O/summary.txt
 grep 'mediaplay: c2' $O/mediaplay.txt >> $O/summary.txt
-touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
-kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done   # up to 10 s: under load a killed process takes a while to end (A1-1)
+world_end
 chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
+# the world again on the same data, as the next start of apk-starter: the app plays the file as before
+world 2
+sh activity start-activity -W -n $PKG/.Main > $O/start2.txt 2>&1
+for i in $(seq 300); do [ -S $H/run/sock/$U.sock ] && grep -q "app audio: uid $U on bus" $O/broker2.log && break; sleep 0.1; done
+play $O/a.mp4 restart
+world_end
+sha() { sha256sum < $O/$1/video.i420 2>/dev/null | cut -c1-64; }
+chk "a second play in the same world: $DEC again, all 90 frames bit-exact" "grep -q 'mediaplay: $DEC video/avc: 90 frames in' $O/again.txt && [ \"\$(sha again)\" = '$REF' ]"
+chk "after a restart of the world on its data: $DEC again, all 90 frames bit-exact, the Codec2 HAL up" \
+  "grep -q 'mediaplay: $DEC video/avc: 90 frames in' $O/restart.txt && [ \"\$(sha restart)\" = '$REF' ] && ! grep -q 'hals: vendor.media.c2-ahl exited' $O/broker2.log"
+grep -h 'mediaplay: c2' $O/again.txt $O/restart.txt | sed 's/^/again or after the restart: /' >> $O/summary.txt
 kill $PW3 $PW2 $PW1 2>/dev/null; wait $PW3 $PW2 $PW1 2>/dev/null
 mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 cat $O/summary.txt $O/mediaplay.txt $O/freq.txt; exit $ok

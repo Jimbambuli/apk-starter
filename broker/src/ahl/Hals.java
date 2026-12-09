@@ -232,6 +232,8 @@ final class Hals {
     }
 
     private static void launch(Rc s) throws java.io.IOException {
+        // init starts no service while it shuts down (its main loop skips HandleProcessActions)
+        if (!SessionEnd.mayStart()) throw new java.io.IOException("the session ends: no sandbox for " + s.name);
         // in the device world in its /dev/socket, as init's sockets: a path under the data directory can pass the 108 bytes of
         // sockaddr_un (libbinder aborts)
         String sock = "/dev/socket/hal-" + s.name + ".sock";

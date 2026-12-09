@@ -192,13 +192,17 @@ final class DeviceLife {
         if (l < 0) return update ? "a command runs, the new version waits" : "";
         D.log("broker: " + (update ? "a new version takes over, ends" : "nothing to do for " + IDLE_MS / 1000 + " s, ends"));
         if (!update) Autostart.set(false, false, true);
+        halt();
+        return "";
+    }
+    /** the broker ends at once: its sockets for commands and the desktop bridge gone first; device-world.sh ends the rest */
+    static void halt() {
         String bridge = Broker.sockDir + "/desktop.sock";   // the desktop bridge's (DesktopBridge), beside the shell's
         Rpc.stop(bridge);
         new java.io.File(bridge).delete();
         new java.io.File(Broker.SHELL).delete();
         Rpc.stop(Broker.sockDir + "/shell.sock");
         Runtime.getRuntime().halt(0);
-        return "";
     }
     /** flock(LOCK_EX | LOCK_NB) on the file: its descriptor, or -1 (jni/lock_device.c) */
     private static native int nLock(String path);

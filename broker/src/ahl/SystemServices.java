@@ -351,6 +351,9 @@ final class SystemServices {
         // AHL: Android's display follows the desktop session (idle, screen saver, locked, the machine's sleep), PowerManagerService's
         // goToSleep and wakeUp; while Android keeps its display on, the desktop does not go idle
         steps.put("desktopidle", () -> DesktopIdle.start(ctx));
+        // AHL: the world ends with the desktop session (logind's PrepareForShutdown, the end of the session's Flatpak portal):
+        // AOSP's shutdown, and no sandbox starts any more
+        steps.put("sessionend", () -> SessionEnd.start(ctx));
         return steps;
     }
 

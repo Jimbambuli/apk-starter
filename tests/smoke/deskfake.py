@@ -1,12 +1,12 @@
 #!/usr/bin/python3 -I
 """The desktop session's idle and lock state for the smoke test "screen" (screen.sh), on buses of its own (dbus-daemon,
 never the machine's): a system bus with systemd-logind (the user's display session: IdleHint, LockedHint, as GNOME's session
-manager and screen shield set them; the manager's Inhibit, whose descriptor is watched, and PrepareForSleep) and a session
+manager and screen shield set them; the manager's Inhibit, whose descriptor is watched, PrepareForSleep and PrepareForShutdown) and a session
 bus with xdg-desktop-portal's Inhibit (its request object's Close), in mode "kde" also org.freedesktop.ScreenSaver
 (GetActive, ActiveChanged, Inhibit, UnInhibit, as KDE has it; GNOME's shell has its screen saver under its own name only).
 Printed: "system ADDRESS", "session ADDRESS", every call, "released WHAT" when an inhibitor of logind ends (its descriptor
-closed). Commands on stdin: "idle|lock|saver|sleep true|false" (logind's PropertiesChanged with the session's changed
-properties, as logind sends them; the screen saver's ActiveChanged; logind's PrepareForSleep).
+closed). Commands on stdin: "idle|lock|saver|sleep|shutdown true|false" (logind's PropertiesChanged with the session's changed
+properties, as logind sends them; the screen saver's ActiveChanged; logind's PrepareForSleep, PrepareForShutdown).
 usage: deskfake.py gnome|kde PATH (the buses' sockets: PATH.sys, PATH.ses)"""
 import os, subprocess, sys
 from gi.repository import Gio, GLib
@@ -43,7 +43,7 @@ def props(c, s, path, itf, m, p, inv):
 for path in {k[0] for k in OBJ}: sysc.register_object(path, PX, props, None, None)
 MG = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.login1.Manager"><method name="Inhibit"><arg type="s" direction="in"/>
 <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="h" direction="out"/></method>
-<signal name="PrepareForSleep"><arg type="b"/></signal></interface></node>''').interfaces[0]
+<signal name="PrepareForSleep"><arg type="b"/></signal><signal name="PrepareForShutdown"><arg type="b"/></signal></interface></node>''').interfaces[0]
 def released(fd, what):
     out('released', what); os.close(fd); return False
 def manager(c, s, path, itf, m, p, inv):
@@ -100,6 +100,7 @@ def cmd():
     if a[0] == 'idle': changed({'IdleHint': GLib.Variant('b', v), 'IdleSinceHint': GLib.Variant('t', GLib.get_real_time() if v else 0)})
     elif a[0] == 'lock': changed({'LockedHint': GLib.Variant('b', v)})
     elif a[0] == 'sleep': sysc.emit_signal(None, '/org/freedesktop/login1', LG + '.Manager', 'PrepareForSleep', GLib.Variant('(b)', (v,)))
+    elif a[0] == 'shutdown': sysc.emit_signal(None, '/org/freedesktop/login1', LG + '.Manager', 'PrepareForShutdown', GLib.Variant('(b)', (v,)))
     elif a[0] == 'saver':
         saver[0] = v
         for path in ('/org/freedesktop/ScreenSaver', '/ScreenSaver'): sesc.emit_signal(None, path, 'org.freedesktop.ScreenSaver', 'ActiveChanged', GLib.Variant('(b)', (v,)))
