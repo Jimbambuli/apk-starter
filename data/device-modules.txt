@@ -34,6 +34,10 @@ Settings
 # the system's key chain (handheld_system.mk): KeyChainService, which DevicePolicyManagerService and an app's KeyChain bind to,
 # and the certificate chooser of KeyChain.choosePrivateKeyAlias
 KeyChain
+# the fused location provider (handheld_system.mk): LocationManagerService requires a direct boot aware one at phase 600
+# (onSystemThirdPartyAppsCanStart: "Unable to find a direct boot aware fused location provider", the boot ends there); with
+# no GNSS HAL and no network provider it reports no location, as on a device without them
+FusedLocation
 platform.xml privapp-permissions-platform.xml framework-sysconfig.xml init.environ.rc linker libahl_d_rt_device
 # the shared libraries apps name in <uses-library> : jars and their permission entries
 org.apache.http.legacy.impl org.apache.http.legacy.xml com.android.location.provider.xml com.android.future.usb.accessory.impl
