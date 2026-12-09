@@ -352,11 +352,10 @@ final class DesktopTasks {
 
     /** The xdg_toplevel app id of pkg's windows: the id of the desktop entry that starts it, so the desktop shows its icon and
      *  groups its windows (KWin and GNOME Shell find the entry by the app id). In a Flatpak: the app's entry (the portal's,
-     *  PREFIX + package); the starter app's is the Flatpak's own; an app without one (the user said no) has the Flatpak's.
-     *  Natively the package, the StartupWMClass of its entry. */
+     *  PREFIX + package, also while it has none: the starter's id would show the starter's icon on an app's window); the
+     *  starter app's is the Flatpak's own. Natively the package, the StartupWMClass of its entry. */
     static String appId(String pkg) {
         if (!DesktopEntries.PORTAL) return pkg;
-        if (pkg.equals(AppConfig.STARTER) || Boolean.FALSE.equals(DesktopEntries.has(pkg))) return DesktopEntries.PRODUCT;
-        return DesktopEntries.PREFIX + pkg;
+        return pkg.equals(AppConfig.STARTER) ? DesktopEntries.PRODUCT : DesktopEntries.PREFIX + pkg;
     }
 }

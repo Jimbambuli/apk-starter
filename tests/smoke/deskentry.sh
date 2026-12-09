@@ -5,7 +5,7 @@
 # Checked: an app's installation asks the portal (PrepareInstall, Install of PREFIX + package with StartupWMClass the same);
 # its window's app id is that entry's id; the starter app's window has the Flatpak's own id; an entry that did not come (the
 # dialog ended another way) is offered again at the next start; the user's no (dialog cancelled) is kept as the switch
-# "menu" off and not asked again, and that app's window has the Flatpak's id.
+# "menu" off and not asked again, and that app's window keeps its own id (no entry: no icon of its own, named limit).
 # usage: deskentry.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 . $(dirname $0)/world.sh; world_init "$1" "$2"
 PRODUCT=io.github.Jimbambuli.ApkStarter ST=io.github.jimbambuli.ahl.st HE=io.github.jimbambuli.ahl.hello
@@ -35,7 +35,7 @@ for i in $(seq 100); do [ $(n 'PrepareInstall Hello') = 1 ] && break; sleep 0.1;
 timeout 120 bash $B/box.sh am cmd config get $HE > $O/config-hello.txt 2>&1
 chk "the dialog cancelled: the user's no is kept (menu off)" "[ \$(n 'PrepareInstall Hello') = 1 ] && grep -q 'menu=off' $O/config-hello.txt"
 start hello $HE/.Main; sleep 1
-chk "... its window has the Flatpak's id" "told '$PRODUCT Hello'"
+chk "... its window keeps its own id (PREFIX + package), not the starter's" "told '$PRODUCT.$HE Hello'"
 rm $O/pf.menu-no; cp $O/broker.log $O/broker-2.log; WKEEP=1 world_stop; WH=$H world_start --setenv AHL_DESKTOP_DATA portal; sleep 5
 chk "... and is not asked again at the next start (the other entry is: it ended another way)" "[ \$(n 'PrepareInstall Hello') = 1 ] && [ \$(n 'PrepareInstall Start test') = 3 ]"
 world_stop
