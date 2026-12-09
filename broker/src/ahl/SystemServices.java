@@ -145,6 +145,7 @@ final class SystemServices {
                 webView = ssm.startService(com.android.server.webkit.WebViewUpdateService.class);
         });
         steps.put("tombstones", () -> ssm.startService(com.android.server.os.NativeTombstoneManagerService.class));
+        steps.put("gpu", () -> ssm.startService("com.android.server.gpu.GpuService"));
         steps.put("keyattestation", () -> android.os.ServiceManager.addService("sec_key_att_app_id_provider",
                 new com.android.server.security.KeyAttestationApplicationIdProviderService(ctx)));
         steps.put("telephonyregistry", () -> android.os.ServiceManager.addService("telephony.registry",
@@ -165,6 +166,10 @@ final class SystemServices {
         steps.put("alarm", () -> ssm.startService("com.android.server.alarm.AlarmManagerService"));
         steps.put("input", () -> input = ssm.startService(com.android.server.input.InputManagerService.Lifecycle.class).getService());
         steps.put("devicestate", () -> ssm.startService(com.android.server.devicestate.DeviceStateManagerService.class));
+        steps.put("cameraproxy", () -> {
+            if (!android.os.SystemProperties.getBoolean("config.disable_cameraservice", false))
+                ssm.startService("com.android.server.camera.CameraServiceProxy");
+        });
         steps.put("wms", () -> {
             ssm.startBootPhase(trace, SystemService.PHASE_WAIT_FOR_SENSOR_SERVICE);
             wm = com.android.server.wm.WindowManagerService.main(ctx, input, true, new com.android.server.policy.PhoneWindowManager(), atm);
@@ -195,6 +200,7 @@ final class SystemServices {
             android.os.ServiceManager.addService(android.content.Context.NETWORKMANAGEMENT_SERVICE, networkManagement);
         });
         steps.put("fonts", () -> ssm.startService(new com.android.server.graphics.fonts.FontManagerService.Lifecycle(ctx, false)));
+        steps.put("textservices", () -> ssm.startService("com.android.server.textservices.TextServicesManagerService$Lifecycle"));
         steps.put("netpolicy", () -> {
             // NetworkStatsServiceInitializer.onStart initializes TrafficStats for system_server (its service: a stand-in here)
             call("android.net.TrafficStats", "init", new Class<?>[] {android.content.Context.class}, ctx);
@@ -217,6 +223,7 @@ final class SystemServices {
             new NetworkAgents(ctx);
         });
         steps.put("notification", () -> ssm.startService(com.android.server.notification.NotificationManagerService.class));
+        steps.put("location", () -> ssm.startService("com.android.server.location.LocationManagerService$Lifecycle"));
         steps.put("search", () -> {
             if (!ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH))
                 ssm.startService(com.android.server.search.SearchManagerService.Lifecycle.class);
@@ -232,6 +239,17 @@ final class SystemServices {
             mediaRouter = new com.android.server.media.MediaRouterService(ctx);
             android.os.ServiceManager.addService(android.content.Context.MEDIA_ROUTER_SERVICE, mediaRouter);
         });
+        // the sensor services (FaceService, IrisService, FingerprintService) start only with their feature, which a device without
+        // the sensor does not declare; BiometricService and AuthService always, after them
+        steps.put("biometric", () -> {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FACE)) ssm.startService("com.android.server.biometrics.sensors.face.FaceService");
+            if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_IRIS)) ssm.startService("com.android.server.biometrics.sensors.iris.IrisService");
+            if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT)) ssm.startService("com.android.server.biometrics.sensors.fingerprint.FingerprintService");
+            ssm.startService("com.android.server.biometrics.BiometricService");
+            ssm.startService("com.android.server.biometrics.AuthService");
+        });
+        steps.put("authenticationpolicy", () -> ssm.startService("com.android.server.security.authenticationpolicy.AuthenticationPolicyService"));
         steps.put("shortcut", () -> {   // LauncherAppsService uses ShortcutService
             ssm.startService("com.android.server.pm.ShortcutService$Lifecycle");
             ssm.startService("com.android.server.pm.LauncherAppsService");
