@@ -17,6 +17,7 @@ start main $P/.Main
 waitfor 'CONTRACT details (started|failed)' 30
 waitfor 'Displayed com.android.settings/' 30
 sleep 2
+spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1   # Settings' page as the desktop shows it (for a look, not checked)
 sh package query-services -a android.security.IKeyChainService > $O/keychain.txt 2>&1
 dumpsys dropbox > $O/dropbox.txt 2>&1
 dumpsys activity activities > $O/activities.txt 2>&1
@@ -29,5 +30,5 @@ chk "ClipboardManager: a clip set is there (ClipboardService)" "grep -q 'CONTRAC
 chk "the app's details page: AOSP's Settings handles it" "grep -q 'CONTRACT details page com.android.settings/' $O/app.log"
 chk "... the app starts it, Settings' activity is shown" "grep -q 'CONTRACT details started' $O/app.log && grep -q 'Displayed com.android.settings/' $L"
 chk "... Settings' process does not crash" "[ -s $O/settings.log ] && ! grep -q 'FATAL EXCEPTION' $O/settings.log"
-chk "KeyChainService resolves (the KeyChain app)" "grep -q 'com.android.keychain/' $O/keychain.txt && ! grep -q 'could not resolve KeyChainService' $L"
+chk "KeyChainService resolves (the KeyChain app)" "grep -q 'name=com.android.keychain.KeyChainService' $O/keychain.txt && ! grep -q 'could not resolve KeyChainService' $L"
 world_end
