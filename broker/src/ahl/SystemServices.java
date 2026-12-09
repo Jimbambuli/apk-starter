@@ -183,6 +183,7 @@ final class SystemServices {
         steps.put("storage", () -> ssm.startService("com.android.server.StorageManagerService$Lifecycle"));
         steps.put("storagestats", () -> ssm.startService("com.android.server.usage.StorageStatsService$Lifecycle"));
         steps.put("uimode", () -> ssm.startService("com.android.server.UiModeManagerService"));
+        steps.put("locale", () -> ssm.startService("com.android.server.locales.LocaleManagerService"));
         steps.put("hibernation", () -> ssm.startService(com.android.server.apphibernation.AppHibernationService.class));
         steps.put("artmanager", () -> call("com.android.server.pm.DexOptHelper", "initializeArtManagerLocal",
                 new Class<?>[] {android.content.Context.class, com.android.server.pm.PackageManagerService.class}, ctx, pms));
@@ -216,6 +217,10 @@ final class SystemServices {
             new NetworkAgents(ctx);
         });
         steps.put("notification", () -> ssm.startService(com.android.server.notification.NotificationManagerService.class));
+        steps.put("search", () -> {
+            if (!ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH))
+                ssm.startService(com.android.server.search.SearchManagerService.Lifecycle.class);
+        });
         steps.put("audio", () -> {
             ssm.startService("com.android.server.audio.AudioService$Lifecycle");
             AppAudio.start(ctx, ams);   // AHL: each app's sound on a bus of the audio HAL of its own (AppAudio)
@@ -231,9 +236,14 @@ final class SystemServices {
             ssm.startService("com.android.server.pm.ShortcutService$Lifecycle");
             ssm.startService("com.android.server.pm.LauncherAppsService");
         });
+        steps.put("crossprofileapps", () -> ssm.startService("com.android.server.pm.CrossProfileAppsService"));
         steps.put("mediaprojection", () -> ssm.startService("com.android.server.media.projection.MediaProjectionManagerService"));
         steps.put("colordisplay", () -> ssm.startService(com.android.server.display.color.ColorDisplayService.class));
         steps.put("grammatical", () -> ssm.startService("com.android.server.grammaticalinflection.GrammaticalInflectionService"));
+        steps.put("slice", () -> {
+            if (!ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_SLICES_DISABLED))
+                ssm.startService("com.android.server.slice.SliceManagerService$Lifecycle");
+        });
         steps.put("stats", () -> ssm.startServiceFromJar("com.android.server.stats.StatsCompanion$Lifecycle",
                 "/apex/com.android.os.statsd/javalib/service-statsd.jar"));
         steps.put("autofill", () -> {
@@ -246,6 +256,7 @@ final class SystemServices {
                             "credential_manager", "enable_credential_manager", true))   // NAMESPACE_CREDENTIAL, DEVICE_CONFIG_ENABLE_CREDENTIAL_MANAGER
                 ssm.startService("com.android.server.credentials.CredentialManagerService");
         });
+        steps.put("clipboard", () -> ssm.startService(com.android.server.clipboard.ClipboardService.class));
         steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
         steps.put("devicelock", () -> {
             if (ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_DEVICE_LOCK))

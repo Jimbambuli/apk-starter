@@ -153,15 +153,22 @@ static void isolate(uid_t u) {
     tell(10, m);
 }
 
+static void own_uid_is(uid_t r) {   // the shared sandbox: the uid this process was specialized to, also for a program it runs (its environment)
+    char v[16];
+    snprintf(v, sizeof(v), "%u", (uint32_t)r);
+    setenv("AHL_OWN_UID", v, 1);
+    own_uid = (int32_t)r;
+}
+
 int setresuid(uid_t r, uid_t e, uid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresuid, r, e, s);   // bionic: a plain system call as well
+    // the shared sandbox runs as the system's uid: a process specialized to it (an app of android.uid.system: Settings,
+    // KeyChain) gets it granted, and needs the broker socket of its uid all the same (its service manager)
+    if (rc == 0 && shared && own_uid < 0 && !is_isolated(r)) own_uid_is(r);
     if (!refused(rc)) return rc;
     if (is_isolated(r)) isolate(r);
-    else if (shared) {   // also for a program this process runs (its environment)
-        char v[16];
-        snprintf(v, sizeof(v), "%u", (uint32_t)r);
-        setenv("AHL_OWN_UID", v, 1);
-        own_uid = (int32_t)r;
+    else if (shared) {
+        own_uid_is(r);
         tell(0, "setresuid refused by the sandbox, the uid reported and its broker socket used");
     }
     else tell(0, "setresuid refused by the sandbox, the app's uid kept");
@@ -193,6 +200,7 @@ int connect(int fd, const struct sockaddr* a, socklen_t len) {
 }
 int setresgid(gid_t r, gid_t e, gid_t s) {
     int32_t rc = (int32_t)syscall(SYS_setresgid, r, e, s);
+    if (rc == 0 && shared && own_gid < 0) own_gid = (int32_t)r;   // granted: the system's gid (setresuid)
     if (!refused(rc)) return rc;
     if (shared) own_gid = (int32_t)r;
     tell(1, "setresgid refused by the sandbox, the app's gid kept");
