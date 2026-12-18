@@ -90,6 +90,16 @@ progs=$(find $prefix -path $prefix/lib/digitalis -prune -o -type f -perm -u+x -e
   'for f; do case $(head -c 4 "$f") in *ELF*) case $f in *.so|*.so.*) ;; *) echo "$f";; esac;; esac; done' sh {} +)
 digi=$work/digitalis; rm -rf "$digi"
 [ ! -d $prefix/lib/digitalis ] || mv $prefix/lib/digitalis "$digi"
+# quick-sharun moves paths compiled into programs (WebKit's helpers, p11-kit's modules) to /tmp/<name> and links
+# /tmp/<name> to the mount at each start. Such a link belongs to the first user: on a computer with several users the
+# others get a link they cannot replace and that leads into a mount they cannot read (WebView and TLS fail). The
+# names are chosen here and mapped per process to the own mount (PATH_MAPPING, sharun's path-mapping.so):
+# each user and each AppImage sees its own files, whatever is in /tmp.
+name() { tr -dc A-Za-z0-9 < /dev/urandom | head -c "$1"; }
+_tmp_bin=$(name 6); _tmp_lib=$(name 6); _tmp_share=$(name 6)
+export _tmp_bin _tmp_lib _tmp_share PATH_MAPPING="/tmp/$_tmp_bin:\${SHARUN_DIR}/bin
+/tmp/$_tmp_lib:\${SHARUN_DIR}/lib
+/tmp/$_tmp_share:\${SHARUN_DIR}/share"
 export APPDIR="$appdir" OUTPATH="$out" OUTNAME="APK_Starter-$version-$arch.AppImage" TMPDIR="$work/tmp" \
   DESKTOP="$work/$APP_ID.desktop" ICON="$prefix/share/icons/hicolor/scalable/apps/$APP_ID.svg" MAIN_BIN=apk-starter \
   DEPLOY_GTK=1 DEPLOY_GDK=1 DEPLOY_OPENGL=1 DEPLOY_VULKAN=1 DEPLOY_PIPEWIRE=1 DEPLOY_PULSE=1 DEPLOY_LOCALE=1 \
@@ -113,7 +123,7 @@ rm -f "$appdir"/bin/*.py                 # the standard library's scripts, deplo
 # The system's CA certificates for GnuTLS (GIO, WebKit): Debian's GnuTLS reads only its fixed
 # /etc/ssl/certs/ca-certificates.crt (missing on Fedora/RHEL/SUSE). It is rewritten to the PKCS#11 URL of the trusted
 # modules (as Fedora's and Arch's GnuTLS are built), so p11-kit's trust module answers. Its compiled-in path is
-# rewritten to share/anylinux-ca of the AppImage (through quick-sharun's /tmp link of share, path-mapping hook), whose
+# rewritten to share/anylinux-ca of the AppImage (/tmp/<name of share>, mapped to the mount, see above), whose
 # anchors/ hold links to the CA bundles of the distributions, in the order Go and curl look for them: the one the
 # system has is read, with the CAs added locally. Nothing is written at run time.
 patch_path() {  # FILE OLD NEW: OLD (with its NUL) once in FILE, NEW padded with NULs to the same length
@@ -127,14 +137,12 @@ open(f, "wb").write(data.replace(old, new.ljust(len(old), b"\0")))
 PY
 }
 patch_path "$(readlink -f "$appdir/lib/libgnutls.so.30")" /etc/ssl/certs/ca-certificates.crt pkcs11:
-tmp_share=$(sed -n 's/^_tmp_share=//p' "$appdir/bin/01-path-mapping-hardcoded.hook")
-[ -n "$tmp_share" ] || { echo "build.sh: no /tmp link of share in quick-sharun's path-mapping hook" >&2; exit 1; }
 mkdir -p "$appdir/share/anylinux-ca/anchors"; i=0
 for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem \
     /etc/pki/tls/cacert.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/cert.pem; do
   i=$((i + 1)); ln -sfn "$ca" "$appdir/share/anylinux-ca/anchors/$i.pem"
 done
-patch_path "$appdir/lib/pkcs11/p11-kit-trust.so" /etc/ssl/certs/ca-certificates.crt "/tmp/$tmp_share/anylinux-ca"
+patch_path "$appdir/lib/pkcs11/p11-kit-trust.so" /etc/ssl/certs/ca-certificates.crt "/tmp/$_tmp_share/anylinux-ca"
 
 # sharun again from its release's sources, as a static PIE. The released sharun is a static program at a fixed low
 # address; the kernel puts the break (malloc's heap) after it, since Linux 6.9 anywhere in the first GiB, and it stays
