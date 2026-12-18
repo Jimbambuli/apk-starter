@@ -63,7 +63,8 @@ namespaces (with neither, the AppImage unpacks itself into `/tmp` on every start
 system: no C library, no graphics or sound libraries. Graphics use the bundled Mesa (Intel, AMD, software rendering);
 with NVIDIA's own driver the AppImage loads the system's NVIDIA libraries, which is untested. Sound goes to the
 system's PulseAudio or PipeWire. Tested on x86_64 with Debian 12 and 13, Ubuntu 22.04, AlmaLinux 8, openSUSE Leap 15.6
-and Alpine 3.24 (containers with kernel 7.3; older kernels are untested). Known limit: pages over HTTPS in apps
+and Alpine 3.24 (containers with kernel 7.3; older kernels are untested). Of the aarch64 AppImage only the start
+(`--version`) was checked, under qemu on Alpine 3.24 and Ubuntu 22.04. Known limit: pages over HTTPS in apps
 (WebView) failed with «Unacceptable TLS certificate» on AlmaLinux 8, openSUSE Leap 15.6 and Ubuntu 22.04; they loaded
 on Debian 12 and 13 and Alpine 3.24.
 To unpack it once instead: `./APK_Starter-*.AppImage --appimage-extract`, then start `AppDir/AppRun`.
