@@ -113,7 +113,7 @@ def package_lock(paths: Paths, pkg: str) -> Iterator[None]:
 
 
 def _install_splits(paths: Paths, pkg: str, parts: tuple[tuple[str, Path], ...]) -> None:
-    """The configuration parts as <pkg>.splits/<name>.apk; replaces the parts of an earlier install."""
+    """The configuration parts as <pkg>.splits/split_<name>.apk; replaces the parts of an earlier install."""
     dest = paths.splits_dir(pkg)
     old = dest.with_name(f"{dest.name}.{os.getpid()}.old")
     if parts:
@@ -121,13 +121,26 @@ def _install_splits(paths: Paths, pkg: str, parts: tuple[tuple[str, Path], ...])
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir()
         for name, src in parts:
-            shutil.copyfile(src, tmp / f"{name}.apk")
+            shutil.copyfile(src, tmp / paths.split_apk(pkg, name).name)
         if dest.exists():
             os.replace(dest, old)
         os.replace(tmp, dest)
     elif dest.exists():
         os.replace(dest, old)
     shutil.rmtree(old, ignore_errors=True)
+
+
+def rename_old_splits(paths: Paths, pkg: str) -> None:
+    """Parts an older starter (up to 0.9.6) stored as <name>.apk get Android's name split_<name>.apk; the split name
+    comes from each part's manifest. A part that cannot be read stays as it is (ATL reports it at the start)."""
+    with package_lock(paths, pkg):
+        for f in paths.installed_splits(pkg):
+            try:
+                split = splits.read_part(f)[1]
+            except ApkError:
+                continue
+            if split is not None and f != (new := paths.split_apk(pkg, split)) and not new.exists():
+                os.replace(f, new)
 
 
 def check_signer(paths: Paths, info: ApkInfo) -> None:
@@ -619,7 +632,11 @@ def _start(paths: Paths, args, level: str | None, into: Path | None, tail: list[
     if level is not None:                           # a normal start writes no log
         debug_dir = into or diag.default_debug_dir(paths, info.package, started)
     apk_path = prepare_apk(paths, info)
-    parts = paths.installed_splits(info.package) if apk_path == paths.apk(info.package) else []
+    if apk_path == paths.apk(info.package):
+        rename_old_splits(paths, info.package)
+        parts = paths.installed_splits(info.package)
+    else:
+        parts = []
     app_id = f"{ENTRY_PREFIX}.{info.package}"
     cmd = build_command(paths, apk_path, size=size, sdk=sdk_for(info, args.sdk if args.sdk is not None else mine.sdk), atl_args=atl_args,
                         app_id=app_id, splits=parts)

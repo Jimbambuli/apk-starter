@@ -58,6 +58,12 @@ class Paths:
         """The configuration parts of a split APK (ABI, density, language), next to the base <pkg>.apk."""
         return self.apps_dir() / f"{_safe(pkg)}.splits"
 
+    def split_apk(self, pkg: str, split: str) -> Path:
+        """The part named `split` (its manifest's split=): split_<split>.apk, the name Android's PackageInstaller gives
+        it next to base.apk (PackageInstallerSession.validateApkInstallLocked); apps look for that name in
+        ApplicationInfo.splitSourceDirs (SoLoader: *split_config.x86_64.apk)."""
+        return self.splits_dir(pkg) / f"split_{split}.apk"
+
     def installed_splits(self, pkg: str) -> list[Path]:
         try:
             return sorted(p for p in self.splits_dir(pkg).iterdir() if p.suffix == ".apk")
