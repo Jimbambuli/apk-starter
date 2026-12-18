@@ -47,19 +47,26 @@ directory with `-Dstrip=false`.
 
 ## AppImage (without sandbox)
 
-The AppImage is the native build above (with Digitalis for arm64-only apps), packed with Python, GTK 4, WebKitGTK
-and the other libraries of Debian 13 into one file for x86_64:
+The AppImage is the native build above (on x86_64 with Digitalis for arm64-only apps), packed with Python, GTK 4,
+WebKitGTK, Mesa and the other libraries of Debian 13 by
+[quick-sharun](https://github.com/pkgforge-dev/Anylinux-AppImages) (sharun, uruntime). Every program in it starts with
+the bundled C library and dynamic loader, so one file per architecture runs on old and new distributions, with glibc
+or musl:
 
 ```
 chmod +x APK_Starter-*-x86_64.AppImage
 ./APK_Starter-*-x86_64.AppImage
 ```
 
-What the computer needs: glibc 2.41 or newer (tested on Debian 13, Ubuntu 26.04, Fedora 44 and 45 and Arch Linux), FUSE
-(`fusermount3`, package `fuse3`) and the libraries every desktop has: the graphics driver (Mesa or NVIDIA, with
-libGL/EGL/Vulkan, libdrm, libva), fontconfig/FreeType/HarfBuzz, ALSA with the PipeWire or PulseAudio client
-libraries, and a Wayland or X11 session (`packaging/appimage/excludelist` lists them all). Without FUSE, unpack it once
-(`./APK_Starter-*.AppImage --appimage-extract`) and start `squashfs-root/AppRun`.
+What the computer needs: Linux on x86_64 or aarch64, a Wayland or X11 session, and FUSE or unprivileged user
+namespaces (with neither, the AppImage unpacks itself into `/tmp` on every start). Nothing else is taken from the
+system: no C library, no graphics or sound libraries. Graphics use the bundled Mesa (Intel, AMD, software rendering);
+with NVIDIA's own driver the AppImage loads the system's NVIDIA libraries, which is untested. Sound goes to the
+system's PulseAudio or PipeWire. Tested on x86_64 with Debian 12 and 13, Ubuntu 22.04, AlmaLinux 8, openSUSE Leap 15.6
+and Alpine 3.24 (containers with kernel 7.3; older kernels are untested). Known limit: pages over HTTPS in apps
+(WebView) failed with «Unacceptable TLS certificate» on AlmaLinux 8, openSUSE Leap 15.6 and Ubuntu 22.04; they loaded
+on Debian 12 and 13 and Alpine 3.24.
+To unpack it once instead: `./APK_Starter-*.AppImage --appimage-extract`, then start `AppDir/AppRun`.
 
 Data and menu entries are those of the native build (`~/.local/share/io.github.Jimbambuli.ApkStarter`, entries in
 `~/.local/share/applications`); the Flatpak's data in `~/.var/app/…` are not touched. The entries of the apps start
@@ -74,8 +81,9 @@ time, and an app installed in both has one menu entry, that of the one that made
 > is off as well: its helper processes run from a place inside the AppImage that its sandbox cannot set up. Install
 > only apps you trust; use the Flatpak where you can.
 
-Build (as root in a Debian 13 container or VM, x86_64; the network is needed for apt, the Digitalis bundle and
-appimagetool): `packaging/collect-sources.sh OUT` makes the source bundle, then
+Build (as root in a throwaway Debian 13 container or VM, x86_64 or aarch64: the script installs into it; the network
+is needed for apt, the Digitalis bundle, the GTK release, quick-sharun with its pinned downloads, and Rust for sharun):
+`packaging/collect-sources.sh OUT` makes the source bundle, then
 `packaging/appimage/build.sh OUT/apk-starter-VERSION.tar.xz OUTDIR`. `packaging/appimage/ct-test.sh` tests it in a
 fresh container of another distribution.
 

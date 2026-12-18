@@ -25,9 +25,10 @@ flatpak install --user https://jimbambuli.github.io/apk-starter/io.github.Jimbam
 The repository is signed and serves x86_64 and aarch64; `flatpak update` keeps APK Starter current. The runtime
 (GNOME) comes from Flathub. Downloads and checksums are on the [releases page](https://github.com/Jimbambuli/apk-starter/releases).
 
-The [0.9.6 release](https://github.com/Jimbambuli/apk-starter/releases/tag/0.9.6) also has AppImages for x86_64 and
-aarch64 (with glibc 2.41 or newer) and for aarch64 without glibc. The two aarch64 AppImages are untested. Apps from an
-AppImage run without a sandbox, with all the rights of your user account; the Flatpak is the recommended way.
+The releases also have AppImages, one file per architecture (x86_64, aarch64) for any Linux of that architecture:
+it brings its own C library, Mesa and the other libraries, so it does not depend on the age of the distribution
+and also runs on musl systems such as Alpine. Apps from an AppImage run without a sandbox, with all the rights of
+your user account; the Flatpak is the recommended way. Details and limits: [docs/BUILDING.md](docs/BUILDING.md).
 
 ## First steps
 
