@@ -28,18 +28,30 @@ def test_install_base_and_parts_then_start_with_them(box):
     assert main(["--install", *map(str, parts(box.tmp))], env=box.env) == 0
     apps = box.data / "apps"
     assert (apps / f"{PKG}.apk").is_file()
-    assert sorted(p.name for p in (apps / f"{PKG}.splits").iterdir()) == ["config.mdpi.apk", "config.x86_64.apk"]
+    assert sorted(p.name for p in (apps / f"{PKG}.splits").iterdir()) == ["split_config.mdpi.apk", "split_config.x86_64.apk"]
     assert (box.data / "data" / PKG / f"{PKG}.apk_" / "lib" / "libx.so").read_bytes() == b"x86"
     assert main([PKG], env=box.env) == 0
     rec = json.loads(box.record.read_text())
     a = rec["argv"]
-    assert a[:3] == [str(apps / f"{PKG}.apk"), str(apps / f"{PKG}.splits" / "config.mdpi.apk"),
-                     str(apps / f"{PKG}.splits" / "config.x86_64.apk")]
+    assert a[:3] == [str(apps / f"{PKG}.apk"), str(apps / f"{PKG}.splits" / "split_config.mdpi.apk"),
+                     str(apps / f"{PKG}.splits" / "split_config.x86_64.apk")]
     assert rec["installed_apks"] == str(apps)
     assert rec["install_command"].endswith("apk-starter --install-request")
     assert rec["launch_command"].endswith("bin/apk-starter")
     assert main(["--remove", PKG], env=box.env) == 0
     assert not (apps / f"{PKG}.splits").exists()
+
+
+def test_start_renames_parts_an_older_starter_stored(box):
+    """Up to 0.9.6 the parts were <name>.apk; Android names them split_<name>.apk (SoLoader looks for that name)."""
+    assert main(["--install", *map(str, parts(box.tmp))], env=box.env) == 0
+    d = box.data / "apps" / f"{PKG}.splits"
+    for f in d.iterdir():
+        f.rename(d / f.name.removeprefix("split_"))
+    assert main([PKG], env=box.env) == 0
+    assert sorted(p.name for p in d.iterdir()) == ["split_config.mdpi.apk", "split_config.x86_64.apk"]
+    a = json.loads(box.record.read_text())["argv"]
+    assert a[1:3] == [str(d / "split_config.mdpi.apk"), str(d / "split_config.x86_64.apk")]
 
 
 def test_reinstall_without_parts_removes_old_parts(box):
@@ -60,7 +72,7 @@ def test_bundle_install(box):
         for p in parts(box.tmp):
             z.write(p, f"splits/{p.name}")
     assert main(["--install", str(bundle)], env=box.env) == 0
-    assert (box.data / "apps" / f"{PKG}.splits" / "config.x86_64.apk").is_file()
+    assert (box.data / "apps" / f"{PKG}.splits" / "split_config.x86_64.apk").is_file()
 
 
 @pytest.mark.parametrize("answer,code", [(True, 0), (False, 3)])

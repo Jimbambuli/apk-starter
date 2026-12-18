@@ -7,7 +7,7 @@ Here the same files are put where ART and ATL look for them, so the first start 
 - runtime (shared by all apps, once per Flatpak build): ART itself (`dalvikvm`, same image location and
   class path as ATL) checks the boot image and api-impl.jar and generates them if missing or invalid;
   ghax.jar is compiled with dex2oat.
-- app: dex2oat with the class loader context ATL loads it with (ghax.jar, then api-impl.jar), written to a
+- app: dex2oat with the class loader context ATL loads it with (its PathClassLoader, then api-impl.jar), written to a
   temporary directory and renamed into place, so a running app keeps its mapped files.
 - native libraries: lib/<abi>/* to <data>/<pkg>/<pkg>.apk_/lib/, newer than the APK, so ATL skips them.
 
@@ -62,8 +62,10 @@ def boot_image(paths: Paths) -> str:
 
 
 def app_context(paths: Paths) -> str:
-    """ATLLoadedApp: PathClassLoader(ghax.jar:app.apk) whose parent loads api-impl.jar."""
-    return f"PCL[{jar(paths, 'ghax.jar')}];PCL[{jar(paths, 'api-impl.jar')}]"
+    """ATLLoadedApp: PathClassLoader(app.apk[:parts]) whose parent loads api-impl.jar; ghax.jar comes first only with
+    ATL_GHAX=1 (ATLToggles, off since ATL 2ed45fdd), which the starter never sets. Another context makes ART reject
+    the compiled code and compile the app again at its start."""
+    return f"PCL[];PCL[{jar(paths, 'api-impl.jar')}]"
 
 
 def dalvik_cache(paths: Paths, env: Mapping[str, str] | None = None) -> Path:
