@@ -85,7 +85,12 @@ def build_command(paths: Paths, apk_path: Path, *, size: tuple[int, int], sdk: i
         cmd += ["--sdk-int", str(sdk)]
     # Window app ID = menu entry ID: KWin only accepts IDs prefixed with the Flatpak ID.
     cmd += ["--gapplication-app-id", app_id]
-    cmd += ["-X", f"-Djavax.net.ssl.trustStore={paths.cacerts()}"]
+    if paths.trust_store:
+        # the system's CA bundle, as for GIO/WebKit: ATL's AndroidCAStore reads it, wolfSSL's trust manager that store
+        cmd += ["-X", f"-Djavax.net.ssl.trustStore={paths.trust_store}",
+                "-X", "-Djavax.net.ssl.trustStoreType=AndroidCAStore"]
+    else:
+        cmd += ["-X", f"-Djavax.net.ssl.trustStore={paths.cacerts()}"]
     return cmd + atl_args
 
 

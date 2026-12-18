@@ -37,6 +37,7 @@ class Paths:
     cache_home: Path
     prefix: Path
     launcher: Path | None = None        # APK_STARTER_PROGRAM: what starts this starter, if not <prefix>/bin/apk-starter
+    trust_store: Path | None = None     # APK_STARTER_TRUST_STORE: the system's PEM bundle of CA certificates (AppImage)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Paths":
@@ -46,6 +47,7 @@ class Paths:
             cache_home=Path(env.get("XDG_CACHE_HOME") or home / ".cache"),
             prefix=Path(env.get("APK_STARTER_PREFIX") or "/app"),
             launcher=Path(env["APK_STARTER_PROGRAM"]) if env.get("APK_STARTER_PROGRAM") else None,
+            trust_store=Path(env["APK_STARTER_TRUST_STORE"]) if env.get("APK_STARTER_TRUST_STORE") else None,
         )
 
     def apps_dir(self) -> Path:

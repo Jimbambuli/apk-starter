@@ -50,6 +50,15 @@ def test_same_package_same_data_dir_regardless_of_filename(tmp_path):
     assert a == b == p.launch_dir() / "org.example.demo.apk" and b.resolve() == (tmp_path / "x.apk").resolve()
 
 
+def test_command_with_the_systems_trust_store(tmp_path):
+    """AppImage: Java trusts the system's CA bundle (APK_STARTER_TRUST_STORE) through ATL's AndroidCAStore."""
+    p = Paths.from_env({"HOME": str(tmp_path), "APK_STARTER_PREFIX": "/m/lib/apk-starter",
+                        "APK_STARTER_TRUST_STORE": "/etc/pki/tls/certs/ca-bundle.crt"})
+    cmd = build_command(p, Path("/a/x.apk"), size=(800, 600), sdk=None, atl_args=[], app_id="a.b")
+    assert cmd[-4:] == ["-X", "-Djavax.net.ssl.trustStore=/etc/pki/tls/certs/ca-bundle.crt",
+                        "-X", "-Djavax.net.ssl.trustStoreType=AndroidCAStore"]
+
+
 def test_command_and_env(tmp_path):
     p = Paths(tmp_path / "d", tmp_path / "c", Path("/app"))
     cmd = build_command(p, Path("/a/org.example.demo.apk"), size=(1200, 850), sdk=34, atl_args=["-X", "-verbose:jni"],

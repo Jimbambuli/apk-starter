@@ -39,7 +39,7 @@ here=$src/packaging/appimage
 apt-get install -y -qq --no-install-recommends $(grep -v '^#' "$src/native/packages-debian.txt") \
   glib-networking libgdk-pixbuf2.0-bin librsvg2-common webp-pixbuf-loader libglib2.0-bin adwaita-icon-theme \
   libgl1-mesa-dri libegl-mesa0 libglx-mesa0 mesa-vulkan-drivers libgbm1 libasound2-plugins libpipewire-0.3-modules \
-  libspa-0.2-modules libpulse0 fontconfig-config fonts-dejavu-core file curl binutils git >/dev/null
+  libspa-0.2-modules libpulse0 p11-kit p11-kit-modules fontconfig-config fonts-dejavu-core file curl binutils git >/dev/null
 multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
 
 stamp "native build $version"
@@ -93,7 +93,7 @@ digi=$work/digitalis; rm -rf "$digi"
 export APPDIR="$appdir" OUTPATH="$out" OUTNAME="APK_Starter-$version-$arch.AppImage" TMPDIR="$work/tmp" \
   DESKTOP="$work/$APP_ID.desktop" ICON="$prefix/share/icons/hicolor/scalable/apps/$APP_ID.svg" MAIN_BIN=apk-starter \
   DEPLOY_GTK=1 DEPLOY_GDK=1 DEPLOY_OPENGL=1 DEPLOY_VULKAN=1 DEPLOY_PIPEWIRE=1 DEPLOY_PULSE=1 DEPLOY_LOCALE=1 \
-  CROSS_LIBC_DLOPEN=0 \
+  DEPLOY_P11KIT=1 CROSS_LIBC_DLOPEN=0 \
   STRACE_MODE=0 UPINFO= I_WANT_FAT_APPIMAGE=1 \
   ADD_DIR="$prefix
 /usr/lib/${py##*/}
@@ -110,6 +110,23 @@ LD_LIBRARY_PATH=$prefix/lib:$prefix/lib/art:$prefix/lib/java/dex/android_transla
 ln -sf "${py##*/}" "$appdir/bin/python3"
 install -m 644 "$here/apprun.py" "$appdir/apprun.py"
 rm -f "$appdir"/bin/*.py                 # the standard library's scripts, deployed as programs by ADD_DIR
+# The system's CA certificates for GnuTLS (GIO, WebKit), as AnyLinux AppImages get them: from p11-kit's trust module,
+# which reads ~/.config/anylinux-ca (p11-kit expands it with XDG_CONFIG_HOME); apprun.py links the system's bundle
+# there. Debian's GnuTLS reads its fixed /etc/ssl/certs/ca-certificates.crt instead (missing on Fedora/RHEL/SUSE):
+# both compiled-in paths are rewritten, the trust module's to that directory, GnuTLS's to the PKCS#11 URL of the
+# trusted modules (what Fedora's and Arch's GnuTLS use).
+patch_path() {  # FILE OLD NEW: OLD (with its NUL) once in FILE, NEW padded with NULs to the same length
+  python3 -I - "$@" <<'PY'
+import sys
+f, old, new = sys.argv[1], sys.argv[2].encode() + b"\0", sys.argv[3].encode()
+data = open(f, "rb").read()
+if data.count(old) != 1 or len(new) >= len(old):
+    sys.exit(f"build.sh: {old!r} is {data.count(old)} times in {f}")
+open(f, "wb").write(data.replace(old, new.ljust(len(old), b"\0")))
+PY
+}
+patch_path "$(readlink -f "$appdir/lib/libgnutls.so.30")" /etc/ssl/certs/ca-certificates.crt pkcs11:
+patch_path "$appdir/lib/pkcs11/p11-kit-trust.so" /etc/ssl/certs/ca-certificates.crt "~/.config/anylinux-ca"
 
 # sharun again from its release's sources, as a static PIE. The released sharun is a static program at a fixed low
 # address; the kernel puts the break (malloc's heap) after it, since Linux 6.9 anywhere in the first GiB, and it stays

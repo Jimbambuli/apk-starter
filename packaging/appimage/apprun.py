@@ -18,9 +18,9 @@ import sys
 APP_ID = "io.github.Jimbambuli.ApkStarter"
 BUILD_PREFIX = "/usr/lib/apk-starter"      # packaging/appimage/build.sh: where the native build was installed
 PREFIX = "lib/apk-starter"                  # where quick-sharun puts it in the AppDir
-# ca bundles of the distributions: OpenSSL (Python, ATL's wolfSSL has its own) is built for Debian's place
+# the PEM bundles of the system's CA certificates (with the CAs added locally), in the order Go and curl look for them
 CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-            "/etc/ssl/cert.pem")
+            "/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem")
 # variables this file changes: their values from outside the AppImage are kept for a nested start
 SAVED = ("PATH", "XDG_DATA_DIRS")
 
@@ -69,8 +69,30 @@ def digitalis_root(prefix: str, base: str) -> str | None:
     return root
 
 
-def ca_file() -> str | None:
+def ca_file(env) -> str | None:
+    """The system's CA bundle: SSL_CERT_FILE (sharun sets it where Debian's place is missing), else the first one."""
+    if os.path.isfile(env.get("SSL_CERT_FILE", "")):
+        return env["SSL_CERT_FILE"]
     return next((f for f in CA_FILES if os.path.isfile(f)), None)
+
+
+def trust_anchors(env, ca: str) -> None:
+    """GnuTLS (GIO, WebKit) trusts what p11-kit's trust module finds in ~/.config/anylinux-ca (build.sh): the
+    system's bundle linked there, at the place where AnyLinux AppImages keep it (quick-sharun's check-ca-certs hook)."""
+    d = os.path.join(env.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "anylinux-ca")
+    link = os.path.join(d, "trust-anchors.pem")
+    try:
+        if os.readlink(link) == ca:
+            return
+    except OSError:
+        pass
+    try:
+        os.makedirs(d, exist_ok=True)
+        tmp = f"{link}.{os.getpid()}"
+        os.symlink(ca, tmp)
+        os.replace(tmp, link)
+    except OSError:
+        pass
 
 
 def main() -> None:
@@ -103,8 +125,10 @@ def main() -> None:
     env["XDG_DATA_DIRS"] = ":".join([os.path.join(prefix, "share"), os.path.join(here, "share"), data_dirs])
     # WebKit's bubblewrap sandbox cannot bind the AppImage's paths (README, «AppImage»)
     env["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"] = "1"
-    if "SSL_CERT_FILE" not in env and (ca := ca_file()):
-        env["SSL_CERT_FILE"] = ca
+    # one trust store for everything: OpenSSL (Python), GnuTLS (GIO, WebKit) and ATL's Java side (launch.py)
+    if ca := ca_file(env):
+        env["SSL_CERT_FILE"] = env["APK_STARTER_TRUST_STORE"] = ca
+        trust_anchors(env, ca)
     if bridge_root := digitalis_root(prefix, state_dir()):
         env["BERBERIS_SYSTEM_ROOT"] = bridge_root
     for k in ("PYTHONHOME", "PYTHONPATH"):
