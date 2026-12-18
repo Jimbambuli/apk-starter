@@ -64,9 +64,9 @@ system: no C library, no graphics or sound libraries. Graphics use the bundled M
 with NVIDIA's own driver the AppImage loads the system's NVIDIA libraries, which is untested. Sound goes to the
 system's PulseAudio or PipeWire. Tested on x86_64 with Debian 12 and 13, Ubuntu 22.04, AlmaLinux 8, openSUSE Leap 15.6
 and Alpine 3.24 (containers with kernel 7.3; older kernels are untested). Of the aarch64 AppImage only the start
-(`--version`) was checked, under qemu on Alpine 3.24 and Ubuntu 22.04. Known limit: pages over HTTPS in apps
-(WebView) failed with «Unacceptable TLS certificate» on AlmaLinux 8, openSUSE Leap 15.6 and Ubuntu 22.04; they loaded
-on Debian 12 and 13 and Alpine 3.24.
+(`--version`) was checked, under qemu on Alpine 3.24 and Ubuntu 22.04. HTTPS in apps (WebView and
+Java) trusts the system's CA certificates, including CAs added locally (the bundle at
+`/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` or the like).
 To unpack it once instead: `./APK_Starter-*.AppImage --appimage-extract`, then start `AppDir/AppRun`.
 
 Data and menu entries are those of the native build (`~/.local/share/io.github.Jimbambuli.ApkStarter`, entries in
