@@ -155,7 +155,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/bionic_translation.git
         branch: fix-r5
-        commit: 68fdc917b2020919ee51cf4982cf8bc2c415a26f
+        commit: 7b1bc06b6ecb754fdb594a4692d60ca0bb175447
 
   # OpenSL ES of the ATL project, fork branch fix-r1 (OutputMix interface, PCM_EX float and play position, no pending seek without SL_IID_SEEK) (SDL2 + libsndfile from the runtime): native app libraries that open
   # libOpenSLES.so (e.g. WhatsApp's libwhatsapp.so needs slCreateEngine).
@@ -165,7 +165,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/libopensles-standalone.git
         branch: fix-r2
-        commit: 199c69eb0acaab023c51477ce9a84601d10e814e
+        commit: fc653da53c529a75f422d378c5da6895f4e9be5f
 
   # aarch64 only: ART's arm/arm64 code generators and disassembler link the system libvixl (art_standalone 7323f7f8,
   # headers under $C_INCLUDE_PATH/vixl). Not in the SDK; VIXL has only SCons, so plain g++ over its sources.
@@ -204,11 +204,11 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/art_standalone.git
         branch: fix-r12
-        commit: 6189dc16117a247cfe55ca70f310b13903144dc0
+        commit: 3903d6e603d68e69ef5eb59ceb4427fa9ebe9b89
       - type: git
         url: https://github.com/Jimbambuli/atl-doctor.git
         branch: r094
-        commit: fe27011f2201d289e4f5590ba64223ff6b7a7551
+        commit: fe864337631872bfc9583b83359524ea9bc4914a
         dest: atl-doctor
 
   # ATL's jni_upcall_gen resolves asm/asm-tree/java-getopt via xmvn5-resolve or
@@ -275,7 +275,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
         branch: fix-r22
-        commit: 2a45291ee8731053d97c8895f9f358775b058cef
+        commit: 432d2583efad7da57acf23f43c25e60b30eb84de
 
   # atl-doctor (public, fixed commit): JVMTI agent and trace counter for Log/Debug, its Python package for the
   # Debug recorder and packer (`atl-doctor pack`), and the stub list of exactly this ATL (for stub hits). The whole
@@ -298,10 +298,10 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/atl-doctor.git
         branch: r094
-        commit: fe27011f2201d289e4f5590ba64223ff6b7a7551
+        commit: fe864337631872bfc9583b83359524ea9bc4914a
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
-        commit: 2a45291ee8731053d97c8895f9f358775b058cef
+        commit: 432d2583efad7da57acf23f43c25e60b30eb84de
         dest: atl-src
 
   - name: apk-starter

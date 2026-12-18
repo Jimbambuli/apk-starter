@@ -1,5 +1,5 @@
 [wrap-git]
 directory = libopensles-standalone
 url = https://github.com/Jimbambuli/libopensles-standalone.git
-revision = 199c69eb0acaab023c51477ce9a84601d10e814e
+revision = fc653da53c529a75f422d378c5da6895f4e9be5f
 depth = 1
