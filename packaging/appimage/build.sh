@@ -110,11 +110,12 @@ LD_LIBRARY_PATH=$prefix/lib:$prefix/lib/art:$prefix/lib/java/dex/android_transla
 ln -sf "${py##*/}" "$appdir/bin/python3"
 install -m 644 "$here/apprun.py" "$appdir/apprun.py"
 rm -f "$appdir"/bin/*.py                 # the standard library's scripts, deployed as programs by ADD_DIR
-# The system's CA certificates for GnuTLS (GIO, WebKit), as AnyLinux AppImages get them: from p11-kit's trust module,
-# which reads ~/.config/anylinux-ca (p11-kit expands it with XDG_CONFIG_HOME); apprun.py links the system's bundle
-# into its anchors/ (the trusted certificates of such a folder). Debian's GnuTLS reads its fixed /etc/ssl/certs/ca-certificates.crt instead (missing on Fedora/RHEL/SUSE):
-# both compiled-in paths are rewritten, the trust module's to that directory, GnuTLS's to the PKCS#11 URL of the
-# trusted modules (what Fedora's and Arch's GnuTLS use).
+# The system's CA certificates for GnuTLS (GIO, WebKit): Debian's GnuTLS reads only its fixed
+# /etc/ssl/certs/ca-certificates.crt (missing on Fedora/RHEL/SUSE). It is rewritten to the PKCS#11 URL of the trusted
+# modules (as Fedora's and Arch's GnuTLS are built), so p11-kit's trust module answers. Its compiled-in path is
+# rewritten to share/anylinux-ca of the AppImage (through quick-sharun's /tmp link of share, path-mapping hook), whose
+# anchors/ hold links to the CA bundles of the distributions, in the order Go and curl look for them: the one the
+# system has is read, with the CAs added locally. Nothing is written at run time.
 patch_path() {  # FILE OLD NEW: OLD (with its NUL) once in FILE, NEW padded with NULs to the same length
   python3 -I - "$@" <<'PY'
 import sys
@@ -126,7 +127,14 @@ open(f, "wb").write(data.replace(old, new.ljust(len(old), b"\0")))
 PY
 }
 patch_path "$(readlink -f "$appdir/lib/libgnutls.so.30")" /etc/ssl/certs/ca-certificates.crt pkcs11:
-patch_path "$appdir/lib/pkcs11/p11-kit-trust.so" /etc/ssl/certs/ca-certificates.crt "~/.config/anylinux-ca"
+tmp_share=$(sed -n 's/^_tmp_share=//p' "$appdir/bin/01-path-mapping-hardcoded.hook")
+[ -n "$tmp_share" ] || { echo "build.sh: no /tmp link of share in quick-sharun's path-mapping hook" >&2; exit 1; }
+mkdir -p "$appdir/share/anylinux-ca/anchors"; i=0
+for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem \
+    /etc/pki/tls/cacert.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/cert.pem; do
+  i=$((i + 1)); ln -sfn "$ca" "$appdir/share/anylinux-ca/anchors/$i.pem"
+done
+patch_path "$appdir/lib/pkcs11/p11-kit-trust.so" /etc/ssl/certs/ca-certificates.crt "/tmp/$tmp_share/anylinux-ca"
 
 # sharun again from its release's sources, as a static PIE. The released sharun is a static program at a fixed low
 # address; the kernel puts the break (malloc's heap) after it, since Linux 6.9 anywhere in the first GiB, and it stays

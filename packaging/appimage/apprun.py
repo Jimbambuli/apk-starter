@@ -76,25 +76,6 @@ def ca_file(env) -> str | None:
     return next((f for f in CA_FILES if os.path.isfile(f)), None)
 
 
-def trust_anchors(env, ca: str) -> None:
-    """GnuTLS (GIO, WebKit) trusts what p11-kit's trust module finds in ~/.config/anylinux-ca (build.sh), AnyLinux's
-    folder for it: the system's bundle linked into its anchors/, the files p11-kit takes as trusted there."""
-    d = os.path.join(env.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "anylinux-ca/anchors")
-    link = os.path.join(d, "system-ca-bundle.pem")
-    try:
-        if os.readlink(link) == ca:
-            return
-    except OSError:
-        pass
-    try:
-        os.makedirs(d, exist_ok=True)
-        tmp = f"{link}.{os.getpid()}"
-        os.symlink(ca, tmp)
-        os.replace(tmp, link)
-    except OSError:
-        pass
-
-
 def main() -> None:
     here = os.path.dirname(os.path.realpath(__file__))
     prefix = os.path.join(here, PREFIX)
@@ -125,10 +106,9 @@ def main() -> None:
     env["XDG_DATA_DIRS"] = ":".join([os.path.join(prefix, "share"), os.path.join(here, "share"), data_dirs])
     # WebKit's bubblewrap sandbox cannot bind the AppImage's paths (README, «AppImage»)
     env["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"] = "1"
-    # one trust store for everything: OpenSSL (Python), GnuTLS (GIO, WebKit) and ATL's Java side (launch.py)
+    # the system's CA bundle for OpenSSL (Python) and ATL's Java side (launch.py); GnuTLS finds it itself (build.sh)
     if ca := ca_file(env):
         env["SSL_CERT_FILE"] = env["APK_STARTER_TRUST_STORE"] = ca
-        trust_anchors(env, ca)
     if bridge_root := digitalis_root(prefix, state_dir()):
         env["BERBERIS_SYSTEM_ROOT"] = bridge_root
     for k in ("PYTHONHOME", "PYTHONPATH"):
