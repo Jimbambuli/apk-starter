@@ -96,7 +96,7 @@ digi=$work/digitalis; rm -rf "$digi"
 # names are chosen here and mapped per process to the own mount (PATH_MAPPING, sharun's path-mapping.so):
 # each user and each AppImage sees its own files, whatever is in /tmp.
 name() { tr -dc A-Za-z0-9 < /dev/urandom | head -c "$1"; }
-_tmp_bin=$(name 6); _tmp_lib=$(name 6); _tmp_share=$(name 6)
+_tmp_bin=$(name 3); _tmp_lib=$(name 3); _tmp_share=$(name 5)   # as long as usr/bin, usr/lib, usr/share (binary patches)
 export _tmp_bin _tmp_lib _tmp_share PATH_MAPPING="/tmp/$_tmp_bin:\${SHARUN_DIR}/bin
 /tmp/$_tmp_lib:\${SHARUN_DIR}/lib
 /tmp/$_tmp_share:\${SHARUN_DIR}/share"
