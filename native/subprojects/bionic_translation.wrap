@@ -1,5 +1,5 @@
 [wrap-git]
 directory = bionic_translation
 url = https://github.com/Jimbambuli/bionic_translation.git
-revision = b3d6890d9dd5b6a93ba038445ea653dc68308aa6
+revision = ae431a02307d5760225aef2cba5c8dc8d1966f90
 depth = 1

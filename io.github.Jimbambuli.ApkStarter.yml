@@ -155,7 +155,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/bionic_translation.git
         branch: fix-r5
-        commit: b3d6890d9dd5b6a93ba038445ea653dc68308aa6
+        commit: ae431a02307d5760225aef2cba5c8dc8d1966f90
 
   # OpenSL ES of the ATL project, fork branch fix-r1 (OutputMix interface, PCM_EX float and play position, no pending seek without SL_IID_SEEK) (SDL2 + libsndfile from the runtime): native app libraries that open
   # libOpenSLES.so (e.g. WhatsApp's libwhatsapp.so needs slCreateEngine).
@@ -207,7 +207,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/art_standalone.git
         branch: fix-r12
-        commit: ac2c66e4473d6f75a1121c202d68c3511dc8fd39
+        commit: 638e240f99d53c839d449680da4b2eca3183e401
       - type: git
         url: https://github.com/Jimbambuli/atl-doctor.git
         branch: r094
@@ -278,7 +278,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
         branch: fix-r22
-        commit: 94bf34e2ceb213fbcba1c0d5f71a42a51be60a0e
+        commit: 2b2c3dd2a5911ce1aaba5b89362415eeb958a1ae
 
   # atl-doctor (public, fixed commit): JVMTI agent and trace counter for Log/Debug, its Python package for the
   # Debug recorder and packer (`atl-doctor pack`), and the stub list of exactly this ATL (for stub hits). The whole
@@ -304,7 +304,7 @@ modules:
         commit: fe864337631872bfc9583b83359524ea9bc4914a
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
-        commit: 94bf34e2ceb213fbcba1c0d5f71a42a51be60a0e
+        commit: 2b2c3dd2a5911ce1aaba5b89362415eeb958a1ae
         dest: atl-src
 
   - name: apk-starter

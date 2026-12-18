@@ -1,6 +1,6 @@
 [wrap-git]
 directory = art_standalone
 url = https://github.com/Jimbambuli/art_standalone.git
-revision = ac2c66e4473d6f75a1121c202d68c3511dc8fd39
+revision = 638e240f99d53c839d449680da4b2eca3183e401
 depth = 1
 patch_directory = art_standalone
