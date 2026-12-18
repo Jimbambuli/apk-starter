@@ -48,8 +48,7 @@ def test_cache_names_match_art():
         cache + "app@lib@art@..@java@dex@android_translation_layer@api-impl.jar@classes.dex"
     assert str(dexopt.cache_file(p, "/home/user/c/launch/org.jw.jwlibrary.mobile.apk")) == \
         cache + "home@user@c@launch@org.jw.jwlibrary.mobile.apk@classes.dex"
-    assert dexopt.app_context(p) == ("PCL[/app/lib/art/../java/dex/android_translation_layer/ghax.jar];"
-                                     "PCL[/app/lib/art/../java/dex/android_translation_layer/api-impl.jar]")
+    assert dexopt.app_context(p) == "PCL[];PCL[/app/lib/art/../java/dex/android_translation_layer/api-impl.jar]"
 
 
 def test_android_data_moves_the_cache(art):
