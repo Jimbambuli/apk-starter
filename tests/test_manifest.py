@@ -33,6 +33,14 @@ def test_build_info_matches_manifest():
     assert f"digitalis-bundle-{bi['digitalis_bundle']}.tar.gz" in MANIFEST.read_text()
 
 
+def test_bundle_script_pins_match_build_info():
+    """build-bundle.sh builds the bundle the manifest names (binary_translation commit) from the digitalis commit shown."""
+    bi = dict(l.split("=", 1) for l in (ROOT / "data/build-info").read_text().split())
+    script = (ROOT / "build-aux/digitalis/build-bundle.sh").read_text()
+    assert f'"frameworks/libs/binary_translation {bi["digitalis_bundle"]}"' in script
+    assert f'"digitalis {bi["digitalis_commit"]}"' in script
+
+
 def test_finish_args_exact():
     assert finish_args() == {"--socket=wayland", "--socket=fallback-x11", "--device=dri",
                              # game controllers (evdev, force feedback)
