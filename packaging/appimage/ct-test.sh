@@ -2,7 +2,7 @@
 # ct-test.sh (as root in a FRESH container of the distribution under test; files in /build/t): the AppImage
 # (/build/t/*.AppImage) on that system. Installs only what a desktop has anyway (KWin for the headless session, Mesa,
 # fonts, FUSE, PulseAudio with ALSA's pulse plugin, PipeWire's client library) and nothing of ATL/GTK/WebKit, then
-# as user «nutzer»: which bundled library finds no host library (ldd on the extracted AppImage), --version, --install
+# as user «nutzer»: which library a bundled program would take from outside the AppImage, --version, --install
 # of every /build/t/*.apk, and test-apps.py (each app in a headless KWin session, then a menu entry beside the
 # starter's window). Sound: an own PulseAudio with a null sink; per app a WAV and its level (pegel.py).
 # Needs /build/t/atl_doctor.tar (atl-doctor's Python package, for the headless session). APPS: PKG[:SECONDS][@URI] list.
@@ -42,19 +42,13 @@ tar -xf $T/atl_doctor.tar -C $W
 cp $T/*.apk $T/pegel.py $W/
 chown -R nutzer: $H
 U="runuser -u nutzer -- env HOME=$H XDG_DATA_HOME=$W/xdg/data XDG_CACHE_HOME=$W/xdg/cache XDG_RUNTIME_DIR=$W/xdg/run"
-echo "--- bundled libraries without a host library (ldd, extracted AppImage)"
+echo "--- libraries of the bundled programs from outside the AppImage (its loader and library path, extracted AppImage)"
 (cd $W && $U $AI --appimage-extract >/dev/null 2>&1)
-x=$W/squashfs-root; p=$x/usr/lib/apk-starter
-python3 -c 'import os, sys
-for d, _, fs in os.walk(sys.argv[1]):
-    for f in fs:
-        p = os.path.join(d, f)
-        if "/lib/digitalis/" not in p and not os.path.islink(p) and not p.endswith((".oat", ".art", ".vdex", ".odex")):
-            with open(p, "rb") as h:
-                if h.read(4) == b"\x7fELF": print(p)' $x > $W/elf.list
-LD_LIBRARY_PATH=$p/lib:$p/lib/art:$x/usr/lib:$p/lib/java/dex/android_translation_layer/natives \
-  xargs -a $W/elf.list -n 50 ldd 2>/dev/null | sed -n 's/^\s*\(\S*\) => not found.*/\1/p' | sort | uniq -c
-echo "(ok if only libraries ART/bionic load from their own directories)"
+x=$W/AppDir; ld=$(ls $x/lib/ld-linux-*.so* | head -1); lp=$(sed "s|^+|$x/lib|" $x/lib/lib.path | tr '\n' ':')
+for b in $x/shared/bin/*; do
+  out=$($ld --library-path "$lp" --list "$b" 2>&1)
+  echo "$(basename $b): not found $(echo "$out" | grep -c 'not found'), outside: $(echo "$out" | grep '=>' | grep -v -e "$x" -e vdso | sed 's/^\s*//' | tr '\n' ' ')"
+done
 echo "--- AppImage --version (FUSE)"
 $U $AI --version; echo "rc=$?"
 if ! $U $AI --version >/dev/null 2>&1; then echo "FUSE start failed: from here APPIMAGE_EXTRACT_AND_RUN=1"
