@@ -112,7 +112,7 @@ install -m 644 "$here/apprun.py" "$appdir/apprun.py"
 rm -f "$appdir"/bin/*.py                 # the standard library's scripts, deployed as programs by ADD_DIR
 # The system's CA certificates for GnuTLS (GIO, WebKit), as AnyLinux AppImages get them: from p11-kit's trust module,
 # which reads ~/.config/anylinux-ca (p11-kit expands it with XDG_CONFIG_HOME); apprun.py links the system's bundle
-# there. Debian's GnuTLS reads its fixed /etc/ssl/certs/ca-certificates.crt instead (missing on Fedora/RHEL/SUSE):
+# into its anchors/ (the trusted certificates of such a folder). Debian's GnuTLS reads its fixed /etc/ssl/certs/ca-certificates.crt instead (missing on Fedora/RHEL/SUSE):
 # both compiled-in paths are rewritten, the trust module's to that directory, GnuTLS's to the PKCS#11 URL of the
 # trusted modules (what Fedora's and Arch's GnuTLS use).
 patch_path() {  # FILE OLD NEW: OLD (with its NUL) once in FILE, NEW padded with NULs to the same length

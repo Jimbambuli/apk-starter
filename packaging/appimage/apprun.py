@@ -77,10 +77,10 @@ def ca_file(env) -> str | None:
 
 
 def trust_anchors(env, ca: str) -> None:
-    """GnuTLS (GIO, WebKit) trusts what p11-kit's trust module finds in ~/.config/anylinux-ca (build.sh): the
-    system's bundle linked there, at the place where AnyLinux AppImages keep it (quick-sharun's check-ca-certs hook)."""
-    d = os.path.join(env.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "anylinux-ca")
-    link = os.path.join(d, "trust-anchors.pem")
+    """GnuTLS (GIO, WebKit) trusts what p11-kit's trust module finds in ~/.config/anylinux-ca (build.sh), AnyLinux's
+    folder for it: the system's bundle linked into its anchors/, the files p11-kit takes as trusted there."""
+    d = os.path.join(env.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "anylinux-ca/anchors")
+    link = os.path.join(d, "system-ca-bundle.pem")
     try:
         if os.readlink(link) == ca:
             return
