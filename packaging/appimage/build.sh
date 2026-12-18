@@ -7,7 +7,7 @@
 #      gtk4-linux-dmabuf-version.patch (Debian's crashes with KWin 6.8) and installed over Debian's;
 #   2. quick-sharun (Anylinux-AppImages, pinned below): the starter, ATL and ART with every library they need, sharun as
 #      the loader of each program, uruntime as the AppImage runtime (DwarFS) -> OUTDIR/APK_Starter-VERSION-ARCH.AppImage;
-#   3. sharun itself built again from the same release as a static PIE (see below).
+#   3. on x86_64 sharun itself built again from the same release as a static PIE (see below).
 # Network: apt, the Digitalis bundle (sha256 from the manifest), the GTK release and quick-sharun with what it downloads
 # (all sha256-pinned). WORK (default /build/aiwork) keeps the native build between runs (build.py rebuilds a component
 # only when its commit changed).
@@ -21,9 +21,7 @@ qs_commit=e32263b9be87f3d888f7d25ebe43f0563f9f1bad
 qs_sha=8018db1f62c661c54be2aedef58af0573190ad6c96595ab1d48a57b49537fc87
 # sharun of that quick-sharun (its SHARUN_LINK), the commit of the release, and the Rust installer for building it
 sharun_ver=3.12.1; sharun_commit=34632fbc1e7b8a6bcd3f32da1eb642a7fdac68ed
-rustup_ver=1.28.2
-case $arch in x86_64) rustup_sha=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c;;
-  aarch64) rustup_sha=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c;; esac
+rustup_ver=1.28.2; rustup_sha=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c   # x86_64
 mkdir -p "$work" "$out"
 t0=$(date +%s); stamp() { echo "== $(($(date +%s) - t0)) s: $*"; }
 
@@ -117,26 +115,30 @@ rm -f "$appdir"/bin/*.py                 # the standard library's scripts, deplo
 # address; the kernel puts the break (malloc's heap) after it, since Linux 6.9 anywhere in the first GiB, and it stays
 # there for the program sharun starts. ART wants that range for its heap (2 x 512 MiB from 300 MiB, below 4 GiB)
 # and aborts ("heap.cc: Check failed: main_mem_map_1.IsValid() ... Cannot allocate memory"). A PIE is loaded high, and
-# the break with it.
-stamp "sharun $sharun_ver as static PIE"
-[ "$("$appdir/sharun" --version)" = "Anylinux-sharun $sharun_ver" ] || { echo "build.sh: quick-sharun's sharun is not $sharun_ver" >&2; exit 1; }
-export RUSTUP_HOME="$work/rust" CARGO_HOME="$work/rust"
-if [ ! -x "$work/rust/bin/cargo" ]; then
-  curl -fsSL -o "$work/rustup-init" "https://static.rust-lang.org/rustup/archive/$rustup_ver/$arch-unknown-linux-gnu/rustup-init"
-  echo "$rustup_sha  $work/rustup-init" | sha256sum -c --quiet; chmod +x "$work/rustup-init"
-  "$work/rustup-init" -y -q --profile minimal --default-toolchain none --no-modify-path >/dev/null
+# the break with it. Only on x86_64: Rust builds aarch64-unknown-linux-musl programs as static PIE only by hand (the
+# result crashed at its start); on aarch64 ART finds its heap by scanning the low 4 GiB (no MAP_32BIT window), and
+# the released sharun stays.
+if [ "$arch" = x86_64 ]; then
+  stamp "sharun $sharun_ver as static PIE"
+  [ "$("$appdir/sharun" --version)" = "Anylinux-sharun $sharun_ver" ] || { echo "build.sh: quick-sharun's sharun is not $sharun_ver" >&2; exit 1; }
+  export RUSTUP_HOME="$work/rust" CARGO_HOME="$work/rust"
+  if [ ! -x "$work/rust/bin/cargo" ]; then
+    curl -fsSL -o "$work/rustup-init" "https://static.rust-lang.org/rustup/archive/$rustup_ver/$arch-unknown-linux-gnu/rustup-init"
+    echo "$rustup_sha  $work/rustup-init" | sha256sum -c --quiet; chmod +x "$work/rustup-init"
+    "$work/rustup-init" -y -q --profile minimal --default-toolchain none --no-modify-path >/dev/null
+  fi
+  rm -rf "$work/sharun-src"
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "$sharun_ver" https://github.com/pkgforge-dev/Anylinux-sharun.git "$work/sharun-src"
+  [ "$(git -C "$work/sharun-src" rev-parse HEAD)" = "$sharun_commit" ] || { echo "build.sh: sharun $sharun_ver is not $sharun_commit" >&2; exit 1; }
+  toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$work/sharun-src/rust-toolchain.toml")
+  "$work/rust/bin/rustup" toolchain install --no-self-update "$toolchain" --profile minimal -c rust-src -t "$arch-unknown-linux-musl" >/dev/null
+  (cd "$work/sharun-src" && RUSTFLAGS="-C target-feature=+crt-static" nice "$work/rust/bin/cargo" build -q --locked --release \
+    --target "$arch-unknown-linux-musl") > "$out/sharun-build.log" 2>&1 || { tail -20 "$out/sharun-build.log"; exit 1; }
+  spie=$work/sharun-src/target/$arch-unknown-linux-musl/release/sharun
+  file "$spie" | grep -q 'static-pie linked' || { echo "build.sh: $spie is no static PIE" >&2; exit 1; }
+  cat "$spie" > "$appdir/sharun"            # the same inode: the hard links of every program get it too
+  cat "$spie" > "$appdir/AppRun"
 fi
-rm -rf "$work/sharun-src"
-git -c advice.detachedHead=false clone -q --depth 1 --branch "$sharun_ver" https://github.com/pkgforge-dev/Anylinux-sharun.git "$work/sharun-src"
-[ "$(git -C "$work/sharun-src" rev-parse HEAD)" = "$sharun_commit" ] || { echo "build.sh: sharun $sharun_ver is not $sharun_commit" >&2; exit 1; }
-toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$work/sharun-src/rust-toolchain.toml")
-"$work/rust/bin/rustup" toolchain install --no-self-update "$toolchain" --profile minimal -c rust-src -t "$arch-unknown-linux-musl" >/dev/null
-(cd "$work/sharun-src" && RUSTFLAGS="-C target-feature=+crt-static" nice "$work/rust/bin/cargo" build -q --locked --release \
-  --target "$arch-unknown-linux-musl") > "$out/sharun-build.log" 2>&1 || { tail -20 "$out/sharun-build.log"; exit 1; }
-spie=$work/sharun-src/target/$arch-unknown-linux-musl/release/sharun
-file "$spie" | grep -q 'static-pie linked' || { echo "build.sh: $spie is no static PIE" >&2; exit 1; }
-cat "$spie" > "$appdir/sharun"            # the same inode: the hard links of every program get it too
-cat "$spie" > "$appdir/AppRun"
 "$qs" --make-appimage >> "$out/quick-sharun.log" 2>&1 || { tail -40 "$out/quick-sharun.log"; exit 1; }
 img="$out/$OUTNAME"
 (cd "$out" && sha256sum "${img##*/}" > "${img##*/}.sha256")
