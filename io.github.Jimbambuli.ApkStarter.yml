@@ -111,6 +111,28 @@ modules:
       - /lib/pkgconfig
       - /share/doc
 
+  # libGLESv1_CM.so.1, an NDK library every Android device has (apps list it in DT_NEEDED, Digitalis' proxy for
+  # arm64 apps needs it on the host). The runtime's libglvnd is built without GLES 1; Mesa there has GLES 1.
+  # Same libglvnd version as the runtime; only libGLESv1_CM stays, it uses the runtime's libGLdispatch.
+  - name: libglvnd-gles1
+    buildsystem: meson
+    config-opts:
+      - -Dgles1=true
+      - -Dgles2=false
+      - -Degl=false
+      - -Dglx=disabled
+      - -Dx11=disabled
+      - -Dheaders=false
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/glvnd/libglvnd.git
+        tag: v1.7.0
+        commit: faa23f21fc677af5792825dc30cb1ccef4bf33a6
+    post-install:
+      - rm -f ${FLATPAK_DEST}/lib/libGLdispatch.so* ${FLATPAK_DEST}/lib/libOpenGL.so* ${FLATPAK_DEST}/lib/libGLESv1_CM.so
+      - rm -f ${FLATPAK_DEST}/lib/pkgconfig/glesv1_cm.pc ${FLATPAK_DEST}/lib/pkgconfig/opengl.pc ${FLATPAK_DEST}/lib/pkgconfig/libglvnd.pc
+      - rm -rf ${FLATPAK_DEST}/include/glvnd
+
   - name: wolfssl
     # The server of stream.srg-ssr.ch (SRF 3 in RadioDroid) sends the root "Go Daddy Root CA - G2", whose serial is 0.
     # wolfSSL accepts serial 0 only when a root is loaded as trust anchor and fails the handshake with -140 otherwise;
