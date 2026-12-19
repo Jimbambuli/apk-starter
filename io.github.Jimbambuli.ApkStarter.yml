@@ -124,10 +124,9 @@ modules:
       - -Dx11=disabled
       - -Dheaders=false
     sources:
-      - type: git
-        url: https://gitlab.freedesktop.org/glvnd/libglvnd.git
-        tag: v1.7.0
-        commit: faa23f21fc677af5792825dc30cb1ccef4bf33a6
+      - type: archive
+        url: https://gitlab.freedesktop.org/glvnd/libglvnd/-/archive/v1.7.0/libglvnd-v1.7.0.tar.gz
+        sha256: 2b6e15b06aafb4c0b6e2348124808cbd9b291c647299eaaba2e3202f51ff2f3d
     post-install:
       - rm -f ${FLATPAK_DEST}/lib/libGLdispatch.so* ${FLATPAK_DEST}/lib/libOpenGL.so* ${FLATPAK_DEST}/lib/libGLESv1_CM.so
       - rm -f ${FLATPAK_DEST}/lib/pkgconfig/glesv1_cm.pc ${FLATPAK_DEST}/lib/pkgconfig/opengl.pc ${FLATPAK_DEST}/lib/pkgconfig/libglvnd.pc
@@ -177,7 +176,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/bionic_translation.git
         branch: fix-r5
-        commit: ae431a02307d5760225aef2cba5c8dc8d1966f90
+        commit: a5bc172e519b68bef4ea8b4b21d3796fd98207ed
 
   # OpenSL ES of the ATL project, fork branch fix-r1 (OutputMix interface, PCM_EX float and play position, no pending seek without SL_IID_SEEK) (SDL2 + libsndfile from the runtime): native app libraries that open
   # libOpenSLES.so (e.g. WhatsApp's libwhatsapp.so needs slCreateEngine).
@@ -232,8 +231,8 @@ modules:
         commit: 638e240f99d53c839d449680da4b2eca3183e401
       - type: git
         url: https://github.com/Jimbambuli/atl-doctor.git
-        branch: r094
-        commit: fe864337631872bfc9583b83359524ea9bc4914a
+        branch: main
+        commit: f64602fbf3b329d563c2966949cdb4703fc5dc93
         dest: atl-doctor
 
   # ATL's jni_upcall_gen resolves asm/asm-tree/java-getopt via xmvn5-resolve or
@@ -264,7 +263,7 @@ modules:
 
   # Digitalis (github.com/DigitalisX64/digitalis, Apache-2.0): the Berberis binary translator as ATL's native
   # bridge, so apps whose native code is only for arm64-v8a run on x86_64. Changes: branch atl-digitalis-3 of
-  # Jimbambuli/digitalis and branch atl-digitalis-threads2 of Jimbambuli/platform_frameworks_libs_binary_translation.
+  # Jimbambuli/digitalis and branch atl-digitalis-4 of Jimbambuli/platform_frameworks_libs_binary_translation.
   # The bundle is built from source in a Digitalis AOSP tree with build-aux/digitalis/build-bundle.sh (pinned
   # commits; revisions of all projects in BUILD-INFO; LICENSE, NOTICE, NOTICES/) and published as a release asset
   # of Jimbambuli/digitalis.
@@ -283,8 +282,8 @@ modules:
       - cp -r NOTICES /app/share/licenses/digitalis/
     sources:
       - type: archive
-        url: https://github.com/Jimbambuli/digitalis/releases/download/atl-bundle-eaa900f/digitalis-bundle-eaa900f.tar.gz
-        sha256: c5ad1f0eef6f63c8acb3efb2d67a8eca855276318d394db76533c6037803f6c2
+        url: https://github.com/Jimbambuli/digitalis/releases/download/atl-bundle-d6cbcdb/digitalis-bundle-d6cbcdb.tar.gz
+        sha256: 7dbdc00bbc072df817503bb8cb77a1ed4ebb812c3fdc6d4283f8c7383c1652c0
 
   - name: android_translation_layer
     buildsystem: meson
@@ -300,7 +299,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
         branch: fix-r22
-        commit: 2b2c3dd2a5911ce1aaba5b89362415eeb958a1ae
+        commit: df3510537b9243f717cb87229e586c86f245834b
 
   # atl-doctor (public, fixed commit): JVMTI agent and trace counter for Log/Debug, its Python package for the
   # Debug recorder and packer (`atl-doctor pack`), and the stub list of exactly this ATL (for stub hits). The whole
@@ -322,11 +321,11 @@ modules:
     sources:
       - type: git
         url: https://github.com/Jimbambuli/atl-doctor.git
-        branch: r094
-        commit: fe864337631872bfc9583b83359524ea9bc4914a
+        branch: main
+        commit: f64602fbf3b329d563c2966949cdb4703fc5dc93
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
-        commit: 2b2c3dd2a5911ce1aaba5b89362415eeb958a1ae
+        commit: df3510537b9243f717cb87229e586c86f245834b
         dest: atl-src
 
   - name: apk-starter

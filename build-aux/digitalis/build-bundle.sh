@@ -12,8 +12,8 @@ TREE=$(realpath "$1"); OUT=$(realpath "$2")
 
 # project path, commit
 PINNED=(
-	"frameworks/libs/binary_translation eaa900f"
-	"digitalis 81c34d5"
+	"frameworks/libs/binary_translation d6cbcdb"
+	"digitalis c7635d1"
 )
 # project files with the licences of what the bundle contains
 NOTICES=(
@@ -38,6 +38,10 @@ for p in "${PINNED[@]}"; do
 	have=$(git -C "$1" rev-parse --short=7 HEAD)
 	[ "$have" = "$2" ] || { echo "$1 is at $have, the bundle is pinned to $2" >&2; exit 1; }
 done
+# names the proxy trampolines of libEGL and libmediandk lack (e.g. eglCreateNativeClientBufferANDROID)
+NAMES_PATCH=$(dirname "$(realpath "$0")")/native_bridge_support-names.patch
+git -C frameworks/libs/native_bridge_support apply --check --reverse "$NAMES_PATCH" 2>/dev/null ||
+	git -C frameworks/libs/native_bridge_support apply "$NAMES_PATCH"
 
 MODULES="libnative_bridge_vdso.native_bridge native_bridge_guest_app_process.native_bridge native_bridge_guest_linker.native_bridge"
 for m in $GUEST_LIBS; do MODULES="$MODULES $m.native_bridge"; done
@@ -64,7 +68,7 @@ Digitalis: https://github.com/DigitalisX64/digitalis, licensed under the Apache 
 Built from the Android Open Source Project (Berberis binary translator, native_bridge_support, bionic and
 the libraries in system/lib64/arm64) with the changes in https://github.com/Jimbambuli/digitalis (branch
 atl-digitalis-3) and https://github.com/Jimbambuli/platform_frameworks_libs_binary_translation (branch
-atl-digitalis-threads2).
+atl-digitalis-4).
 Exact source revisions: BUILD-INFO. Licences of the projects the files are built from: NOTICES/.
 NOTICE
 mkdir -p "$PKG/NOTICES"
