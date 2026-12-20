@@ -1,6 +1,6 @@
 [wrap-git]
 directory = atl-doctor
 url = https://github.com/Jimbambuli/atl-doctor.git
-revision = f64602fbf3b329d563c2966949cdb4703fc5dc93
+revision = 4a7598ce4ce571ffe7a2599ccacdeaab067e28d0
 depth = 1
 patch_directory = atl-doctor
