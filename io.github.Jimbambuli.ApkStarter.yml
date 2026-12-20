@@ -176,7 +176,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/bionic_translation.git
         branch: fix-r5
-        commit: a5bc172e519b68bef4ea8b4b21d3796fd98207ed
+        commit: 86698f449664f7f489ebd38b7a55c064ac00ca0c
 
   # OpenSL ES of the ATL project, fork branch fix-r1 (OutputMix interface, PCM_EX float and play position, no pending seek without SL_IID_SEEK) (SDL2 + libsndfile from the runtime): native app libraries that open
   # libOpenSLES.so (e.g. WhatsApp's libwhatsapp.so needs slCreateEngine).
@@ -278,6 +278,11 @@ modules:
       # the guest linker's namespaces name the real place of the tree (Berberis points it at this file)
       - sed -i 's|/system|/app/lib/digitalis/system|g' /app/lib/digitalis/system/etc/ld.config.arm64.txt
       - rm -rf /app/lib/digitalis/system/etc/init /app/lib/digitalis/system/etc/binfmt_misc /app/lib/digitalis/system/bin/berberis_program_runner*
+      # NNAPI and the Chromium WebView's plat_support have no Linux counterpart (no NN driver, the WebView is WebKitGTK);
+      # Berberis' proxy aborts when its host library is missing. Without the guest library a dlopen() returns NULL,
+      # as for x86_64 apps and on Android before the library existed (TFLite's NNAPI probe then runs on the CPU).
+      - rm /app/lib/digitalis/system/lib64/arm64/libneuralnetworks.so /app/lib/digitalis/system/lib64/libberberis_proxy_libneuralnetworks.so
+      - rm /app/lib/digitalis/system/lib64/arm64/libwebviewchromium_plat_support.so /app/lib/digitalis/system/lib64/libberberis_proxy_libwebviewchromium_plat_support.so
       - cp LICENSE NOTICE BUILD-INFO README.md /app/share/licenses/digitalis/
       - cp -r NOTICES /app/share/licenses/digitalis/
     sources:
