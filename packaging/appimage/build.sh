@@ -144,6 +144,29 @@ for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /e
 done
 patch_path "$appdir/lib/pkcs11/p11-kit-trust.so" /etc/ssl/certs/ca-certificates.crt "/tmp/$_tmp_share/anylinux-ca"
 
+# Every library an ELF file of the AppImage needs (DT_NEEDED) must be a file of the AppImage: it takes nothing from the
+# host (the libraries of ATL's guest, Digitalis, are not loaded by this loader). A library quick-sharun missed would
+# otherwise show only on a computer without it ("error while loading shared libraries" at the start).
+python3 -I - "$appdir" <<'PY' || { echo "build.sh: libraries missing in the AppImage (see above)" >&2; exit 1; }
+import os, subprocess, sys
+root, names, elfs = sys.argv[1], set(), []
+for d, _, fs in os.walk(root):
+    for f in fs:
+        p = os.path.join(d, f)
+        if os.path.exists(p):               # a link to a missing file is no library
+            names.add(f)
+        if os.path.isfile(p) and "/digitalis/" not in p and open(p, "rb").read(4) == b"\x7fELF":
+            elfs.append(p)
+missing = {}
+for p in elfs:
+    for line in subprocess.run(["readelf", "-d", p], capture_output=True, text=True).stdout.splitlines():
+        if "(NEEDED)" in line and (n := line.split("[")[1].rstrip("]")) not in names:
+            missing.setdefault(n, []).append(os.path.relpath(p, root))
+for n, fs in sorted(missing.items()):
+    print(f"needed but not in the AppImage: {n} ({len(fs)} files, e.g. {fs[0]})", file=sys.stderr)
+sys.exit(1 if missing else 0)
+PY
+
 # sharun again from its release's sources, as a static PIE. The released sharun is a static program at a fixed low
 # address; the kernel puts the break (malloc's heap) after it, since Linux 6.9 anywhere in the first GiB, and it stays
 # there for the program sharun starts. ART wants that range for its heap (2 x 512 MiB from 300 MiB, below 4 GiB)
