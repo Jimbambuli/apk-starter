@@ -303,7 +303,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
         branch: fix-r22
-        commit: 28d3e5486465e018d6e6e8ac7e5d5755753dd71b
+        commit: 2427ad4a3c83c96afd5a6ce98540f947cee5093d
 
   # atl-doctor (public, fixed commit): JVMTI agent and trace counter for Log/Debug, its Python package for the
   # Debug recorder and packer (`atl-doctor pack`), and the stub list of exactly this ATL (for stub hits). The whole
@@ -328,7 +328,7 @@ modules:
         commit: 4a7598ce4ce571ffe7a2599ccacdeaab067e28d0
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
-        commit: 28d3e5486465e018d6e6e8ac7e5d5755753dd71b
+        commit: 2427ad4a3c83c96afd5a6ce98540f947cee5093d
         dest: atl-src
 
   - name: apk-starter
