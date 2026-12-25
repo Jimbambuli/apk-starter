@@ -30,7 +30,7 @@ The same is available on the command line:
 ```
 apk-starter                          # open the window
 apk-starter @@ app.apk @@            # start an app (@@ lets Flatpak pass the file into the sandbox)
-apk-starter --install @@ app.apk @@  # add it to the application menu (asks via the desktop portal)
+apk-starter --install @@ app.apk @@  # add it to the application menu (the Flatpak asks via the desktop portal; the AppImage and native builds write the entry without asking)
 apk-starter --install @@ base.apk @@ @@ split_config.x86_64.apk @@ ...  # a split APK: the base and its parts
 apk-starter --install @@ app.apks @@ # a bundle (.apks/.xapk); parts for ARM only are left out
 apk-starter --setup-aurora           # download Aurora Store from F-Droid, check its signature, install it
