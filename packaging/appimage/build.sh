@@ -32,6 +32,8 @@ apt-get install -y -qq --no-install-recommends xz-utils ca-certificates >/dev/nu
 rm -rf "$work/src"; mkdir -p "$work/src"
 tar -xf "$tar" -C "$work/src"
 src=$(echo "$work"/src/apk-starter-*); version=${src##*/apk-starter-}
+# a fixed folder name: the kept native build remembers its source path, a new version must not change it
+mv "$src" "$work/src/apk-starter"; src=$work/src/apk-starter
 here=$src/packaging/appimage
 # what the AppImage brings besides the libraries the programs link: Mesa (GL, EGL, GBM, Vulkan), the sound modules,
 # GTK's icons, GIO's TLS module, GdkPixbuf's loaders
