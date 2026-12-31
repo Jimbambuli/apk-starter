@@ -102,7 +102,8 @@ _tmp_bin=$(name 3); _tmp_lib=$(name 3); _tmp_share=$(name 5)   # as long as usr/
 export _tmp_bin _tmp_lib _tmp_share PATH_MAPPING="/tmp/$_tmp_bin:\${SHARUN_DIR}/bin
 /tmp/$_tmp_lib:\${SHARUN_DIR}/lib
 /tmp/$_tmp_share:\${SHARUN_DIR}/share"
-export APPDIR="$appdir" OUTPATH="$out" OUTNAME="APK_Starter-$version-$arch.AppImage" TMPDIR="$work/tmp" \
+# VERSION: appimagetool writes it to the desktop entry (X-AppImage-Version), where AppImage managers read it
+export VERSION="$version" APPDIR="$appdir" OUTPATH="$out" OUTNAME="APK_Starter-$version-$arch.AppImage" TMPDIR="$work/tmp" \
   DESKTOP="$work/$APP_ID.desktop" ICON="$prefix/share/icons/hicolor/scalable/apps/$APP_ID.svg" MAIN_BIN=apk-starter \
   DEPLOY_GTK=1 DEPLOY_GDK=1 DEPLOY_OPENGL=1 DEPLOY_VULKAN=1 DEPLOY_PIPEWIRE=1 DEPLOY_PULSE=1 DEPLOY_LOCALE=1 \
   DEPLOY_P11KIT=1 CROSS_LIBC_DLOPEN=0 \
