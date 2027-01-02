@@ -109,6 +109,7 @@ class Dialog(Gtk.Window):
             box.append(extra)
         self.successor = ahl_link() if successor else None
         if self.successor is not None:
+            box.append(label(_("The app probably runs with AHL:"), wrap=True, max_width_chars=56))
             box.append(self.successor)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=12)
         for rid, text in buttons:
