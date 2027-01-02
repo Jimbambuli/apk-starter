@@ -174,7 +174,7 @@ def test_search_sort_keys_narrow_layout_and_remembered_state(tmp_path):
                                                   "personal data – do not pass it on", True],
         "debug_back": [False, True, None],
         "crash_dialog": ["Charlie ended unexpectedly.",
-                         "Exit code 10: crash"],
+                         "Exit code 10: crash", "https://jimbambuli.github.io/ahl/"],
         "search": [["Charlie"], "org.c.charlie"], "kept_after_search": "org.c.charlie",
         "by_size": ["Bravo", "Alpha", "Charlie"], "by_started": ["Bravo", "Charlie", "Alpha"],
         "ctrl_f_in_search": True, "enter_to_list": True, "delete_key": "Uninstall Charlie?",

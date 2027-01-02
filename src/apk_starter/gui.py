@@ -64,6 +64,18 @@ def label(text: str = "", *classes: str, **kw) -> Gtk.Label:
     return lb
 
 
+AHL_URL = "https://jimbambuli.github.io/ahl/"
+
+
+def ahl_note() -> Gtk.Widget:
+    """Under a crash: the app may run with the successor."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.append(label(_("The app may run with AHL, the successor of APK Starter: it uses Android's own framework, but "
+                       "needs more memory."), "caption", wrap=True, max_width_chars=56))
+    box.append(Gtk.LinkButton(uri=AHL_URL, label="AHL", halign=Gtk.Align.START))
+    return box
+
+
 def app_image(row: AppRow | None, size: int) -> Gtk.Image:
     image = Gtk.Image(pixel_size=size, icon_name=APP_ID)
     if row is not None and row.icon is not None:
@@ -75,11 +87,12 @@ def app_image(row: AppRow | None, size: int) -> Gtk.Image:
 
 
 class Dialog(Gtk.Window):
-    """Question or message on top of the window: heading, text, optional extra widget, buttons (id, label)."""
+    """Question or message on top of the window: heading, text, optional extra widget, buttons (id, label);
+    `successor`: with the note on AHL."""
 
     def __init__(self, parent: Gtk.Window, heading: str, body: str, buttons: list[tuple[str, str]],
                  then: Callable[[str], None] | None = None, extra: Gtk.Widget | None = None,
-                 destructive: str | None = None):
+                 destructive: str | None = None, successor: bool = False):
         super().__init__(transient_for=parent, modal=True, resizable=False, title="APK Starter",
                          default_width=420)
         self.heading, self.body, self.extra, self.then = heading, body, extra, then
@@ -90,6 +103,9 @@ class Dialog(Gtk.Window):
             box.append(label(body, wrap=True, max_width_chars=56, selectable=True))
         if extra is not None:
             box.append(extra)
+        self.successor = ahl_note() if successor else None
+        if self.successor is not None:
+            box.append(self.successor)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=12)
         for rid, text in buttons:
             b = Gtk.Button(label=text)
@@ -561,6 +577,10 @@ class Window(Gtk.ApplicationWindow):
         box.append(label(_("Run Android apps on the Linux desktop"), xalign=0.5, halign=Gtk.Align.CENTER,
                          wrap=True, max_width_chars=40))
         box.append(Gtk.LinkButton(uri=website, label="GitHub", halign=Gtk.Align.CENTER))
+        successor = Gtk.LinkButton(uri=AHL_URL, halign=Gtk.Align.CENTER)
+        successor.set_child(label(_("Successor: AHL, with Android's own framework"), xalign=0.5, wrap=True,
+                                  justify=Gtk.Justification.CENTER))
+        box.append(successor)
         box.append(label(_("GPL-3.0-or-later. This program comes with absolutely no warranty."), "dim-label",
                          "caption", xalign=0.5, halign=Gtk.Align.CENTER, wrap=True, max_width_chars=48))
         box.append(Gtk.Separator(margin_top=8, margin_bottom=4))
@@ -1016,7 +1036,7 @@ class Window(Gtk.ApplicationWindow):
         Dialog(self, _("{app} ended unexpectedly.").format(app=label_), "",
                [("close", _("Close")), ("logs", _("Open log folder"))],
                lambda resp: self.open_logs(recording) if resp == "logs" else None,
-               extra=label(meaning, "dim-label", "caption", wrap=True, max_width_chars=56)).present()
+               extra=label(meaning, "dim-label", "caption", wrap=True, max_width_chars=56), successor=True).present()
 
     def open_logs(self, select: Path | None = None) -> None:
         """The log folder; with `select` the file manager shows that recording marked."""

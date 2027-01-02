@@ -837,7 +837,8 @@ def _tell_crash(env: Mapping[str, str], label: str, rc: int, gpu_lost: bool = Fa
     if meaning is None or env.get("APK_STARTER_FROM_WINDOW"):
         return
     from . import install_request
-    install_request._dialog(env, _("{app} ended unexpectedly.").format(app=label), meaning, [("close", _("Close"))])
+    install_request._dialog(env, _("{app} ended unexpectedly.").format(app=label), meaning, [("close", _("Close"))],
+                            successor=True)
 
 
 def _compile_later(paths: Paths, env: Mapping[str, str], locations: list[str],

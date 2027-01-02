@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: apk-starter\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-23 08:20+0000\n"
+"POT-Creation-Date: 2027-01-02 07:02+0000\n"
 "PO-Revision-Date: 2026-11-01 13:45+0100\n"
 "Last-Translator: Jimbambuli (machine-assisted)\n"
 "Language-Team: none\n"
@@ -23,7 +23,7 @@ msgstr "APK Starter"
 
 #: data/io.github.Jimbambuli.ApkStarter.desktop.in:3
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:5
-#: src/apk_starter/gui.py:556
+#: src/apk_starter/gui.py:577
 msgid "Run Android apps on the Linux desktop"
 msgstr "Spouštění aplikací pro Android na linuxové ploše"
 
@@ -32,84 +32,46 @@ msgid "Android;APK;App;"
 msgstr "Android;APK;App;Aplikace;"
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:12
-msgid ""
-"APK Starter runs a single Android app from its APK file on the Linux "
-"desktop. It is built on Android Translation Layer (ATL) and translates the "
-"app's calls to GTK, Wayland and the usual Linux libraries instead of running "
-"a full Android system."
-msgstr ""
-"APK Starter spouští jednotlivou aplikaci pro Android z jejího souboru APK na "
-"linuxové ploše. Je postaven na Android Translation Layer (ATL) a překládá "
-"volání aplikace na GTK, Wayland a běžné linuxové knihovny, místo aby "
-"provozoval celý systém Android."
+msgid "APK Starter runs a single Android app from its APK file on the Linux desktop. It is built on Android Translation Layer (ATL) and translates the app's calls to GTK, Wayland and the usual Linux libraries instead of running a full Android system."
+msgstr "APK Starter spouští jednotlivou aplikaci pro Android z jejího souboru APK na linuxové ploše. Je postaven na Android Translation Layer (ATL) a překládá volání aplikace na GTK, Wayland a běžné linuxové knihovny, místo aby provozoval celý systém Android."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:18
-msgid ""
-"Bring your own APK: open it, double-click it, or add it to the application "
-"menu."
-msgstr ""
-"Použijte vlastní APK: otevřete jej, poklepejte na něj nebo jej přidejte do "
-"nabídky aplikací."
+msgid "Bring your own APK: open it, double-click it, or add it to the application menu."
+msgstr "Použijte vlastní APK: otevřete jej, poklepejte na něj nebo jej přidejte do nabídky aplikací."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:19
-msgid ""
-"A small window lists your apps with icon, version and data size; start, "
-"uninstall or delete their data from there."
-msgstr ""
-"Malé okno zobrazuje vaše aplikace s ikonou, verzí a velikostí dat; odtud je "
-"můžete spustit, odinstalovat nebo smazat jejich data."
+msgid "A small window lists your apps with icon, version and data size; start, uninstall or delete their data from there."
+msgstr "Malé okno zobrazuje vaše aplikace s ikonou, verzí a velikostí dat; odtud je můžete spustit, odinstalovat nebo smazat jejich data."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:21
 msgid "Each app keeps its own data folder."
 msgstr "Každá aplikace má vlastní složku s daty."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:22
-msgid ""
-"Apps can read and write your Downloads folder and read, but not change, your "
-"Pictures, Music and Videos folders, for example for their own gallery or "
-"music player."
-msgstr ""
-"Aplikace mohou číst a zapisovat vaši složku Stažené a číst, ale ne měnit, "
-"vaše složky Obrázky, Hudba a Videa, například pro vlastní galerii nebo "
-"hudební přehrávač."
+msgid "Apps can read and write your Downloads folder and read, but not change, your Pictures, Music and Videos folders, for example for their own gallery or music player."
+msgstr "Aplikace mohou číst a zapisovat vaši složku Stažené a číst, ale ne měnit, vaše složky Obrázky, Hudba a Videa, například pro vlastní galerii nebo hudební přehrávač."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:24
-msgid ""
-"Debug records an app to find out why it does not work; the archive is "
-"cleaned of personal data."
-msgstr ""
-"Debug nahrává aplikaci, aby se zjistilo, proč nefunguje; archiv je očištěn "
-"od osobních údajů."
+msgid "Debug records an app to find out why it does not work; the archive is cleaned of personal data."
+msgstr "Debug nahrává aplikaci, aby se zjistilo, proč nefunguje; archiv je očištěn od osobních údajů."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:26
-msgid ""
-"No apps are included and no Google services are provided. Apps that need "
-"Google Play services, Jetpack Compose, ARM-only native code, the camera, "
-"Bluetooth or telephony may not work."
-msgstr ""
-"Nejsou přiloženy žádné aplikace ani služby Google. Aplikace, které potřebují "
-"služby Google Play, Jetpack Compose, nativní kód pouze pro ARM, fotoaparát, "
-"Bluetooth nebo telefonii, nemusí fungovat."
+msgid "No apps are included and no Google services are provided. Apps that need Google Play services, Jetpack Compose, ARM-only native code, the camera, Bluetooth or telephony may not work."
+msgstr "Nejsou přiloženy žádné aplikace ani služby Google. Aplikace, které potřebují služby Google Play, Jetpack Compose, nativní kód pouze pro ARM, fotoaparát, Bluetooth nebo telefonii, nemusí fungovat."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:30
 msgid "Android is a trademark of Google LLC."
 msgstr "Android je ochranná známka společnosti Google LLC."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:31
-msgid ""
-"The Android robot in the icon is reproduced or modified from work created "
-"and shared by Google and used according to terms described in the Creative "
-"Commons 3.0 Attribution License."
-msgstr ""
-"Robot Android v ikoně je převzat nebo upraven z díla, které vytvořila a "
-"sdílí společnost Google, a je používán v souladu s podmínkami licence "
-"Creative Commons Uveďte původ 3.0."
+msgid "The Android robot in the icon is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License."
+msgstr "Robot Android v ikoně je převzat nebo upraven z díla, které vytvořila a sdílí společnost Google, a je používán v souladu s podmínkami licence Creative Commons Uveďte původ 3.0."
 
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:42
 msgid "The app list with three free apps from F-Droid"
 msgstr "Seznam aplikací se třemi svobodnými aplikacemi z F-Droid"
 
-#: src/apk_starter/apkinfo.py:44 src/apk_starter/splits.py:84
+#: src/apk_starter/apkinfo.py:44 src/apk_starter/splits.py:92
 #, python-brace-format
 msgid "{file} is too large ({size} bytes)"
 msgstr "{file} je příliš velký ({size} B)"
@@ -120,19 +82,19 @@ msgid "split APK bundles (.apks/.xapk) are not supported yet: {file}"
 msgstr "dělené balíčky APK (.apks/.xapk) zatím nejsou podporovány: {file}"
 
 #: src/apk_starter/apkinfo.py:98 src/apk_starter/apkinfo.py:127
-#: src/apk_starter/splits.py:82 src/apk_starter/splits.py:89
+#: src/apk_starter/splits.py:90 src/apk_starter/splits.py:97
 #, python-brace-format
 msgid "not an APK (no AndroidManifest.xml): {file}"
 msgstr "nejde o APK (chybí AndroidManifest.xml): {file}"
 
-#: src/apk_starter/apkinfo.py:102 src/apk_starter/splits.py:96
+#: src/apk_starter/apkinfo.py:102 src/apk_starter/splits.py:104
 #, python-brace-format
 msgid "invalid package name in manifest: {package}"
 msgstr "neplatný název balíčku v manifestu: {package}"
 
 #: src/apk_starter/apkinfo.py:129 src/apk_starter/apkinfo.py:131
-#: src/apk_starter/splits.py:69 src/apk_starter/splits.py:71
-#: src/apk_starter/splits.py:91 src/apk_starter/splits.py:93
+#: src/apk_starter/splits.py:71 src/apk_starter/splits.py:73
+#: src/apk_starter/splits.py:99 src/apk_starter/splits.py:101
 #, python-brace-format
 msgid "cannot read {file}: {reason}"
 msgstr "nelze přečíst {file}: {reason}"
@@ -179,19 +141,15 @@ msgstr "Aurora Store nelze stáhnout z F-Droid: {reason}"
 
 #: src/apk_starter/aurora.py:76
 #, python-brace-format
-msgid ""
-"the downloaded Aurora Store is not signed by Aurora OSS (certificate "
-"{found}); it was not installed"
-msgstr ""
-"stažený Aurora Store není podepsán Aurora OSS (certifikát {found}); nebyl "
-"nainstalován"
+msgid "the downloaded Aurora Store is not signed by Aurora OSS (certificate {found}); it was not installed"
+msgstr "stažený Aurora Store není podepsán Aurora OSS (certifikát {found}); nebyl nainstalován"
 
 #: src/apk_starter/aurora.py:80
 #, python-brace-format
 msgid "the downloaded file is not Aurora Store {code}"
 msgstr "stažený soubor není Aurora Store {code}"
 
-#: src/apk_starter/aurora.py:87 src/apk_starter/gui.py:1097
+#: src/apk_starter/aurora.py:87 src/apk_starter/gui.py:1122
 msgid "Downloading Aurora Store from F-Droid…"
 msgstr "Stahování Aurora Store z F-Droid…"
 
@@ -200,249 +158,197 @@ msgstr "Stahování Aurora Store z F-Droid…"
 msgid "Updates: {count}"
 msgstr "Aktualizace: {count}"
 
-#: src/apk_starter/axml.py:71 src/apk_starter/axml.py:77
+#: src/apk_starter/axml.py:78 src/apk_starter/axml.py:84
 msgid "corrupt AndroidManifest.xml"
 msgstr "poškozený soubor AndroidManifest.xml"
 
-#: src/apk_starter/cli.py:54
+#: src/apk_starter/cli.py:60
 #, python-brace-format
 msgid "--{option}= needs a folder name"
 msgstr "--{option}= vyžaduje název složky"
 
-#: src/apk_starter/cli.py:77
+#: src/apk_starter/cli.py:83
 #, python-brace-format
-msgid ""
-"cannot read {file}: no such file (inside the Flatpak sandbox only paths "
-"passed with --file-forwarding are visible: {command})"
-msgstr ""
-"nelze přečíst {file}: soubor neexistuje (v izolovaném prostředí Flatpak jsou "
-"vidět jen cesty předané pomocí --file-forwarding: {command})"
+msgid "cannot read {file}: no such file (inside the Flatpak sandbox only paths passed with --file-forwarding are visible: {command})"
+msgstr "nelze přečíst {file}: soubor neexistuje (v izolovaném prostředí Flatpak jsou vidět jen cesty předané pomocí --file-forwarding: {command})"
 
-#: src/apk_starter/cli.py:80 src/apk_starter/cli.py:380
-#: src/apk_starter/install_request.py:187
+#: src/apk_starter/cli.py:86 src/apk_starter/cli.py:440
+#: src/apk_starter/install_request.py:189
 #, python-brace-format
 msgid "not installed: {package}"
 msgstr "není nainstalováno: {package}"
 
-#: src/apk_starter/cli.py:91
-msgid ""
-"This APK Starter is not a Flatpak: apps run without a sandbox, with all the "
-"rights of your user account (your files, the network, the devices). Install "
-"only apps you trust."
-msgstr ""
-"Tento APK Starter není Flatpak: aplikace běží bez izolovaného prostředí, se "
-"všemi právy vašeho uživatelského účtu (vaše soubory, síť, zařízení). "
-"Instalujte jen aplikace, kterým důvěřujete."
+#: src/apk_starter/cli.py:97
+msgid "This APK Starter is not a Flatpak: apps run without a sandbox, with all the rights of your user account (your files, the network, the devices). Install only apps you trust."
+msgstr "Tento APK Starter není Flatpak: aplikace běží bez izolovaného prostředí, se všemi právy vašeho uživatelského účtu (vaše soubory, síť, zařízení). Instalujte jen aplikace, kterým důvěřujete."
 
-#: src/apk_starter/cli.py:145
+#: src/apk_starter/cli.py:174
 msgid "Different signature – not installed"
 msgstr "Jiný podpis – nenainstalováno"
 
-#: src/apk_starter/cli.py:181
+#: src/apk_starter/cli.py:237
 #, python-brace-format
 msgid "Preparing {app} for this computer…"
 msgstr "Příprava {app} pro tento počítač…"
 
-#: src/apk_starter/cli.py:184
+#: src/apk_starter/cli.py:240
 #, python-brace-format
 msgid "{app} could not be prepared in advance: {reason}"
 msgstr "{app} nebylo možné připravit předem: {reason}"
 
-#: src/apk_starter/cli.py:246
+#: src/apk_starter/cli.py:302
 #, python-brace-format
-msgid ""
-"{app} contains program code only for ARM processors: it runs translated, "
-"which is slower."
-msgstr ""
-"{app} obsahuje kód pouze pro procesory ARM: aplikace běží v překladu, a "
-"proto pomaleji."
+msgid "{app} contains program code only for ARM processors: it runs translated, which is slower."
+msgstr "{app} obsahuje kód pouze pro procesory ARM: aplikace běží v překladu, a proto pomaleji."
 
-#: src/apk_starter/cli.py:271
+#: src/apk_starter/cli.py:329
 #, python-brace-format
-msgid ""
-"{app} is installed without a menu entry: the DynamicLauncher portal is not "
-"available; start the app with: {command}"
-msgstr ""
-"Aplikace {app} je nainstalována bez položky v nabídce: portál "
-"DynamicLauncher není dostupný; spusťte aplikaci příkazem: {command}"
+msgid "{app} is installed without a menu entry: the DynamicLauncher portal is not available; start the app with: {command}"
+msgstr "Aplikace {app} je nainstalována bez položky v nabídce: portál DynamicLauncher není dostupný; spusťte aplikaci příkazem: {command}"
 
-#: src/apk_starter/cli.py:276
+#: src/apk_starter/cli.py:334
 #, python-brace-format
 msgid "{app} is installed without a menu entry: {reason}"
 msgstr "Aplikace {app} je nainstalována bez položky v nabídce: {reason}"
 
-#: src/apk_starter/cli.py:324
-msgid ""
-"In «microG settings» switch on «Google device registration» and «Cloud "
-"Messaging». To sign in: Accounts → Add Google account."
-msgstr ""
-"V «Nastavení microG» zapněte «Registrace zařízení Google» a «Cloudové "
-"zprávy». Přihlášení: Účty → Přidat účet Google."
+#: src/apk_starter/cli.py:384
+msgid "In «microG settings» switch on «Google device registration» and «Cloud Messaging». To sign in: Accounts → Add Google account."
+msgstr "V «Nastavení microG» zapněte «Registrace zařízení Google» a «Cloudové zprávy». Přihlášení: Účty → Přidat účet Google."
 
-#: src/apk_starter/cli.py:364
+#: src/apk_starter/cli.py:424
 #, python-brace-format
 msgid "cannot remove {folder}: {reason}"
 msgstr "nelze odstranit {folder}: {reason}"
 
-#: src/apk_starter/cli.py:385
-msgid ""
-"the DynamicLauncher portal is not available; the menu entry was not removed"
-msgstr ""
-"portál DynamicLauncher není dostupný; položka v nabídce nebyla odstraněna"
+#: src/apk_starter/cli.py:445
+msgid "the DynamicLauncher portal is not available; the menu entry was not removed"
+msgstr "portál DynamicLauncher není dostupný; položka v nabídce nebyla odstraněna"
 
-#: src/apk_starter/cli.py:387
+#: src/apk_starter/cli.py:447
 #, python-brace-format
 msgid "the menu entry was not removed: {reason}"
 msgstr "položka v nabídce nebyla odstraněna: {reason}"
 
-#: src/apk_starter/cli.py:421
+#: src/apk_starter/cli.py:482
 msgid "(no arguments: open the management window)"
 msgstr "(bez argumentů: otevře okno správy)"
 
-#: src/apk_starter/cli.py:422
+#: src/apk_starter/cli.py:483
 msgid "Start Android apps (APK) with Android Translation Layer."
 msgstr "Spouští aplikace pro Android (APK) pomocí Android Translation Layer."
 
-#: src/apk_starter/cli.py:424
-msgid ""
-"record the app for atl-doctor: exceptions, ATL stub calls, time line, view "
-"trees, clicks and typed text, verbose log; afterwards one archive cleaned of "
-"personal data (default: logs/<package>-<time>.tar.gz); use --debug=DIR"
-msgstr ""
-"nahrát aplikaci pro atl-doctor: výjimky, volání stubů ATL, časová osa, "
-"stromy pohledů, kliknutí a zadaný text, podrobný protokol; poté jeden archiv "
-"očištěný od osobních údajů (výchozí: logs/<balíček>-<čas>.tar.gz); použijte "
-"--debug=SLOŽKA"
+#: src/apk_starter/cli.py:485
+msgid "record the app for atl-doctor: exceptions, ATL stub calls, time line, view trees, clicks and typed text, verbose log; afterwards one archive cleaned of personal data (default: logs/<package>-<time>.tar.gz); use --debug=DIR"
+msgstr "nahrát aplikaci pro atl-doctor: výjimky, volání stubů ATL, časová osa, stromy pohledů, kliknutí a zadaný text, podrobný protokol; poté jeden archiv očištěný od osobních údajů (výchozí: logs/<balíček>-<čas>.tar.gz); použijte --debug=SLOŽKA"
 
-#: src/apk_starter/cli.py:428
-msgid ""
-"like --debug, but the archive keeps everything in plain text, passwords and "
-"personal data and screenshots included (name ends in -FULL): do not pass it "
-"on"
-msgstr ""
-"jako --debug, ale archiv ponechá vše čitelným textem, včetně hesel, osobních "
-"údajů a snímků obrazovky (název končí na -FULL): nepředávat dál"
+#: src/apk_starter/cli.py:489
+msgid "like --debug, but the archive keeps everything in plain text, passwords and personal data and screenshots included (name ends in -FULL): do not pass it on"
+msgstr "jako --debug, ale archiv ponechá vše čitelným textem, včetně hesel, osobních údajů a snímků obrazovky (název končí na -FULL): nepředávat dál"
 
-#: src/apk_starter/cli.py:430
+#: src/apk_starter/cli.py:491
 msgid "override the SDK level passed to ATL"
 msgstr "přepíše úroveň SDK předávanou ATL"
 
-#: src/apk_starter/cli.py:431
+#: src/apk_starter/cli.py:492
 msgid "window size (remembered per app)"
 msgstr "velikost okna (pamatuje se pro každou aplikaci)"
 
-#: src/apk_starter/cli.py:432
+#: src/apk_starter/cli.py:493
 msgid "open a link in the app (the menu entry passes it)"
 msgstr "otevřít odkaz v aplikaci (předává ho položka nabídky)"
 
-#: src/apk_starter/cli.py:433
+#: src/apk_starter/cli.py:494
 msgid "with --remove/--remove-all: also delete the app data"
 msgstr "s --remove/--remove-all: smaže i data aplikace"
 
-#: src/apk_starter/cli.py:435
-msgid ""
-"install the APK and add a menu entry; a split APK: the base and its parts, "
-"or one .apks/.xapk file"
-msgstr ""
-"nainstalovat APK a přidat položku nabídky; rozdělený APK: základ a jeho "
-"části, nebo jeden soubor .apks/.xapk"
+#: src/apk_starter/cli.py:496
+msgid "install the APK and add a menu entry; a split APK: the base and its parts, or one .apks/.xapk file"
+msgstr "nainstalovat APK a přidat položku nabídky; rozdělený APK: základ a jeho části, nebo jeden soubor .apks/.xapk"
 
-#: src/apk_starter/cli.py:442
+#: src/apk_starter/cli.py:503
 msgid "download Aurora Store from F-Droid, check its signature and install it"
 msgstr "stáhnout Aurora Store z F-Droid, ověřit podpis a nainstalovat"
 
-#: src/apk_starter/cli.py:443
+#: src/apk_starter/cli.py:504
 msgid "list installed apps"
 msgstr "vypíše nainstalované aplikace"
 
-#: src/apk_starter/cli.py:444
+#: src/apk_starter/cli.py:505
 msgid "remove an installed app"
 msgstr "odinstaluje nainstalovanou aplikaci"
 
-#: src/apk_starter/cli.py:446
-msgid ""
-"remove all installed apps and their menu entries (before uninstalling the "
-"Flatpak)"
-msgstr ""
-"odstraní všechny nainstalované aplikace a jejich položky v nabídce (před "
-"odinstalací Flatpaku)"
+#: src/apk_starter/cli.py:507
+msgid "remove all installed apps and their menu entries (before uninstalling the Flatpak)"
+msgstr "odstraní všechny nainstalované aplikace a jejich položky v nabídce (před odinstalací Flatpaku)"
 
-#: src/apk_starter/cli.py:447
+#: src/apk_starter/cli.py:508
 msgid "show the version and exit"
 msgstr "zobrazí verzi a skončí"
 
-#: src/apk_starter/cli.py:448
-msgid ""
-"download microG from its repository, check it and install it (Google "
-"services for the apps)"
-msgstr ""
-"stáhnout microG z jeho repozitáře, zkontrolovat a nainstalovat (služby "
-"Google pro aplikace)"
+#: src/apk_starter/cli.py:509
+msgid "download microG from its repository, check it and install it (Google services for the apps)"
+msgstr "stáhnout microG z jeho repozitáře, zkontrolovat a nainstalovat (služby Google pro aplikace)"
 
-#: src/apk_starter/cli.py:493
-msgid ""
-"--install, --list, --remove, --remove-all and --version take no other "
-"arguments"
-msgstr ""
-"--install, --list, --remove, --remove-all a --version nepřijímají další "
-"argumenty"
+#: src/apk_starter/cli.py:558
+msgid "--install, --list, --remove, --remove-all and --version take no other arguments"
+msgstr "--install, --list, --remove, --remove-all a --version nepřijímají další argumenty"
 
-#: src/apk_starter/cli.py:495
+#: src/apk_starter/cli.py:560
 msgid "--purge only works with --remove or --remove-all"
 msgstr "--purge funguje jen s --remove nebo --remove-all"
 
-#: src/apk_starter/cli.py:540
+#: src/apk_starter/cli.py:605
 msgid "no APK given and no display for the window"
 msgstr "nebylo zadáno APK a pro okno není k dispozici displej"
 
-#: src/apk_starter/cli.py:544
+#: src/apk_starter/cli.py:609
 msgid "no APK given"
 msgstr "nebylo zadáno APK"
 
-#: src/apk_starter/cli.py:597
+#: src/apk_starter/cli.py:666
 #, python-brace-format
 msgid "cannot write {file}: {reason}"
 msgstr "nelze zapsat {file}: {reason}"
 
-#: src/apk_starter/cli.py:645 src/apk_starter/cli.py:671
+#: src/apk_starter/cli.py:714 src/apk_starter/cli.py:740
 #, python-brace-format
 msgid "the Android runtime could not be prepared in advance: {reason}"
 msgstr "běhové prostředí Androidu nebylo možné připravit předem: {reason}"
 
-#: src/apk_starter/cli.py:667 src/apk_starter/cli.py:762
+#: src/apk_starter/cli.py:736 src/apk_starter/cli.py:849
 msgid "Preparing…"
 msgstr "Příprava…"
 
-#: src/apk_starter/cli.py:677 src/apk_starter/gui.py:1144
+#: src/apk_starter/cli.py:746 src/apk_starter/gui.py:1169
 msgid "Updating the menu entry…"
 msgstr "Aktualizace položky nabídky…"
 
-#: src/apk_starter/cli.py:680
+#: src/apk_starter/cli.py:749
 msgid "Preparing apps for this computer…"
 msgstr "Příprava aplikací pro tento počítač…"
 
-#: src/apk_starter/cli.py:735
+#: src/apk_starter/cli.py:821
 #, python-brace-format
 msgid "{app} keeps its old menu entry: {reason}"
 msgstr "{app} si ponechá starou položku nabídky: {reason}"
 
-#: src/apk_starter/cli.py:754 src/apk_starter/gui.py:1011
+#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:1036
 #, python-brace-format
 msgid "{app} ended unexpectedly."
 msgstr "{app} neočekávaně skončila."
 
-#: src/apk_starter/cli.py:754 src/apk_starter/gui.py:340
-#: src/apk_starter/gui.py:566 src/apk_starter/gui.py:1012
-#: src/apk_starter/install_request.py:84
+#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:361
+#: src/apk_starter/gui.py:591 src/apk_starter/gui.py:1037
+#: src/apk_starter/install_request.py:86
 msgid "Close"
 msgstr "Zavřít"
 
-#: src/apk_starter/dexopt.py:172
+#: src/apk_starter/dexopt.py:174
 #, python-brace-format
 msgid "cannot run {program}: {reason}"
 msgstr "nelze spustit {program}: {reason}"
 
-#: src/apk_starter/dexopt.py:249
+#: src/apk_starter/dexopt.py:251
 msgid "Preparing the Android runtime for this computer…"
 msgstr "Příprava běhového prostředí Androidu pro tento počítač…"
 
@@ -475,321 +381,314 @@ msgstr "okno vyžaduje GTK 4: {reason}"
 msgid "never"
 msgstr "nikdy"
 
-#: src/apk_starter/gui.py:152
+#: src/apk_starter/gui.py:73
+msgid "The app may run with AHL, the successor of APK Starter: it uses Android's own framework, but needs more memory."
+msgstr "Aplikace možná poběží v AHL, nástupci APK Starter: používá vlastní framework Androidu, ale potřebuje více paměti."
+
+#: src/apk_starter/gui.py:168
 msgid "Search apps"
 msgstr "Hledat aplikace"
 
-#: src/apk_starter/gui.py:157
+#: src/apk_starter/gui.py:173
 msgid "Name"
 msgstr "Název"
 
-#: src/apk_starter/gui.py:157 src/apk_starter/gui.py:794
+#: src/apk_starter/gui.py:173 src/apk_starter/gui.py:819
 msgid "Last started"
 msgstr "Naposledy spuštěno"
 
-#: src/apk_starter/gui.py:157
+#: src/apk_starter/gui.py:173
 msgid "Last installed"
 msgstr "Naposledy nainstalováno"
 
-#: src/apk_starter/gui.py:158
+#: src/apk_starter/gui.py:174
 msgid "Data size"
 msgstr "Velikost dat"
 
-#: src/apk_starter/gui.py:160
+#: src/apk_starter/gui.py:176
 msgid "Sort"
 msgstr "Řadit"
 
-#: src/apk_starter/gui.py:165 src/apk_starter/gui.py:198
+#: src/apk_starter/gui.py:181 src/apk_starter/gui.py:214
 msgid "Add apps"
 msgstr "Přidat aplikace"
 
-#: src/apk_starter/gui.py:167
+#: src/apk_starter/gui.py:183
 msgid "About APK Starter"
 msgstr "O aplikaci APK Starter"
 
-#: src/apk_starter/gui.py:168 src/apk_starter/gui.py:200
+#: src/apk_starter/gui.py:184 src/apk_starter/gui.py:216
 msgid "Main menu"
 msgstr "Hlavní nabídka"
 
-#: src/apk_starter/gui.py:180
+#: src/apk_starter/gui.py:196
 msgid "No app matches."
 msgstr "Žádná aplikace neodpovídá."
 
-#: src/apk_starter/gui.py:188 src/apk_starter/launch.py:109
+#: src/apk_starter/gui.py:204 src/apk_starter/launch.py:114
 msgid "Back"
 msgstr "Zpět"
 
-#: src/apk_starter/gui.py:230
+#: src/apk_starter/gui.py:249
 msgid "Drop the APK to install it"
 msgstr "Pusťte APK pro instalaci"
 
-#: src/apk_starter/gui.py:316
+#: src/apk_starter/gui.py:336
 msgid "Android apps on your Linux desktop"
 msgstr "Aplikace pro Android na vaší linuxové ploše"
 
-#: src/apk_starter/gui.py:318
-msgid ""
-"Get apps with Aurora Store or open an APK file – they start like normal "
-"programs."
-msgstr ""
-"Získejte aplikace přes Aurora Store nebo otevřete soubor APK – spouštějí se "
-"jako běžné programy."
+#: src/apk_starter/gui.py:339
+msgid "Get apps with Aurora Store or open an APK file – they start like normal programs."
+msgstr "Získejte aplikace přes Aurora Store nebo otevřete soubor APK – spouštějí se jako běžné programy."
 
-#: src/apk_starter/gui.py:322
+#: src/apk_starter/gui.py:343
 msgid "Get apps"
 msgstr "Získat aplikace"
 
-#: src/apk_starter/gui.py:323
-msgid ""
-"Sets up Aurora Store: free apps from Google Play. Sign in anonymously there: "
-"Google can block your own account."
-msgstr ""
-"Nastaví Aurora Store: bezplatné aplikace z Google Play. Tam se přihlaste "
-"anonymně: Google může váš vlastní účet zablokovat."
+#: src/apk_starter/gui.py:344
+msgid "Sets up Aurora Store: free apps from Google Play. Sign in anonymously there: Google can block your own account."
+msgstr "Nastaví Aurora Store: bezplatné aplikace z Google Play. Tam se přihlaste anonymně: Google může váš vlastní účet zablokovat."
 
-#: src/apk_starter/gui.py:325
+#: src/apk_starter/gui.py:346
 msgid "Open APK…"
 msgstr "Otevřít APK…"
 
-#: src/apk_starter/gui.py:326
-msgid ""
-"Or drop an APK file into this window, or double-click it in the file manager."
-msgstr ""
-"Nebo přetáhněte soubor APK do tohoto okna, případně na něj dvakrát klikněte "
-"ve správci souborů."
+#: src/apk_starter/gui.py:347
+msgid "Or drop an APK file into this window, or double-click it in the file manager."
+msgstr "Nebo přetáhněte soubor APK do tohoto okna, případně na něj dvakrát klikněte ve správci souborů."
 
-#: src/apk_starter/gui.py:422
+#: src/apk_starter/gui.py:443
 msgid "Prepared for this computer"
 msgstr "Připraveno pro tento počítač"
 
-#: src/apk_starter/gui.py:422
+#: src/apk_starter/gui.py:443
 msgid "Not prepared yet (done at the next start)"
 msgstr "Zatím nepřipraveno (proběhne při příštím spuštění)"
 
-#: src/apk_starter/gui.py:510
+#: src/apk_starter/gui.py:531
 msgid "Cannot read the app list"
 msgstr "Nelze načíst seznam aplikací"
 
-#: src/apk_starter/gui.py:559
+#: src/apk_starter/gui.py:581
+msgid "Successor: AHL, with Android's own framework"
+msgstr "Nástupce: AHL, s vlastním frameworkem Androidu"
+
+#: src/apk_starter/gui.py:584
 msgid "GPL-3.0-or-later. This program comes with absolutely no warranty."
 msgstr "GPL-3.0 nebo novější. Tento program je poskytován bez jakékoli záruky."
 
-#: src/apk_starter/gui.py:562 src/apk_starter/gui.py:575
+#: src/apk_starter/gui.py:587 src/apk_starter/gui.py:600
 msgid "Components"
 msgstr "Komponenty"
 
-#: src/apk_starter/gui.py:563
+#: src/apk_starter/gui.py:588
 msgid "unknown"
 msgstr "neznámý"
 
-#: src/apk_starter/gui.py:585
+#: src/apk_starter/gui.py:610
 msgid "Install APK…"
 msgstr "Instalovat APK…"
 
-#: src/apk_starter/gui.py:586
+#: src/apk_starter/gui.py:611
 msgid "Get apps (Aurora Store)"
 msgstr "Získat aplikace (Aurora Store)"
 
-#: src/apk_starter/gui.py:588
+#: src/apk_starter/gui.py:613
 msgid "Set up microG…"
 msgstr "Nastavit microG…"
 
-#: src/apk_starter/gui.py:689 src/apk_starter/gui.py:894
+#: src/apk_starter/gui.py:714 src/apk_starter/gui.py:919
 msgid "Could not save the setting"
 msgstr "Nastavení nelze uložit"
 
-#: src/apk_starter/gui.py:757
+#: src/apk_starter/gui.py:782
 msgid "Starting…"
 msgstr "Spouštění…"
 
-#: src/apk_starter/gui.py:759 src/apk_starter/gui.py:761
+#: src/apk_starter/gui.py:784 src/apk_starter/gui.py:786
 msgid "Start"
 msgstr "Spustit"
 
-#: src/apk_starter/gui.py:764
+#: src/apk_starter/gui.py:789
 msgid "Uninstall…"
 msgstr "Odinstalovat…"
 
-#: src/apk_starter/gui.py:767
+#: src/apk_starter/gui.py:792
 msgid "Debug is on"
 msgstr "Ladění je zapnuto"
 
-#: src/apk_starter/gui.py:774
+#: src/apk_starter/gui.py:799
 msgid "Delete data…"
 msgstr "Smazat data…"
 
-#: src/apk_starter/gui.py:790
+#: src/apk_starter/gui.py:815
 msgid "Version"
 msgstr "Verze"
 
-#: src/apk_starter/gui.py:791
+#: src/apk_starter/gui.py:816
 msgid "Target SDK"
 msgstr "Cílové SDK"
 
-#: src/apk_starter/gui.py:792
+#: src/apk_starter/gui.py:817
 msgid "Architecture"
 msgstr "Architektura"
 
-#: src/apk_starter/gui.py:793
+#: src/apk_starter/gui.py:818
 msgid "Installed"
 msgstr "Nainstalováno"
 
-#: src/apk_starter/gui.py:795
+#: src/apk_starter/gui.py:820
 msgid "Data"
 msgstr "Data"
 
-#: src/apk_starter/gui.py:795
+#: src/apk_starter/gui.py:820
 msgid "no data"
 msgstr "žádná data"
 
-#: src/apk_starter/gui.py:796
+#: src/apk_starter/gui.py:821
 msgid "Status"
 msgstr "Stav"
 
-#: src/apk_starter/gui.py:823
+#: src/apk_starter/gui.py:848
 msgid "Permissions"
 msgstr "Oprávnění"
 
-#: src/apk_starter/gui.py:841
+#: src/apk_starter/gui.py:866
 msgid "Menu entry"
 msgstr "Položka v nabídce"
 
-#: src/apk_starter/gui.py:851
+#: src/apk_starter/gui.py:876
 msgid "Remove from menu"
 msgstr "Odebrat z nabídky"
 
-#: src/apk_starter/gui.py:851
+#: src/apk_starter/gui.py:876
 msgid "Add to menu"
 msgstr "Přidat do nabídky"
 
-#: src/apk_starter/gui.py:856
+#: src/apk_starter/gui.py:881
 msgid "Appearance"
 msgstr "Vzhled"
 
-#: src/apk_starter/gui.py:857
+#: src/apk_starter/gui.py:882
 msgid "Window bar"
 msgstr "Lišta okna"
 
-#: src/apk_starter/gui.py:858
+#: src/apk_starter/gui.py:883
 msgid "With back button"
 msgstr "S tlačítkem Zpět"
 
-#: src/apk_starter/gui.py:858
+#: src/apk_starter/gui.py:883
 msgid "From the system"
 msgstr "Ze systému"
 
-#: src/apk_starter/gui.py:859
+#: src/apk_starter/gui.py:884
 msgid "From the system + navigation bar"
 msgstr "Ze systému + navigační lišta"
 
-#: src/apk_starter/gui.py:867
+#: src/apk_starter/gui.py:892
 msgid "Android version"
 msgstr "Verze systému Android"
 
-#: src/apk_starter/gui.py:870
+#: src/apk_starter/gui.py:895
 msgid "Standard (target SDK)"
 msgstr "Výchozí (cílové SDK)"
 
-#: src/apk_starter/gui.py:877
+#: src/apk_starter/gui.py:902
 msgid "Input"
 msgstr "Vstup"
 
-#: src/apk_starter/gui.py:879
+#: src/apk_starter/gui.py:904
 msgid "Mouse as touch"
 msgstr "Myš jako dotyk"
 
-#: src/apk_starter/gui.py:881
+#: src/apk_starter/gui.py:906
 msgid "The left mouse button acts as a finger, for games that ignore the mouse"
 msgstr "Levé tlačítko myši funguje jako prst, pro hry, které myš ignorují"
 
-#: src/apk_starter/gui.py:887
+#: src/apk_starter/gui.py:912
 msgid "Report updates"
 msgstr "Hlásit aktualizace"
 
-#: src/apk_starter/gui.py:900
+#: src/apk_starter/gui.py:925
 msgid "Updates"
 msgstr "Aktualizace"
 
-#: src/apk_starter/gui.py:905
+#: src/apk_starter/gui.py:930
 msgid "Advanced"
 msgstr "Pokročilé"
 
-#: src/apk_starter/gui.py:906 src/apk_starter/gui.py:938
+#: src/apk_starter/gui.py:931 src/apk_starter/gui.py:963
 msgid "Debug"
 msgstr "Ladění"
 
-#: src/apk_starter/gui.py:907 src/apk_starter/gui.py:938
+#: src/apk_starter/gui.py:932 src/apk_starter/gui.py:963
 msgid "Debug full"
 msgstr "Debug úplný"
 
-#: src/apk_starter/gui.py:908
-msgid ""
-"The archive contains everything in plain text, also passwords and personal "
-"data – do not pass it on"
-msgstr ""
-"Archiv obsahuje vše čitelným textem, včetně hesel a osobních údajů – "
-"nepředávat dál"
+#: src/apk_starter/gui.py:933
+msgid "The archive contains everything in plain text, also passwords and personal data – do not pass it on"
+msgstr "Archiv obsahuje vše čitelným textem, včetně hesel a osobních údajů – nepředávat dál"
 
-#: src/apk_starter/gui.py:928
+#: src/apk_starter/gui.py:953
 msgid "While Debug is on, the app runs more slowly."
 msgstr "Dokud je Debug zapnutý, aplikace běží pomaleji."
 
-#: src/apk_starter/gui.py:936
+#: src/apk_starter/gui.py:961
 msgid "Recordings"
 msgstr "Záznamy"
 
-#: src/apk_starter/gui.py:939 src/apk_starter/gui.py:1012
+#: src/apk_starter/gui.py:964 src/apk_starter/gui.py:1037
 msgid "Open log folder"
 msgstr "Otevřít složku protokolů"
 
-#: src/apk_starter/gui.py:962
+#: src/apk_starter/gui.py:987
 #, python-brace-format
 msgid "Cannot start {app}"
 msgstr "Aplikaci {app} nelze spustit"
 
-#: src/apk_starter/gui.py:1022 src/apk_starter/gui.py:1031
+#: src/apk_starter/gui.py:1047 src/apk_starter/gui.py:1056
 msgid "Cannot open the log folder"
 msgstr "Nelze otevřít složku protokolů"
 
-#: src/apk_starter/gui.py:1035
+#: src/apk_starter/gui.py:1060
 msgid "Android apps"
 msgstr "Aplikace pro Android"
 
-#: src/apk_starter/gui.py:1041
+#: src/apk_starter/gui.py:1066
 msgid "Install APK"
 msgstr "Instalovat APK"
 
-#: src/apk_starter/gui.py:1072 src/apk_starter/gui.py:1095
+#: src/apk_starter/gui.py:1097 src/apk_starter/gui.py:1120
 #, python-brace-format
 msgid "{app} installed"
 msgstr "Aplikace {app} nainstalována"
 
-#: src/apk_starter/gui.py:1074 src/apk_starter/install_request.py:89
+#: src/apk_starter/gui.py:1099 src/apk_starter/install_request.py:91
 msgid "This app uses Google services. Set up microG?"
 msgstr "Tato aplikace používá služby Google. Nastavit microG?"
 
-#: src/apk_starter/gui.py:1074 src/apk_starter/install_request.py:91
+#: src/apk_starter/gui.py:1099 src/apk_starter/install_request.py:93
 msgid "Not now"
 msgstr "Teď ne"
 
-#: src/apk_starter/gui.py:1075
+#: src/apk_starter/gui.py:1100
 msgid "Installing…"
 msgstr "Instalace…"
 
-#: src/apk_starter/gui.py:1078
+#: src/apk_starter/gui.py:1103
 #, python-brace-format
 msgid "Cannot install {file}"
 msgstr "{file} nelze nainstalovat"
 
-#: src/apk_starter/gui.py:1100
+#: src/apk_starter/gui.py:1125
 msgid "Cannot set up Aurora Store"
 msgstr "Aurora Store nelze nastavit"
 
-#: src/apk_starter/gui.py:1101
+#: src/apk_starter/gui.py:1126
 msgid "Set up Aurora Store?"
 msgstr "Nastavit Aurora Store?"
 
-#: src/apk_starter/gui.py:1102
+#: src/apk_starter/gui.py:1127
 msgid ""
 "Free apps from Google Play. Downloaded from F-Droid and checked.\n"
 "\n"
@@ -799,112 +698,101 @@ msgstr ""
 "\n"
 "Přihlaste se anonymně: Google může váš vlastní účet zablokovat."
 
-#: src/apk_starter/gui.py:1104 src/apk_starter/gui.py:1124
-#: src/apk_starter/gui.py:1129 src/apk_starter/install_request.py:30
-#: src/apk_starter/install_request.py:151
+#: src/apk_starter/gui.py:1129 src/apk_starter/gui.py:1149
+#: src/apk_starter/gui.py:1154 src/apk_starter/install_request.py:30
+#: src/apk_starter/install_request.py:153
 msgid "Cancel"
 msgstr "Zrušit"
 
-#: src/apk_starter/gui.py:1104 src/apk_starter/gui.py:1124
-#: src/apk_starter/install_request.py:91
+#: src/apk_starter/gui.py:1129 src/apk_starter/gui.py:1149
+#: src/apk_starter/install_request.py:93
 msgid "Set up"
 msgstr "Nastavit"
 
-#: src/apk_starter/gui.py:1113
+#: src/apk_starter/gui.py:1138
 msgid "microG is set up"
 msgstr "microG je nastaven"
 
-#: src/apk_starter/gui.py:1114 src/apk_starter/microg.py:121
+#: src/apk_starter/gui.py:1139 src/apk_starter/microg.py:121
 msgid "Downloading microG…"
 msgstr "Stahování microG…"
 
-#: src/apk_starter/gui.py:1117
+#: src/apk_starter/gui.py:1142
 msgid "Cannot set up microG"
 msgstr "microG nelze nastavit"
 
-#: src/apk_starter/gui.py:1121
+#: src/apk_starter/gui.py:1146
 msgid "Set up microG?"
 msgstr "Nastavit microG?"
 
-#: src/apk_starter/gui.py:1122 src/apk_starter/install_request.py:90
-msgid ""
-"Google services for apps (push messages, sign-in). Downloaded from the "
-"official microG repository and checked."
-msgstr ""
-"Služby Google pro aplikace (push oznámení, přihlášení). Staženo z "
-"oficiálního repozitáře microG a ověřeno."
+#: src/apk_starter/gui.py:1147 src/apk_starter/install_request.py:92
+msgid "Google services for apps (push messages, sign-in). Downloaded from the official microG repository and checked."
+msgstr "Služby Google pro aplikace (push oznámení, přihlášení). Staženo z oficiálního repozitáře microG a ověřeno."
 
-#: src/apk_starter/gui.py:1134
+#: src/apk_starter/gui.py:1159
 #, python-brace-format
 msgid "Delete the data of {app}?"
 msgstr "Smazat data aplikace {app}?"
 
-#: src/apk_starter/gui.py:1135
-msgid ""
-"The app stays installed. Its settings, accounts and files are deleted. Close "
-"the app first."
-msgstr ""
-"Aplikace zůstane nainstalována. Její nastavení, účty a soubory budou "
-"smazány. Nejprve aplikaci zavřete."
+#: src/apk_starter/gui.py:1160
+msgid "The app stays installed. Its settings, accounts and files are deleted. Close the app first."
+msgstr "Aplikace zůstane nainstalována. Její nastavení, účty a soubory budou smazány. Nejprve aplikaci zavřete."
 
-#: src/apk_starter/gui.py:1136
+#: src/apk_starter/gui.py:1161
 msgid "Delete Data"
 msgstr "Smazat data"
 
-#: src/apk_starter/gui.py:1137
+#: src/apk_starter/gui.py:1162
 msgid "Deleting data…"
 msgstr "Mazání dat…"
 
-#: src/apk_starter/gui.py:1138
+#: src/apk_starter/gui.py:1163
 #, python-brace-format
 msgid "Cannot delete the data of {app}"
 msgstr "Data aplikace {app} nelze smazat"
 
-#: src/apk_starter/gui.py:1145
+#: src/apk_starter/gui.py:1170
 #, python-brace-format
 msgid "Cannot change the menu entry of {app}"
 msgstr "Položku v nabídce pro {app} nelze změnit"
 
-#: src/apk_starter/gui.py:1149 src/apk_starter/install_request.py:151
+#: src/apk_starter/gui.py:1174 src/apk_starter/install_request.py:153
 msgid "Also delete app data"
 msgstr "Smazat i data aplikace"
 
-#: src/apk_starter/gui.py:1156
+#: src/apk_starter/gui.py:1181
 #, python-brace-format
 msgid "{app} uninstalled"
 msgstr "Aplikace {app} odinstalována"
 
-#: src/apk_starter/gui.py:1157 src/apk_starter/install_request.py:151
+#: src/apk_starter/gui.py:1182 src/apk_starter/install_request.py:153
 #, python-brace-format
 msgid "Uninstall {app}?"
 msgstr "Odinstalovat aplikaci {app}?"
 
-#: src/apk_starter/gui.py:1158
+#: src/apk_starter/gui.py:1183
 msgid "The app and its menu entry are removed. Close the app first."
-msgstr ""
-"Aplikace a její položka v nabídce budou odstraněny. Nejprve aplikaci zavřete."
+msgstr "Aplikace a její položka v nabídce budou odstraněny. Nejprve aplikaci zavřete."
 
-#: src/apk_starter/gui.py:1158 src/apk_starter/install_request.py:151
+#: src/apk_starter/gui.py:1183 src/apk_starter/install_request.py:153
 msgid "Uninstall"
 msgstr "Odinstalovat"
 
-#: src/apk_starter/gui.py:1159
+#: src/apk_starter/gui.py:1184
 msgid "Uninstalling…"
 msgstr "Odinstalace…"
 
-#: src/apk_starter/gui.py:1161
+#: src/apk_starter/gui.py:1186
 #, python-brace-format
 msgid "Cannot uninstall {app}"
 msgstr "Aplikaci {app} nelze odinstalovat"
 
-#: src/apk_starter/gui.py:1314
+#: src/apk_starter/gui.py:1339
 msgid "Without a sandbox"
 msgstr "Bez izolace"
 
 #: src/apk_starter/gui_model.py:160
-msgid ""
-"The graphics processor (GPU) stopped responding: the graphics driver "
-"reported it as lost, then the app ended"
+msgid "The graphics processor (GPU) stopped responding: the graphics driver reported it as lost, then the app ended"
 msgstr "Grafický procesor (GPU) přestal odpovídat: grafický ovladač ho ohlásil jako ztracený a pak aplikace skončila"
 
 #: src/apk_starter/gui_model.py:164
@@ -1006,21 +894,21 @@ msgstr "Nainstalovat"
 msgid "no display to ask whether to install {app}"
 msgstr "není obrazovka pro dotaz, zda nainstalovat {app}"
 
-#: src/apk_starter/install_request.py:107
+#: src/apk_starter/install_request.py:109
 msgid "An app"
 msgstr "Aplikace"
 
-#: src/apk_starter/install_request.py:115
+#: src/apk_starter/install_request.py:117
 #, python-brace-format
 msgid "Installation of {app} cancelled"
 msgstr "Instalace {app} zrušena"
 
-#: src/apk_starter/install_request.py:157
+#: src/apk_starter/install_request.py:159
 #, python-brace-format
 msgid "no display to ask whether to uninstall {app}"
 msgstr "žádná obrazovka pro dotaz na odinstalaci {app}"
 
-#: src/apk_starter/install_request.py:192
+#: src/apk_starter/install_request.py:194
 #, python-brace-format
 msgid "Uninstalling {app} cancelled"
 msgstr "Odinstalace {app} zrušena"
@@ -1030,11 +918,11 @@ msgstr "Odinstalace {app} zrušena"
 msgid "invalid --size, expected WxH: {value}"
 msgstr "neplatná hodnota --size, očekáváno WxH: {value}"
 
-#: src/apk_starter/launch.py:109
+#: src/apk_starter/launch.py:114
 msgid "Start page of the app"
 msgstr "Úvodní stránka aplikace"
 
-#: src/apk_starter/launch.py:109
+#: src/apk_starter/launch.py:114
 msgid "Open pages of the app"
 msgstr "Otevřené stránky aplikace"
 
@@ -1045,12 +933,8 @@ msgstr "repozitář microG neuvádí použitelnou verzi {package}"
 
 #: src/apk_starter/microg.py:76
 #, python-brace-format
-msgid ""
-"the microG repository index was downloaded incompletely {tries} times; check "
-"the connection and try again"
-msgstr ""
-"index repozitáře microG byl {tries}krát stažen neúplně; zkontrolujte "
-"připojení a zkuste to znovu"
+msgid "the microG repository index was downloaded incompletely {tries} times; check the connection and try again"
+msgstr "index repozitáře microG byl {tries}krát stažen neúplně; zkontrolujte připojení a zkuste to znovu"
 
 #: src/apk_starter/microg.py:95
 #, python-brace-format
@@ -1059,19 +943,13 @@ msgstr "microG nelze stáhnout z repozitáře microG: {reason}"
 
 #: src/apk_starter/microg.py:98
 #, python-brace-format
-msgid ""
-"the downloaded {package} does not match its checksum; it was not installed"
-msgstr ""
-"stažený {package} neodpovídá svému kontrolnímu součtu; nebyl nainstalován"
+msgid "the downloaded {package} does not match its checksum; it was not installed"
+msgstr "stažený {package} neodpovídá svému kontrolnímu součtu; nebyl nainstalován"
 
 #: src/apk_starter/microg.py:103
 #, python-brace-format
-msgid ""
-"the downloaded microG is not signed by the NOGAPPS Project (certificate "
-"{found}); it was not installed"
-msgstr ""
-"stažený microG není podepsán projektem NOGAPPS (certifikát {found}); nebyl "
-"nainstalován"
+msgid "the downloaded microG is not signed by the NOGAPPS Project (certificate {found}); it was not installed"
+msgstr "stažený microG není podepsán projektem NOGAPPS (certifikát {found}); nebyl nainstalován"
 
 #: src/apk_starter/microg.py:107
 #, python-brace-format
@@ -1082,7 +960,7 @@ msgstr "stažený soubor není {package} {code}"
 msgid "microG settings"
 msgstr "Nastavení microG"
 
-#: src/apk_starter/paths.py:30 src/apk_starter/portal.py:35
+#: src/apk_starter/paths.py:30 src/apk_starter/portal.py:36
 #, python-brace-format
 msgid "invalid package name: {package}"
 msgstr "neplatný název balíčku: {package}"
@@ -1139,16 +1017,16 @@ msgstr "Fyzická aktivita"
 msgid "Notifications"
 msgstr "Oznámení"
 
-#: src/apk_starter/portal.py:119
+#: src/apk_starter/portal.py:120
 #, python-brace-format
 msgid "portal call {method} failed: {reason}"
 msgstr "volání portálu {method} selhalo: {reason}"
 
-#: src/apk_starter/portal.py:144
+#: src/apk_starter/portal.py:145
 msgid "portal did not answer"
 msgstr "portál neodpověděl"
 
-#: src/apk_starter/portal.py:191
+#: src/apk_starter/portal.py:199
 msgid "menu entry not created (cancelled)"
 msgstr "položka v nabídce nebyla vytvořena (zrušeno)"
 
@@ -1178,88 +1056,77 @@ msgstr "android-translation-layer nebyl nalezen"
 msgid "cannot start android-translation-layer: {reason}"
 msgstr "nelze spustit android-translation-layer: {reason}"
 
-#: src/apk_starter/splits.py:56
+#: src/apk_starter/splits.py:58
 #, python-brace-format
 msgid "no APK in {file}"
 msgstr "v {file} není žádný APK"
 
-#: src/apk_starter/splits.py:58
+#: src/apk_starter/splits.py:60
 #, python-brace-format
 msgid "too many parts in {file}"
 msgstr "příliš mnoho částí v {file}"
 
-#: src/apk_starter/splits.py:98
+#: src/apk_starter/splits.py:106
 #, python-brace-format
 msgid "invalid split name in {file}"
 msgstr "neplatný název části v {file}"
 
-#: src/apk_starter/splits.py:111
+#: src/apk_starter/splits.py:119
 #, python-brace-format
 msgid "the parts belong to different apps: {a} and {b}"
 msgstr "části patří k různým aplikacím: {a} a {b}"
 
-#: src/apk_starter/splits.py:115
+#: src/apk_starter/splits.py:123
 #, python-brace-format
 msgid "more than one base APK: {a} and {b}"
 msgstr "více než jeden základní APK: {a} a {b}"
 
-#: src/apk_starter/splits.py:120
+#: src/apk_starter/splits.py:128
 #, python-brace-format
 msgid "the part {split} is there twice"
 msgstr "část {split} je tam dvakrát"
 
-#: src/apk_starter/splits.py:123
+#: src/apk_starter/splits.py:131
 msgid "no base APK among the files (only configuration parts)"
 msgstr "mezi soubory není základní APK (jen konfigurační části)"
 
-#: src/apk_starter/splits.py:161
+#: src/apk_starter/splits.py:169
 msgid "Java only"
 msgstr "Pouze Java"
 
-#: src/apk_starter/splits.py:164
+#: src/apk_starter/splits.py:172
 #, python-brace-format
 msgid "Not supported ({abis})"
 msgstr "Nepodporováno ({abis})"
 
-#: src/apk_starter/splits.py:168
+#: src/apk_starter/splits.py:176
 #, python-brace-format
 msgid "{arch} (translated)"
 msgstr "{arch} (překládáno)"
 
-#: src/apk_starter/splits.py:170
+#: src/apk_starter/splits.py:178
 #, python-brace-format
 msgid "{arch} (also contains {other})"
 msgstr "{arch} (obsahuje také {other})"
 
-#: src/apk_starter/splits.py:183
+#: src/apk_starter/splits.py:189
 #, python-brace-format
-msgid ""
-"{app} needs additional parts (split APKs) that are missing. Install the "
-"complete app (.apks, .xapk, .apkm or all split files together)."
-msgstr ""
-"{app} potřebuje další části (split APK), které chybí. Nainstalujte kompletní aplikaci (.apks, .xapk, .apkm nebo všechny soubory split společně)."
+msgid "{app} needs additional parts (split APKs) that are missing. Install the complete app (.apks, .xapk, .apkm or all split files together)."
+msgstr "{app} potřebuje další části (split APK), které chybí. Nainstalujte kompletní aplikaci (.apks, .xapk, .apkm nebo všechny soubory split společně)."
 
-#: src/apk_starter/splits.py:180
+#: src/apk_starter/splits.py:196
 #, python-brace-format
-msgid ""
-"{app} contains program code only for 32-bit x86 or ARM processors, which is "
-"not supported."
-msgstr ""
-"{app} obsahuje kód pouze pro 32bitové procesory x86 nebo ARM, který není "
-"podporován."
+msgid "{app} contains program code only for 32-bit x86 or ARM processors, which is not supported."
+msgstr "{app} obsahuje kód pouze pro 32bitové procesory x86 nebo ARM, který není podporován."
 
-#: src/apk_starter/splits.py:183
+#: src/apk_starter/splits.py:199
 #, python-brace-format
-msgid ""
-"{app} contains program code only for x86 processors and does not run on this "
-"computer."
+msgid "{app} contains program code only for x86 processors and does not run on this computer."
 msgstr "{app} obsahuje kód jen pro procesory x86 a na tomto počítači nepoběží."
 
-#: src/apk_starter/splits.py:185
+#: src/apk_starter/splits.py:201
 #, python-brace-format
-msgid ""
-"{app} contains program code only for ARM processors and does not run on this "
-"computer."
+msgid "{app} contains program code only for ARM processors and does not run on this computer."
 msgstr "{app} obsahuje kód jen pro procesory ARM a na tomto počítači nepoběží."
 
 #~ msgid "Options"
@@ -1275,19 +1142,11 @@ msgstr "{app} obsahuje kód jen pro procesory ARM a na tomto počítači nepobě
 #~ msgstr "Nastavit Aurora Store…"
 
 #, python-brace-format
-#~ msgid ""
-#~ "{app} is only available for ARM devices: it has no code for this computer "
-#~ "({abis})."
-#~ msgstr ""
-#~ "{app} je k dispozici jen pro zařízení ARM: nemá kód pro tento počítač "
-#~ "({abis})."
+#~ msgid "{app} is only available for ARM devices: it has no code for this computer ({abis})."
+#~ msgstr "{app} je k dispozici jen pro zařízení ARM: nemá kód pro tento počítač ({abis})."
 
-#~ msgid ""
-#~ "Every start keeps a log, and Debug records more, to find out why an app "
-#~ "does not work."
-#~ msgstr ""
-#~ "Každé spuštění zachová protokol a ladění zaznamená víc, aby se zjistilo, "
-#~ "proč aplikace nefunguje."
+#~ msgid "Every start keeps a log, and Debug records more, to find out why an app does not work."
+#~ msgstr "Každé spuštění zachová protokol a ladění zaznamená víc, aby se zjistilo, proč aplikace nefunguje."
 
 #, python-brace-format
 #~ msgid "no log: cannot write {file}: {reason}"

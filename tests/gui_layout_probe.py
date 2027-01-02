@@ -160,7 +160,8 @@ def activate(a) -> None:
         saved = json.loads(paths.settings().read_text())["apps"]["org.c.charlie"]
         report["debug_back"] = [win.debug_full_check.get_active(), saved["debug"], saved.get("debug_full")]
         win.crashed("Charlie", "Exit code 10: crash", None)
-        report["crash_dialog"] = [win.dialog.heading, win.dialog.extra.get_text()]
+        report["crash_dialog"] = [win.dialog.heading, win.dialog.extra.get_text(),
+                                  win.dialog.successor.get_last_child().get_uri()]
         win.dialog.respond("close")
         win.set_default_size(500, 600)              # remembered at close, used by the next window
         win.close()

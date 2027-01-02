@@ -56,7 +56,8 @@ def ask(info: ApkInfo, installer: str, update: bool, env: Mapping[str, str]) -> 
     return bool(answer and answer[0])
 
 
-def _dialog(env: Mapping[str, str], heading: str, body: str, buttons: list[tuple[str, str]]) -> str | None:
+def _dialog(env: Mapping[str, str], heading: str, body: str, buttons: list[tuple[str, str]],
+            successor: bool = False) -> str | None:
     """A message or question in a small window of its own, like ask(); the button chosen, None without a display."""
     if not any(env.get(v) for v in ("WAYLAND_DISPLAY", "DISPLAY")):
         return None
@@ -71,7 +72,8 @@ def _dialog(env: Mapping[str, str], heading: str, body: str, buttons: list[tuple
     def activate(a: Gtk.Application) -> None:
         install_styles(Gtk.Window().get_display())
         owner = Gtk.ApplicationWindow(application=a, title="APK Starter")
-        d = Dialog(owner, heading, body, buttons, then=lambda rid: (answer.append(rid), a.quit()))
+        d = Dialog(owner, heading, body, buttons, then=lambda rid: (answer.append(rid), a.quit()),
+                   successor=successor)
         d.set_application(a)
         d.present()
     app.connect("activate", activate)

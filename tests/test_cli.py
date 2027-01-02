@@ -891,7 +891,7 @@ def test_crash_from_the_menu_entry_is_said_in_a_window(box, monkeypatch):
     window does for the apps it starts (it sets APK_STARTER_FROM_WINDOW and says it itself)."""
     from apk_starter import install_request
     said = []
-    monkeypatch.setattr(install_request, "_dialog", lambda env, heading, body, buttons: said.append((heading, body)))
+    monkeypatch.setattr(install_request, "_dialog", lambda env, heading, body, buttons, successor: said.append((heading, body)))
     env = {**box.env, "FAKE_ATL_MODE": "exit:10"}
     assert main([str(box.apk)], env=env) == 10
     assert len(said) == 1 and "Demo" in said[0][0] and "10" in said[0][1]
