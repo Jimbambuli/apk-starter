@@ -2,8 +2,8 @@
 
 **Run Android apps on Linux as native windows. No emulator, no container.**
 
-> **Successor:** [AHL](https://jimbambuli.github.io/ahl/) runs Android's own framework, each app in its own window
-> and sandbox. The first beta is available on its [release page](https://github.com/Jimbambuli/ahl/releases).
+> **Successor:** [AHL](https://jimbambuli.github.io/ahl/) with current AOSP: much better compatibility, but it needs
+> more RAM.
 
 APK Starter runs Android apps (APK files) on the Linux desktop: each app gets its own window, a menu entry and its
 own data folder. It is a Flatpak built on
@@ -56,10 +56,10 @@ methods, permissions and recordings for bug reports: [docs/USAGE.md](docs/USAGE.
 ## APK Starter and AHL
 
 [AHL (AOSP Host Layer)](https://jimbambuli.github.io/ahl/) is the successor of APK Starter and grew out of it.
-APK Starter translates Android calls through ATL: it is light and starts apps quickly. AHL runs Android's own
-framework, unchanged, each app in its own window and sandbox: it aims at full compatibility and needs more memory.
-The first beta is on the [AHL release page](https://github.com/Jimbambuli/ahl/releases). The two keep their app data
-apart; there is no migration from one to the other.
+APK Starter translates Android calls through ATL: it is light and starts apps quickly. AHL runs current
+AOSP, unchanged, each app in its own window and sandbox: much better compatibility, but it needs more RAM.
+Packages and AppImages are on the [AHL release page](https://github.com/Jimbambuli/ahl/releases). The two keep their
+app data apart; there is no migration from one to the other.
 
 ## Help
 
