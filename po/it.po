@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: apk-starter\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 07:16+0000\n"
+"POT-Creation-Date: 2027-01-02 07:20+0000\n"
 "PO-Revision-Date: 2026-11-01 13:45+0100\n"
 "Last-Translator: Jimbambuli (machine-assisted)\n"
 "Language-Team: none\n"
@@ -23,7 +23,7 @@ msgstr "APK Starter"
 
 #: data/io.github.Jimbambuli.ApkStarter.desktop.in:3
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:5
-#: src/apk_starter/gui.py:589
+#: src/apk_starter/gui.py:581
 msgid "Run Android apps on the Linux desktop"
 msgstr "Esegui app Android sul desktop Linux"
 
@@ -149,7 +149,7 @@ msgstr "l’Aurora Store scaricato non è firmato da Aurora OSS (certificato {fo
 msgid "the downloaded file is not Aurora Store {code}"
 msgstr "il file scaricato non è Aurora Store {code}"
 
-#: src/apk_starter/aurora.py:87 src/apk_starter/gui.py:1132
+#: src/apk_starter/aurora.py:87 src/apk_starter/gui.py:1124
 msgid "Downloading Aurora Store from F-Droid…"
 msgstr "Download di Aurora Store da F-Droid…"
 
@@ -319,7 +319,7 @@ msgstr "non è stato possibile preparare in anticipo il runtime Android: {reason
 msgid "Preparing…"
 msgstr "Preparazione…"
 
-#: src/apk_starter/cli.py:746 src/apk_starter/gui.py:1179
+#: src/apk_starter/cli.py:746 src/apk_starter/gui.py:1171
 msgid "Updating the menu entry…"
 msgstr "Aggiornamento della voce di menu…"
 
@@ -332,13 +332,13 @@ msgstr "Preparazione delle app per questo computer…"
 msgid "{app} keeps its old menu entry: {reason}"
 msgstr "{app} mantiene la vecchia voce di menu: {reason}"
 
-#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:1046
+#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:1038
 #, python-brace-format
 msgid "{app} ended unexpectedly."
 msgstr "{app} si è chiusa in modo imprevisto."
 
-#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:373
-#: src/apk_starter/gui.py:601 src/apk_starter/gui.py:1047
+#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:365
+#: src/apk_starter/gui.py:593 src/apk_starter/gui.py:1039
 #: src/apk_starter/install_request.py:86
 msgid "Close"
 msgstr "Chiudi"
@@ -381,314 +381,310 @@ msgstr "la finestra richiede GTK 4: {reason}"
 msgid "never"
 msgstr "mai"
 
-#: src/apk_starter/gui.py:85
-msgid "The app may run with AHL, the successor of APK Starter: it uses Android's own framework, but needs more memory."
-msgstr "L’app potrebbe funzionare con AHL, il successore di APK Starter: usa il framework di Android stesso, ma richiede più memoria."
+#: src/apk_starter/gui.py:76
+msgid "Successor: AHL, with current AOSP. Much better compatibility, but it needs more RAM."
+msgstr "Successore: AHL, con l’AOSP attuale. Compatibilità molto migliore, ma serve più RAM."
 
-#: src/apk_starter/gui.py:180
+#: src/apk_starter/gui.py:172
 msgid "Search apps"
 msgstr "Cerca app"
 
-#: src/apk_starter/gui.py:185
+#: src/apk_starter/gui.py:177
 msgid "Name"
 msgstr "Nome"
 
-#: src/apk_starter/gui.py:185 src/apk_starter/gui.py:829
+#: src/apk_starter/gui.py:177 src/apk_starter/gui.py:821
 msgid "Last started"
 msgstr "Ultimo avvio"
 
-#: src/apk_starter/gui.py:185
+#: src/apk_starter/gui.py:177
 msgid "Last installed"
 msgstr "Ultima installazione"
 
-#: src/apk_starter/gui.py:186
+#: src/apk_starter/gui.py:178
 msgid "Data size"
 msgstr "Dimensione dati"
 
-#: src/apk_starter/gui.py:188
+#: src/apk_starter/gui.py:180
 msgid "Sort"
 msgstr "Ordina"
 
-#: src/apk_starter/gui.py:193 src/apk_starter/gui.py:226
+#: src/apk_starter/gui.py:185 src/apk_starter/gui.py:218
 msgid "Add apps"
 msgstr "Aggiungi app"
 
-#: src/apk_starter/gui.py:195
+#: src/apk_starter/gui.py:187
 msgid "About APK Starter"
 msgstr "Informazioni su APK Starter"
 
-#: src/apk_starter/gui.py:196 src/apk_starter/gui.py:228
+#: src/apk_starter/gui.py:188 src/apk_starter/gui.py:220
 msgid "Main menu"
 msgstr "Menu principale"
 
-#: src/apk_starter/gui.py:208
+#: src/apk_starter/gui.py:200
 msgid "No app matches."
 msgstr "Nessuna app corrisponde."
 
-#: src/apk_starter/gui.py:216 src/apk_starter/launch.py:114
+#: src/apk_starter/gui.py:208 src/apk_starter/launch.py:114
 msgid "Back"
 msgstr "Indietro"
 
-#: src/apk_starter/gui.py:261
+#: src/apk_starter/gui.py:253
 msgid "Drop the APK to install it"
 msgstr "Rilascia l’APK per installarlo"
 
-#: src/apk_starter/gui.py:348
+#: src/apk_starter/gui.py:340
 msgid "Android apps on your Linux desktop"
 msgstr "App Android sul tuo desktop Linux"
 
-#: src/apk_starter/gui.py:351
+#: src/apk_starter/gui.py:343
 msgid "Get apps with Aurora Store or open an APK file – they start like normal programs."
 msgstr "Scarica app con Aurora Store o apri un file APK: si avviano come normali programmi."
 
-#: src/apk_starter/gui.py:355
+#: src/apk_starter/gui.py:347
 msgid "Get apps"
 msgstr "Ottieni app"
 
-#: src/apk_starter/gui.py:356
+#: src/apk_starter/gui.py:348
 msgid "Sets up Aurora Store: free apps from Google Play. Sign in anonymously there: Google can block your own account."
 msgstr "Configura Aurora Store: app gratuite da Google Play. Lì accedi in modo anonimo: Google può bloccare il tuo account."
 
-#: src/apk_starter/gui.py:358
+#: src/apk_starter/gui.py:350
 msgid "Open APK…"
 msgstr "Apri APK…"
 
-#: src/apk_starter/gui.py:359
+#: src/apk_starter/gui.py:351
 msgid "Or drop an APK file into this window, or double-click it in the file manager."
 msgstr "Oppure trascina un file APK in questa finestra o fai doppio clic su di esso nel file manager."
 
-#: src/apk_starter/gui.py:455
+#: src/apk_starter/gui.py:447
 msgid "Prepared for this computer"
 msgstr "Preparata per questo computer"
 
-#: src/apk_starter/gui.py:455
+#: src/apk_starter/gui.py:447
 msgid "Not prepared yet (done at the next start)"
 msgstr "Non ancora preparata (al prossimo avvio)"
 
-#: src/apk_starter/gui.py:543
+#: src/apk_starter/gui.py:535
 msgid "Cannot read the app list"
 msgstr "Impossibile leggere l’elenco delle app"
 
-#: src/apk_starter/gui.py:592
+#: src/apk_starter/gui.py:584
 msgid "GPL-3.0-or-later. This program comes with absolutely no warranty."
 msgstr "GPL-3.0 o successiva. Questo programma è fornito senza alcuna garanzia."
 
-#: src/apk_starter/gui.py:595 src/apk_starter/gui.py:610
+#: src/apk_starter/gui.py:587 src/apk_starter/gui.py:602
 msgid "Components"
 msgstr "Componenti"
 
-#: src/apk_starter/gui.py:596
+#: src/apk_starter/gui.py:588
 msgid "unknown"
 msgstr "sconosciuto"
 
-#: src/apk_starter/gui.py:600
-msgid "Successor: AHL, with Android's own framework"
-msgstr "Successore: AHL, con il framework di Android stesso"
-
-#: src/apk_starter/gui.py:620
+#: src/apk_starter/gui.py:612
 msgid "Install APK…"
 msgstr "Installa APK…"
 
-#: src/apk_starter/gui.py:621
+#: src/apk_starter/gui.py:613
 msgid "Get apps (Aurora Store)"
 msgstr "Ottieni app (Aurora Store)"
 
-#: src/apk_starter/gui.py:623
+#: src/apk_starter/gui.py:615
 msgid "Set up microG…"
 msgstr "Configura microG…"
 
-#: src/apk_starter/gui.py:724 src/apk_starter/gui.py:929
+#: src/apk_starter/gui.py:716 src/apk_starter/gui.py:921
 msgid "Could not save the setting"
 msgstr "Impossibile salvare l’impostazione"
 
-#: src/apk_starter/gui.py:792
+#: src/apk_starter/gui.py:784
 msgid "Starting…"
 msgstr "Avvio…"
 
-#: src/apk_starter/gui.py:794 src/apk_starter/gui.py:796
+#: src/apk_starter/gui.py:786 src/apk_starter/gui.py:788
 msgid "Start"
 msgstr "Avvia"
 
-#: src/apk_starter/gui.py:799
+#: src/apk_starter/gui.py:791
 msgid "Uninstall…"
 msgstr "Disinstalla…"
 
-#: src/apk_starter/gui.py:802
+#: src/apk_starter/gui.py:794
 msgid "Debug is on"
 msgstr "Il debug è attivo"
 
-#: src/apk_starter/gui.py:809
+#: src/apk_starter/gui.py:801
 msgid "Delete data…"
 msgstr "Elimina dati…"
 
-#: src/apk_starter/gui.py:825
+#: src/apk_starter/gui.py:817
 msgid "Version"
 msgstr "Versione"
 
-#: src/apk_starter/gui.py:826
+#: src/apk_starter/gui.py:818
 msgid "Target SDK"
 msgstr "SDK di destinazione"
 
-#: src/apk_starter/gui.py:827
+#: src/apk_starter/gui.py:819
 msgid "Architecture"
 msgstr "Architettura"
 
-#: src/apk_starter/gui.py:828
+#: src/apk_starter/gui.py:820
 msgid "Installed"
 msgstr "Installata"
 
-#: src/apk_starter/gui.py:830
+#: src/apk_starter/gui.py:822
 msgid "Data"
 msgstr "Dati"
 
-#: src/apk_starter/gui.py:830
+#: src/apk_starter/gui.py:822
 msgid "no data"
 msgstr "nessun dato"
 
-#: src/apk_starter/gui.py:831
+#: src/apk_starter/gui.py:823
 msgid "Status"
 msgstr "Stato"
 
-#: src/apk_starter/gui.py:858
+#: src/apk_starter/gui.py:850
 msgid "Permissions"
 msgstr "Autorizzazioni"
 
-#: src/apk_starter/gui.py:876
+#: src/apk_starter/gui.py:868
 msgid "Menu entry"
 msgstr "Voce di menu"
 
-#: src/apk_starter/gui.py:886
+#: src/apk_starter/gui.py:878
 msgid "Remove from menu"
 msgstr "Rimuovi dal menu"
 
-#: src/apk_starter/gui.py:886
+#: src/apk_starter/gui.py:878
 msgid "Add to menu"
 msgstr "Aggiungi al menu"
 
-#: src/apk_starter/gui.py:891
+#: src/apk_starter/gui.py:883
 msgid "Appearance"
 msgstr "Aspetto"
 
-#: src/apk_starter/gui.py:892
+#: src/apk_starter/gui.py:884
 msgid "Window bar"
 msgstr "Barra della finestra"
 
-#: src/apk_starter/gui.py:893
+#: src/apk_starter/gui.py:885
 msgid "With back button"
 msgstr "Con pulsante Indietro"
 
-#: src/apk_starter/gui.py:893
+#: src/apk_starter/gui.py:885
 msgid "From the system"
 msgstr "Dal sistema"
 
-#: src/apk_starter/gui.py:894
+#: src/apk_starter/gui.py:886
 msgid "From the system + navigation bar"
 msgstr "Dal sistema + barra di navigazione"
 
-#: src/apk_starter/gui.py:902
+#: src/apk_starter/gui.py:894
 msgid "Android version"
 msgstr "Versione Android"
 
-#: src/apk_starter/gui.py:905
+#: src/apk_starter/gui.py:897
 msgid "Standard (target SDK)"
 msgstr "Predefinito (SDK target)"
 
-#: src/apk_starter/gui.py:912
+#: src/apk_starter/gui.py:904
 msgid "Input"
 msgstr "Input"
 
-#: src/apk_starter/gui.py:914
+#: src/apk_starter/gui.py:906
 msgid "Mouse as touch"
 msgstr "Mouse come tocco"
 
-#: src/apk_starter/gui.py:916
+#: src/apk_starter/gui.py:908
 msgid "The left mouse button acts as a finger, for games that ignore the mouse"
 msgstr "Il tasto sinistro del mouse agisce come un dito, per i giochi che ignorano il mouse"
 
-#: src/apk_starter/gui.py:922
+#: src/apk_starter/gui.py:914
 msgid "Report updates"
 msgstr "Segnala aggiornamenti"
 
-#: src/apk_starter/gui.py:935
+#: src/apk_starter/gui.py:927
 msgid "Updates"
 msgstr "Aggiornamenti"
 
-#: src/apk_starter/gui.py:940
+#: src/apk_starter/gui.py:932
 msgid "Advanced"
 msgstr "Avanzate"
 
-#: src/apk_starter/gui.py:941 src/apk_starter/gui.py:973
+#: src/apk_starter/gui.py:933 src/apk_starter/gui.py:965
 msgid "Debug"
 msgstr "Debug"
 
-#: src/apk_starter/gui.py:942 src/apk_starter/gui.py:973
+#: src/apk_starter/gui.py:934 src/apk_starter/gui.py:965
 msgid "Debug full"
 msgstr "Debug completo"
 
-#: src/apk_starter/gui.py:943
+#: src/apk_starter/gui.py:935
 msgid "The archive contains everything in plain text, also passwords and personal data – do not pass it on"
 msgstr "L'archivio contiene tutto in chiaro, anche password e dati personali – non inoltrarlo"
 
-#: src/apk_starter/gui.py:963
+#: src/apk_starter/gui.py:955
 msgid "While Debug is on, the app runs more slowly."
 msgstr "Finché Debug è attivo, l'app è più lenta."
 
-#: src/apk_starter/gui.py:971
+#: src/apk_starter/gui.py:963
 msgid "Recordings"
 msgstr "Registrazioni"
 
-#: src/apk_starter/gui.py:974 src/apk_starter/gui.py:1047
+#: src/apk_starter/gui.py:966 src/apk_starter/gui.py:1039
 msgid "Open log folder"
 msgstr "Apri cartella dei registri"
 
-#: src/apk_starter/gui.py:997
+#: src/apk_starter/gui.py:989
 #, python-brace-format
 msgid "Cannot start {app}"
 msgstr "Impossibile avviare {app}"
 
-#: src/apk_starter/gui.py:1057 src/apk_starter/gui.py:1066
+#: src/apk_starter/gui.py:1049 src/apk_starter/gui.py:1058
 msgid "Cannot open the log folder"
 msgstr "Impossibile aprire la cartella dei registri"
 
-#: src/apk_starter/gui.py:1070
+#: src/apk_starter/gui.py:1062
 msgid "Android apps"
 msgstr "App Android"
 
-#: src/apk_starter/gui.py:1076
+#: src/apk_starter/gui.py:1068
 msgid "Install APK"
 msgstr "Installa APK"
 
-#: src/apk_starter/gui.py:1107 src/apk_starter/gui.py:1130
+#: src/apk_starter/gui.py:1099 src/apk_starter/gui.py:1122
 #, python-brace-format
 msgid "{app} installed"
 msgstr "{app} installata"
 
-#: src/apk_starter/gui.py:1109 src/apk_starter/install_request.py:91
+#: src/apk_starter/gui.py:1101 src/apk_starter/install_request.py:91
 msgid "This app uses Google services. Set up microG?"
 msgstr "Questa app usa i servizi Google. Configurare microG?"
 
-#: src/apk_starter/gui.py:1109 src/apk_starter/install_request.py:93
+#: src/apk_starter/gui.py:1101 src/apk_starter/install_request.py:93
 msgid "Not now"
 msgstr "Non ora"
 
-#: src/apk_starter/gui.py:1110
+#: src/apk_starter/gui.py:1102
 msgid "Installing…"
 msgstr "Installazione…"
 
-#: src/apk_starter/gui.py:1113
+#: src/apk_starter/gui.py:1105
 #, python-brace-format
 msgid "Cannot install {file}"
 msgstr "Impossibile installare {file}"
 
-#: src/apk_starter/gui.py:1135
+#: src/apk_starter/gui.py:1127
 msgid "Cannot set up Aurora Store"
 msgstr "Impossibile configurare Aurora Store"
 
-#: src/apk_starter/gui.py:1136
+#: src/apk_starter/gui.py:1128
 msgid "Set up Aurora Store?"
 msgstr "Configurare Aurora Store?"
 
-#: src/apk_starter/gui.py:1137
+#: src/apk_starter/gui.py:1129
 msgid ""
 "Free apps from Google Play. Downloaded from F-Droid and checked.\n"
 "\n"
@@ -698,96 +694,96 @@ msgstr ""
 "\n"
 "Accedi in modo anonimo: Google può bloccare il tuo account."
 
-#: src/apk_starter/gui.py:1139 src/apk_starter/gui.py:1159
-#: src/apk_starter/gui.py:1164 src/apk_starter/install_request.py:30
+#: src/apk_starter/gui.py:1131 src/apk_starter/gui.py:1151
+#: src/apk_starter/gui.py:1156 src/apk_starter/install_request.py:30
 #: src/apk_starter/install_request.py:153
 msgid "Cancel"
 msgstr "Annulla"
 
-#: src/apk_starter/gui.py:1139 src/apk_starter/gui.py:1159
+#: src/apk_starter/gui.py:1131 src/apk_starter/gui.py:1151
 #: src/apk_starter/install_request.py:93
 msgid "Set up"
 msgstr "Configura"
 
-#: src/apk_starter/gui.py:1148
+#: src/apk_starter/gui.py:1140
 msgid "microG is set up"
 msgstr "microG è configurato"
 
-#: src/apk_starter/gui.py:1149 src/apk_starter/microg.py:121
+#: src/apk_starter/gui.py:1141 src/apk_starter/microg.py:121
 msgid "Downloading microG…"
 msgstr "Download di microG…"
 
-#: src/apk_starter/gui.py:1152
+#: src/apk_starter/gui.py:1144
 msgid "Cannot set up microG"
 msgstr "Impossibile configurare microG"
 
-#: src/apk_starter/gui.py:1156
+#: src/apk_starter/gui.py:1148
 msgid "Set up microG?"
 msgstr "Configurare microG?"
 
-#: src/apk_starter/gui.py:1157 src/apk_starter/install_request.py:92
+#: src/apk_starter/gui.py:1149 src/apk_starter/install_request.py:92
 msgid "Google services for apps (push messages, sign-in). Downloaded from the official microG repository and checked."
 msgstr "Servizi Google per le app (notifiche push, accesso). Scaricato dal repository ufficiale di microG e verificato."
 
-#: src/apk_starter/gui.py:1169
+#: src/apk_starter/gui.py:1161
 #, python-brace-format
 msgid "Delete the data of {app}?"
 msgstr "Eliminare i dati di {app}?"
 
-#: src/apk_starter/gui.py:1170
+#: src/apk_starter/gui.py:1162
 msgid "The app stays installed. Its settings, accounts and files are deleted. Close the app first."
 msgstr "L’app resta installata. Le sue impostazioni, gli account e i file vengono eliminati. Chiudi prima l’app."
 
-#: src/apk_starter/gui.py:1171
+#: src/apk_starter/gui.py:1163
 msgid "Delete Data"
 msgstr "Elimina dati"
 
-#: src/apk_starter/gui.py:1172
+#: src/apk_starter/gui.py:1164
 msgid "Deleting data…"
 msgstr "Eliminazione dei dati…"
 
-#: src/apk_starter/gui.py:1173
+#: src/apk_starter/gui.py:1165
 #, python-brace-format
 msgid "Cannot delete the data of {app}"
 msgstr "Impossibile eliminare i dati di {app}"
 
-#: src/apk_starter/gui.py:1180
+#: src/apk_starter/gui.py:1172
 #, python-brace-format
 msgid "Cannot change the menu entry of {app}"
 msgstr "Impossibile modificare la voce di menu di {app}"
 
-#: src/apk_starter/gui.py:1184 src/apk_starter/install_request.py:153
+#: src/apk_starter/gui.py:1176 src/apk_starter/install_request.py:153
 msgid "Also delete app data"
 msgstr "Elimina anche i dati dell’app"
 
-#: src/apk_starter/gui.py:1191
+#: src/apk_starter/gui.py:1183
 #, python-brace-format
 msgid "{app} uninstalled"
 msgstr "{app} disinstallata"
 
-#: src/apk_starter/gui.py:1192 src/apk_starter/install_request.py:153
+#: src/apk_starter/gui.py:1184 src/apk_starter/install_request.py:153
 #, python-brace-format
 msgid "Uninstall {app}?"
 msgstr "Disinstallare {app}?"
 
-#: src/apk_starter/gui.py:1193
+#: src/apk_starter/gui.py:1185
 msgid "The app and its menu entry are removed. Close the app first."
 msgstr "L’app e la sua voce di menu vengono rimosse. Chiudi prima l’app."
 
-#: src/apk_starter/gui.py:1193 src/apk_starter/install_request.py:153
+#: src/apk_starter/gui.py:1185 src/apk_starter/install_request.py:153
 msgid "Uninstall"
 msgstr "Disinstalla"
 
-#: src/apk_starter/gui.py:1194
+#: src/apk_starter/gui.py:1186
 msgid "Uninstalling…"
 msgstr "Disinstallazione…"
 
-#: src/apk_starter/gui.py:1196
+#: src/apk_starter/gui.py:1188
 #, python-brace-format
 msgid "Cannot uninstall {app}"
 msgstr "Impossibile disinstallare {app}"
 
-#: src/apk_starter/gui.py:1349
+#: src/apk_starter/gui.py:1341
 msgid "Without a sandbox"
 msgstr "Senza sandbox"
 
@@ -1128,26 +1124,3 @@ msgstr "{app} contiene codice solo per processori x86 e non funziona su questo c
 #, python-brace-format
 msgid "{app} contains program code only for ARM processors and does not run on this computer."
 msgstr "{app} contiene codice solo per processori ARM e non funziona su questo computer."
-
-#~ msgid "Options"
-#~ msgstr "Opzioni"
-
-#~ msgid "No apps installed"
-#~ msgstr "Nessuna app installata"
-
-#~ msgid "Add an app with + or drop an APK here."
-#~ msgstr "Aggiungi un'app con + o trascina qui un APK."
-
-#~ msgid "Set up Aurora Store…"
-#~ msgstr "Configura Aurora Store…"
-
-#, python-brace-format
-#~ msgid "{app} is only available for ARM devices: it has no code for this computer ({abis})."
-#~ msgstr "{app} è disponibile solo per dispositivi ARM: non ha codice per questo computer ({abis})."
-
-#~ msgid "Every start keeps a log, and Debug records more, to find out why an app does not work."
-#~ msgstr "Ogni avvio conserva un log e il debug registra di più, per capire perché un'app non funziona."
-
-#, python-brace-format
-#~ msgid "no log: cannot write {file}: {reason}"
-#~ msgstr "nessun log: impossibile scrivere in {file}: {reason}"

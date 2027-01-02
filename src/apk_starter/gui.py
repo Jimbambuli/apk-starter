@@ -68,24 +68,16 @@ def label(text: str = "", *classes: str, **kw) -> Gtk.Label:
 AHL_URL = "https://jimbambuli.github.io/ahl/"
 
 
-def ahl_link(text: str, **kw) -> Gtk.LinkButton:
-    """A link to AHL's page with its logo."""
-    box = Gtk.Box(spacing=8)
+def ahl_link() -> Gtk.LinkButton:
+    """The successor: its logo and what it offers, a link to its page. In the About window and under a crash."""
+    box = Gtk.Box(spacing=10)
     box.append(Gtk.Image(gicon=Gio.FileIcon.new(Gio.File.new_for_path(str(Path(__file__).with_name("ahl.svg")))),
-                         pixel_size=32))
-    box.append(label(text, wrap=True, max_width_chars=32))
-    link = Gtk.LinkButton(uri=AHL_URL, child=box, **kw)
+                         pixel_size=32, valign=Gtk.Align.CENTER))
+    box.append(label(_("Successor: AHL, with current AOSP. Much better compatibility, but it needs more RAM."),
+                     wrap=True, max_width_chars=40))
+    link = Gtk.LinkButton(uri=AHL_URL, child=box, halign=Gtk.Align.START)
     link.add_css_class("flush-link")
     return link
-
-
-def ahl_note() -> Gtk.Widget:
-    """Under a crash: the app may run with the successor."""
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    box.append(label(_("The app may run with AHL, the successor of APK Starter: it uses Android's own framework, but "
-                       "needs more memory."), "caption", wrap=True, max_width_chars=56))
-    box.append(ahl_link("AHL", halign=Gtk.Align.START))
-    return box
 
 
 def app_image(row: AppRow | None, size: int) -> Gtk.Image:
@@ -115,7 +107,7 @@ class Dialog(Gtk.Window):
             box.append(label(body, wrap=True, max_width_chars=56, selectable=True))
         if extra is not None:
             box.append(extra)
-        self.successor = ahl_note() if successor else None
+        self.successor = ahl_link() if successor else None
         if self.successor is not None:
             box.append(self.successor)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=12)
@@ -597,7 +589,7 @@ class Window(Gtk.ApplicationWindow):
         for line in lines:
             box.append(label(line, "dim-label", selectable=True))
         box.append(Gtk.Separator(margin_top=8, margin_bottom=4))
-        box.append(ahl_link(_("Successor: AHL, with Android's own framework"), halign=Gtk.Align.START))
+        box.append(ahl_link())
         close = Gtk.Button(label=_("Close"), halign=Gtk.Align.END, margin_top=12)
         close.connect("clicked", lambda _b: win.destroy())
         box.append(close)
