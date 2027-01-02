@@ -11,6 +11,7 @@ and menu entries as a native build has them, the Flatpak's stay apart (README). 
 bundled libraries (GTK, GIO, GdkPixbuf, Mesa, PipeWire ...) already.
 """
 import hashlib
+import locale
 import os
 import platform
 import sys
@@ -23,6 +24,20 @@ CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.
             "/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem")
 # variables this file changes: their values from outside the AppImage are kept for a nested start
 SAVED = ("PATH", "XDG_DATA_DIRS")
+
+
+def lost_language(env) -> str | None:
+    """The desktop's language where the bundled C library finds no locale for it (Alpine, postmarketOS, a locale that
+    is not generated): quick-sharun's anylinux.so has set LC_ALL to one of the bundled locales then. gettext and ATL
+    follow LANGUAGE all the same."""
+    if env.get("LANGUAGE") or env.get("LC_ALL") not in ("C.UTF-8", "en_US.UTF-8"):
+        return None
+    name = env.get("LC_MESSAGES") or env.get("LANG") or ""
+    try:
+        locale.setlocale(locale.LC_MESSAGES, name)
+        return None                         # the system has it: LC_ALL is the user's own
+    except locale.Error:
+        return name.split(".")[0] or None
 
 
 def state_dir() -> str:
@@ -111,6 +126,8 @@ def main() -> None:
         env["SSL_CERT_FILE"] = env["APK_STARTER_TRUST_STORE"] = ca
     if bridge_root := digitalis_root(prefix, state_dir()):
         env["BERBERIS_SYSTEM_ROOT"] = bridge_root
+    if language := lost_language(env):
+        env["LANGUAGE"] = language
     for k in ("PYTHONHOME", "PYTHONPATH"):
         env.pop(k, None)
     python = os.path.join(here, "bin/python3")        # a link to sharun (sys.executable may be the bare program)

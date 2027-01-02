@@ -457,7 +457,8 @@ def remove_all(paths: Paths, purge: bool) -> tuple[list[str], list[str]]:
 
 
 def lang_from_env(env: Mapping[str, str]) -> str | None:
-    raw = env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or ""
+    # as gettext: LANGUAGE (a list) first
+    raw = env.get("LANGUAGE", "").split(":")[0] or env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or ""
     lang = raw.replace("@", ".").split(".")[0].split("_")[0]
     return lang.lower() if lang.isalpha() and lang not in ("C", "POSIX") else None
 
