@@ -57,7 +57,7 @@ def ask(info: ApkInfo, installer: str, update: bool, env: Mapping[str, str]) -> 
 
 
 def _dialog(env: Mapping[str, str], heading: str, body: str, buttons: list[tuple[str, str]],
-            successor: bool = False) -> str | None:
+            successor: str | None = None) -> str | None:
     """A message or question in a small window of its own, like ask(); the button chosen, None without a display."""
     if not any(env.get(v) for v in ("WAYLAND_DISPLAY", "DISPLAY")):
         return None

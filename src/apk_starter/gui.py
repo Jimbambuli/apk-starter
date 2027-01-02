@@ -44,7 +44,7 @@ CSS = """
 .welcome-title { font-size: 2em; font-weight: 700; }
 .welcome-button { font-size: 1.2em; min-width: 200px; padding: 10px 24px; }
 .section-title { font-weight: 700; }
-.flush-link { margin-left: -3px; padding-left: 0; padding-right: 0; border-left-width: 0; border-right-width: 0; }
+.flush-link { padding: 0; border-width: 0; min-height: 0; }
 .row-name { font-weight: 600; }
 .caption { font-size: 0.85em; }
 .actions > flowboxchild { padding: 0; }
@@ -68,16 +68,25 @@ def label(text: str = "", *classes: str, **kw) -> Gtk.Label:
 AHL_URL = "https://jimbambuli.github.io/ahl/"
 
 
-def ahl_link() -> Gtk.LinkButton:
-    """The successor: its logo and what it offers, a link to its page. In the About window and under a crash."""
-    box = Gtk.Box(spacing=10)
-    box.append(Gtk.Image(gicon=Gio.FileIcon.new(Gio.File.new_for_path(str(Path(__file__).with_name("ahl.svg")))),
-                         pixel_size=32, valign=Gtk.Align.CENTER))
-    box.append(label(_("Successor: AHL, with current AOSP. Much better compatibility, but it needs more RAM."),
-                     wrap=True, max_width_chars=40))
-    link = Gtk.LinkButton(uri=AHL_URL, child=box, halign=Gtk.Align.START)
+def ahl_note(heading: str) -> Gtk.Widget:
+    """The successor, under a line: logo, `heading`, what it offers and the link to its page. In the About window and
+    when an app crashed."""
+    text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    text.append(label(heading, "section-title", wrap=True, max_width_chars=40))
+    text.append(label(_("The successor of APK Starter with current AOSP: much better compatibility, but it needs more "
+                        "RAM."), "dim-label", wrap=True, max_width_chars=44))
+    link = Gtk.LinkButton(uri=AHL_URL, label=_("More about AHL"), halign=Gtk.Align.START)
     link.add_css_class("flush-link")
-    return link
+    text.append(link)
+    row = Gtk.Box(spacing=14)
+    row.append(Gtk.Image(gicon=Gio.FileIcon.new(Gio.File.new_for_path(str(Path(__file__).with_name("ahl.svg")))),
+                         pixel_size=48, valign=Gtk.Align.START))
+    row.append(text)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    box.append(Gtk.Separator(margin_top=6))
+    box.append(row)
+    box.link = link                                     # read by the layout probe
+    return box
 
 
 def app_image(row: AppRow | None, size: int) -> Gtk.Image:
@@ -92,11 +101,11 @@ def app_image(row: AppRow | None, size: int) -> Gtk.Image:
 
 class Dialog(Gtk.Window):
     """Question or message on top of the window: heading, text, optional extra widget, buttons (id, label);
-    `successor`: with the note on AHL."""
+    `successor`: the app that crashed, for the note on AHL."""
 
     def __init__(self, parent: Gtk.Window, heading: str, body: str, buttons: list[tuple[str, str]],
                  then: Callable[[str], None] | None = None, extra: Gtk.Widget | None = None,
-                 destructive: str | None = None, successor: bool = False):
+                 destructive: str | None = None, successor: str | None = None):
         super().__init__(transient_for=parent, modal=True, resizable=False, title="APK Starter",
                          default_width=420)
         self.heading, self.body, self.extra, self.then = heading, body, extra, then
@@ -107,9 +116,8 @@ class Dialog(Gtk.Window):
             box.append(label(body, wrap=True, max_width_chars=56, selectable=True))
         if extra is not None:
             box.append(extra)
-        self.successor = ahl_link() if successor else None
-        if self.successor is not None:
-            box.append(label(_("The app probably runs with AHL:"), wrap=True, max_width_chars=56))
+        if successor:
+            self.successor = ahl_note(_("{app} probably runs with AHL").format(app=successor))
             box.append(self.successor)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=12)
         for rid, text in buttons:
@@ -589,8 +597,7 @@ class Window(Gtk.ApplicationWindow):
         lines = component_lines(info, _("unknown"), splits.NATIVE_BRIDGE.is_file())
         for line in lines:
             box.append(label(line, "dim-label", selectable=True))
-        box.append(Gtk.Separator(margin_top=8, margin_bottom=4))
-        box.append(ahl_link())
+        box.append(ahl_note("AHL"))
         close = Gtk.Button(label=_("Close"), halign=Gtk.Align.END, margin_top=12)
         close.connect("clicked", lambda _b: win.destroy())
         box.append(close)
@@ -1039,7 +1046,7 @@ class Window(Gtk.ApplicationWindow):
         Dialog(self, _("{app} ended unexpectedly.").format(app=label_), "",
                [("close", _("Close")), ("logs", _("Open log folder"))],
                lambda resp: self.open_logs(recording) if resp == "logs" else None,
-               extra=label(meaning, "dim-label", "caption", wrap=True, max_width_chars=56), successor=True).present()
+               extra=label(meaning, "dim-label", "caption", wrap=True, max_width_chars=56), successor=label_).present()
 
     def open_logs(self, select: Path | None = None) -> None:
         """The log folder; with `select` the file manager shows that recording marked."""
