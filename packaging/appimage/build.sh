@@ -36,12 +36,14 @@ src=$(echo "$work"/src/apk-starter-*); version=${src##*/apk-starter-}
 mv "$src" "$work/src/apk-starter"; src=$work/src/apk-starter
 here=$src/packaging/appimage
 # what the AppImage brings besides the libraries the programs link: Mesa (GL, EGL, GBM, Vulkan), the sound modules,
-# GTK's icons, GIO's TLS module, GdkPixbuf's loaders
+# GTK's icons, GIO's TLS module, GdkPixbuf's loaders; pipewire-alsa: many systems make PipeWire the default of ALSA,
+# without its module ATL's sound fails there
 # shellcheck disable=SC2046
 apt-get install -y -qq --no-install-recommends $(grep -v '^#' "$src/native/packages-debian.txt") \
   glib-networking libgdk-pixbuf2.0-bin librsvg2-common webp-pixbuf-loader libglib2.0-bin adwaita-icon-theme \
-  libgl1-mesa-dri libegl-mesa0 libglx-mesa0 mesa-vulkan-drivers libgbm1 libasound2-plugins libpipewire-0.3-modules \
-  libspa-0.2-modules libpulse0 p11-kit p11-kit-modules fontconfig-config fonts-dejavu-core file curl binutils git >/dev/null
+  libgl1-mesa-dri libegl-mesa0 libglx-mesa0 mesa-vulkan-drivers libgbm1 libasound2-plugins pipewire-alsa \
+  libpipewire-0.3-modules libspa-0.2-modules libpulse0 p11-kit p11-kit-modules fontconfig-config fonts-dejavu-core \
+  file curl binutils git >/dev/null
 multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
 
 stamp "native build $version"
