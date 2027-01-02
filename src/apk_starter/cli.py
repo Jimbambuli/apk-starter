@@ -102,10 +102,17 @@ def _desktop_id(pkg: str) -> str:
     return f"{ENTRY_PREFIX}.{pkg}.desktop"
 
 
+def _replace_synced(tmp: Path, dest: Path) -> None:
+    """os.replace() once the data is on the disk: else a crash right after leaves `dest` empty."""
+    with open(tmp, "rb+") as f:
+        os.fsync(f.fileno())
+    os.replace(tmp, dest)
+
+
 def _write_atomic(dest: Path, data: bytes) -> None:
     tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
     tmp.write_bytes(data)
-    os.replace(tmp, dest)
+    _replace_synced(tmp, dest)
 
 
 @contextlib.contextmanager
@@ -127,7 +134,10 @@ def _install_splits(paths: Paths, pkg: str, parts: tuple[tuple[str, Path], ...])
         shutil.rmtree(tmp, ignore_errors=True)
         tmp.mkdir()
         for name, src in parts:
-            shutil.copyfile(src, tmp / paths.split_apk(pkg, name).name)
+            part = tmp / paths.split_apk(pkg, name).name
+            shutil.copyfile(src, part)
+            with open(part, "rb+") as f:                # as _replace_synced(): on the disk before the folder is renamed
+                os.fsync(f.fileno())
         if dest.exists():
             os.replace(dest, old)
         os.replace(tmp, dest)
@@ -173,7 +183,7 @@ def install_app(paths: Paths, info: ApkInfo, parts: tuple[tuple[str, Path], ...]
     if not (dest.exists() and os.path.samefile(info.path, dest)):
         tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
         shutil.copyfile(info.path, tmp)
-        os.replace(tmp, dest)
+        _replace_synced(tmp, dest)
     _install_splits(paths, info.package, parts)
     if info.icon and info.icon.startswith(_PNG_MAGIC):      # the .png file holds PNG data, never an SVG
         _write_atomic(paths.icon(info.package), info.icon)
