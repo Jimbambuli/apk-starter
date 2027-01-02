@@ -1,0 +1,28 @@
+# A new release is out: the pages of all older ones point to the latest (pages that do so already stay as they are).
+name: older releases
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  point-to-latest:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          latest=$(gh api "repos/$GH_REPO/releases/latest" -q .tag_name)
+          note="> **This is an older release.** The current version is on the [latest release page](https://github.com/$GH_REPO/releases/latest)."
+          gh api --paginate "repos/$GH_REPO/releases" -q '.[] | select(.draft | not) | .tag_name' | while read -r tag; do
+            [ "$tag" != "$latest" ] || continue
+            gh release view "$tag" --json body -q .body > body.md
+            head -n 1 body.md | grep -qF 'This is an older release.' && continue
+            { printf '%s\n\n' "$note"; cat body.md; } > new.md
+            gh release edit "$tag" --notes-file new.md
+          done
