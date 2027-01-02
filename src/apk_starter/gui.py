@@ -42,7 +42,7 @@ TEXT_CHARS = 64                 # readable line length of the details' texts
 CSS = """
 .app-name { font-size: 1.7em; font-weight: 700; }
 .welcome-title { font-size: 2em; font-weight: 700; }
-.welcome-button { font-size: 1.2em; min-width: 240px; padding: 10px 24px; }
+.welcome-button { font-size: 1.2em; min-width: 200px; padding: 10px 24px; }
 .section-title { font-weight: 700; }
 .row-name { font-weight: 600; }
 .caption { font-size: 0.85em; }
@@ -213,7 +213,10 @@ class Window(Gtk.ApplicationWindow):
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
         self.stack.add_named(Gtk.Box(), "loading")
-        self.stack.add_named(apps, "list")
+        # list and details side by side may need more than a phone has: the window must still get that narrow, only
+        # then do_size_allocate() shows one page at a time (EXTERNAL: no scroll bar, no minimum width)
+        self.stack.add_named(Gtk.ScrolledWindow(child=apps, hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                                                vscrollbar_policy=Gtk.PolicyType.NEVER), "list")
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.append(self.stack)
@@ -227,7 +230,8 @@ class Window(Gtk.ApplicationWindow):
 
         drop_hint = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER)
         drop_hint.append(Gtk.Image(icon_name=APP_ID, pixel_size=96))
-        drop_hint.append(label(_("Drop the APK to install it"), "welcome-title", xalign=0.5))
+        drop_hint.append(label(_("Drop the APK to install it"), "welcome-title", xalign=0.5, wrap=True,
+                               justify=Gtk.Justification.CENTER))
         zone = Gtk.Box(hexpand=True, vexpand=True)
         zone.add_css_class("drop-zone")
         drop_hint.set_hexpand(True)
@@ -311,9 +315,10 @@ class Window(Gtk.ApplicationWindow):
         """No app yet: the list column is hidden, this fills the window. The two ways
         to a first app as big buttons: Aurora Store, an APK file."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, valign=Gtk.Align.CENTER,
-                      halign=Gtk.Align.CENTER, vexpand=True, margin_start=24, margin_end=24)
+                      halign=Gtk.Align.CENTER, vexpand=True)
         box.append(Gtk.Image(icon_name=APP_ID, pixel_size=128, margin_bottom=8))
-        self.welcome_title = label(_("Android apps on your Linux desktop"), "welcome-title", xalign=0.5, wrap=True)
+        self.welcome_title = label(_("Android apps on your Linux desktop"), "welcome-title", xalign=0.5, wrap=True,
+                                   justify=Gtk.Justification.CENTER)
         box.append(self.welcome_title)
         box.append(label(_("Get apps with Aurora Store or open an APK file – they start like normal programs."),
                          "dim-label", xalign=0.5, wrap=True, max_width_chars=48, justify=Gtk.Justification.CENTER))

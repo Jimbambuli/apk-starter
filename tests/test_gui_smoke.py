@@ -122,6 +122,19 @@ def test_details_buttons_fit_a_phone_in_every_language(tmp_path, lang):
 
 
 @needs_broadway
+def test_welcome_page_fits_a_phone(tmp_path):
+    """No app yet, 360 px: the two buttons, «+» and the main menu are inside the window."""
+    (tmp_path / "apps").mkdir()
+    (tmp_path / "window.json").write_text(json.dumps({"width": 360, "height": 700}))
+    with broadway() as env:
+        out = subprocess.run([sys.executable, str(HERE / "gui_phone_probe.py"), str(tmp_path)],
+                             env=env, capture_output=True, text=True, timeout=60)
+    report = json.loads(out.stdout.strip().splitlines()[-1])
+    assert report["width"] <= 360, (report, out.stderr)
+    assert all(0 <= left and right <= report["width"] for left, right in report["buttons"]), report
+
+
+@needs_broadway
 def test_search_sort_keys_narrow_layout_and_remembered_state(tmp_path):
     d = tmp_path / "d"
     (d / "apps").mkdir(parents=True)
