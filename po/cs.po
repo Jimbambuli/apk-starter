@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: apk-starter\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2027-01-02 07:02+0000\n"
+"POT-Creation-Date: 2027-01-02 07:16+0000\n"
 "PO-Revision-Date: 2026-11-01 13:45+0100\n"
 "Last-Translator: Jimbambuli (machine-assisted)\n"
 "Language-Team: none\n"
@@ -23,7 +23,7 @@ msgstr "APK Starter"
 
 #: data/io.github.Jimbambuli.ApkStarter.desktop.in:3
 #: data/io.github.Jimbambuli.ApkStarter.metainfo.xml.in:5
-#: src/apk_starter/gui.py:577
+#: src/apk_starter/gui.py:589
 msgid "Run Android apps on the Linux desktop"
 msgstr "Spouštění aplikací pro Android na linuxové ploše"
 
@@ -149,7 +149,7 @@ msgstr "stažený Aurora Store není podepsán Aurora OSS (certifikát {found});
 msgid "the downloaded file is not Aurora Store {code}"
 msgstr "stažený soubor není Aurora Store {code}"
 
-#: src/apk_starter/aurora.py:87 src/apk_starter/gui.py:1122
+#: src/apk_starter/aurora.py:87 src/apk_starter/gui.py:1132
 msgid "Downloading Aurora Store from F-Droid…"
 msgstr "Stahování Aurora Store z F-Droid…"
 
@@ -319,7 +319,7 @@ msgstr "běhové prostředí Androidu nebylo možné připravit předem: {reason
 msgid "Preparing…"
 msgstr "Příprava…"
 
-#: src/apk_starter/cli.py:746 src/apk_starter/gui.py:1169
+#: src/apk_starter/cli.py:746 src/apk_starter/gui.py:1179
 msgid "Updating the menu entry…"
 msgstr "Aktualizace položky nabídky…"
 
@@ -332,13 +332,13 @@ msgstr "Příprava aplikací pro tento počítač…"
 msgid "{app} keeps its old menu entry: {reason}"
 msgstr "{app} si ponechá starou položku nabídky: {reason}"
 
-#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:1036
+#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:1046
 #, python-brace-format
 msgid "{app} ended unexpectedly."
 msgstr "{app} neočekávaně skončila."
 
-#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:361
-#: src/apk_starter/gui.py:591 src/apk_starter/gui.py:1037
+#: src/apk_starter/cli.py:840 src/apk_starter/gui.py:373
+#: src/apk_starter/gui.py:601 src/apk_starter/gui.py:1047
 #: src/apk_starter/install_request.py:86
 msgid "Close"
 msgstr "Zavřít"
@@ -377,318 +377,318 @@ msgstr "neočekávaná chyba: {error}"
 msgid "the window needs GTK 4: {reason}"
 msgstr "okno vyžaduje GTK 4: {reason}"
 
-#: src/apk_starter/gui.py:56
+#: src/apk_starter/gui.py:57
 msgid "never"
 msgstr "nikdy"
 
-#: src/apk_starter/gui.py:73
+#: src/apk_starter/gui.py:85
 msgid "The app may run with AHL, the successor of APK Starter: it uses Android's own framework, but needs more memory."
 msgstr "Aplikace možná poběží v AHL, nástupci APK Starter: používá vlastní framework Androidu, ale potřebuje více paměti."
 
-#: src/apk_starter/gui.py:168
+#: src/apk_starter/gui.py:180
 msgid "Search apps"
 msgstr "Hledat aplikace"
 
-#: src/apk_starter/gui.py:173
+#: src/apk_starter/gui.py:185
 msgid "Name"
 msgstr "Název"
 
-#: src/apk_starter/gui.py:173 src/apk_starter/gui.py:819
+#: src/apk_starter/gui.py:185 src/apk_starter/gui.py:829
 msgid "Last started"
 msgstr "Naposledy spuštěno"
 
-#: src/apk_starter/gui.py:173
+#: src/apk_starter/gui.py:185
 msgid "Last installed"
 msgstr "Naposledy nainstalováno"
 
-#: src/apk_starter/gui.py:174
+#: src/apk_starter/gui.py:186
 msgid "Data size"
 msgstr "Velikost dat"
 
-#: src/apk_starter/gui.py:176
+#: src/apk_starter/gui.py:188
 msgid "Sort"
 msgstr "Řadit"
 
-#: src/apk_starter/gui.py:181 src/apk_starter/gui.py:214
+#: src/apk_starter/gui.py:193 src/apk_starter/gui.py:226
 msgid "Add apps"
 msgstr "Přidat aplikace"
 
-#: src/apk_starter/gui.py:183
+#: src/apk_starter/gui.py:195
 msgid "About APK Starter"
 msgstr "O aplikaci APK Starter"
 
-#: src/apk_starter/gui.py:184 src/apk_starter/gui.py:216
+#: src/apk_starter/gui.py:196 src/apk_starter/gui.py:228
 msgid "Main menu"
 msgstr "Hlavní nabídka"
 
-#: src/apk_starter/gui.py:196
+#: src/apk_starter/gui.py:208
 msgid "No app matches."
 msgstr "Žádná aplikace neodpovídá."
 
-#: src/apk_starter/gui.py:204 src/apk_starter/launch.py:114
+#: src/apk_starter/gui.py:216 src/apk_starter/launch.py:114
 msgid "Back"
 msgstr "Zpět"
 
-#: src/apk_starter/gui.py:249
+#: src/apk_starter/gui.py:261
 msgid "Drop the APK to install it"
 msgstr "Pusťte APK pro instalaci"
 
-#: src/apk_starter/gui.py:336
+#: src/apk_starter/gui.py:348
 msgid "Android apps on your Linux desktop"
 msgstr "Aplikace pro Android na vaší linuxové ploše"
 
-#: src/apk_starter/gui.py:339
+#: src/apk_starter/gui.py:351
 msgid "Get apps with Aurora Store or open an APK file – they start like normal programs."
 msgstr "Získejte aplikace přes Aurora Store nebo otevřete soubor APK – spouštějí se jako běžné programy."
 
-#: src/apk_starter/gui.py:343
+#: src/apk_starter/gui.py:355
 msgid "Get apps"
 msgstr "Získat aplikace"
 
-#: src/apk_starter/gui.py:344
+#: src/apk_starter/gui.py:356
 msgid "Sets up Aurora Store: free apps from Google Play. Sign in anonymously there: Google can block your own account."
 msgstr "Nastaví Aurora Store: bezplatné aplikace z Google Play. Tam se přihlaste anonymně: Google může váš vlastní účet zablokovat."
 
-#: src/apk_starter/gui.py:346
+#: src/apk_starter/gui.py:358
 msgid "Open APK…"
 msgstr "Otevřít APK…"
 
-#: src/apk_starter/gui.py:347
+#: src/apk_starter/gui.py:359
 msgid "Or drop an APK file into this window, or double-click it in the file manager."
 msgstr "Nebo přetáhněte soubor APK do tohoto okna, případně na něj dvakrát klikněte ve správci souborů."
 
-#: src/apk_starter/gui.py:443
+#: src/apk_starter/gui.py:455
 msgid "Prepared for this computer"
 msgstr "Připraveno pro tento počítač"
 
-#: src/apk_starter/gui.py:443
+#: src/apk_starter/gui.py:455
 msgid "Not prepared yet (done at the next start)"
 msgstr "Zatím nepřipraveno (proběhne při příštím spuštění)"
 
-#: src/apk_starter/gui.py:531
+#: src/apk_starter/gui.py:543
 msgid "Cannot read the app list"
 msgstr "Nelze načíst seznam aplikací"
 
-#: src/apk_starter/gui.py:581
-msgid "Successor: AHL, with Android's own framework"
-msgstr "Nástupce: AHL, s vlastním frameworkem Androidu"
-
-#: src/apk_starter/gui.py:584
+#: src/apk_starter/gui.py:592
 msgid "GPL-3.0-or-later. This program comes with absolutely no warranty."
 msgstr "GPL-3.0 nebo novější. Tento program je poskytován bez jakékoli záruky."
 
-#: src/apk_starter/gui.py:587 src/apk_starter/gui.py:600
+#: src/apk_starter/gui.py:595 src/apk_starter/gui.py:610
 msgid "Components"
 msgstr "Komponenty"
 
-#: src/apk_starter/gui.py:588
+#: src/apk_starter/gui.py:596
 msgid "unknown"
 msgstr "neznámý"
 
-#: src/apk_starter/gui.py:610
+#: src/apk_starter/gui.py:600
+msgid "Successor: AHL, with Android's own framework"
+msgstr "Nástupce: AHL, s vlastním frameworkem Androidu"
+
+#: src/apk_starter/gui.py:620
 msgid "Install APK…"
 msgstr "Instalovat APK…"
 
-#: src/apk_starter/gui.py:611
+#: src/apk_starter/gui.py:621
 msgid "Get apps (Aurora Store)"
 msgstr "Získat aplikace (Aurora Store)"
 
-#: src/apk_starter/gui.py:613
+#: src/apk_starter/gui.py:623
 msgid "Set up microG…"
 msgstr "Nastavit microG…"
 
-#: src/apk_starter/gui.py:714 src/apk_starter/gui.py:919
+#: src/apk_starter/gui.py:724 src/apk_starter/gui.py:929
 msgid "Could not save the setting"
 msgstr "Nastavení nelze uložit"
 
-#: src/apk_starter/gui.py:782
+#: src/apk_starter/gui.py:792
 msgid "Starting…"
 msgstr "Spouštění…"
 
-#: src/apk_starter/gui.py:784 src/apk_starter/gui.py:786
+#: src/apk_starter/gui.py:794 src/apk_starter/gui.py:796
 msgid "Start"
 msgstr "Spustit"
 
-#: src/apk_starter/gui.py:789
+#: src/apk_starter/gui.py:799
 msgid "Uninstall…"
 msgstr "Odinstalovat…"
 
-#: src/apk_starter/gui.py:792
+#: src/apk_starter/gui.py:802
 msgid "Debug is on"
 msgstr "Ladění je zapnuto"
 
-#: src/apk_starter/gui.py:799
+#: src/apk_starter/gui.py:809
 msgid "Delete data…"
 msgstr "Smazat data…"
 
-#: src/apk_starter/gui.py:815
+#: src/apk_starter/gui.py:825
 msgid "Version"
 msgstr "Verze"
 
-#: src/apk_starter/gui.py:816
+#: src/apk_starter/gui.py:826
 msgid "Target SDK"
 msgstr "Cílové SDK"
 
-#: src/apk_starter/gui.py:817
+#: src/apk_starter/gui.py:827
 msgid "Architecture"
 msgstr "Architektura"
 
-#: src/apk_starter/gui.py:818
+#: src/apk_starter/gui.py:828
 msgid "Installed"
 msgstr "Nainstalováno"
 
-#: src/apk_starter/gui.py:820
+#: src/apk_starter/gui.py:830
 msgid "Data"
 msgstr "Data"
 
-#: src/apk_starter/gui.py:820
+#: src/apk_starter/gui.py:830
 msgid "no data"
 msgstr "žádná data"
 
-#: src/apk_starter/gui.py:821
+#: src/apk_starter/gui.py:831
 msgid "Status"
 msgstr "Stav"
 
-#: src/apk_starter/gui.py:848
+#: src/apk_starter/gui.py:858
 msgid "Permissions"
 msgstr "Oprávnění"
 
-#: src/apk_starter/gui.py:866
+#: src/apk_starter/gui.py:876
 msgid "Menu entry"
 msgstr "Položka v nabídce"
 
-#: src/apk_starter/gui.py:876
+#: src/apk_starter/gui.py:886
 msgid "Remove from menu"
 msgstr "Odebrat z nabídky"
 
-#: src/apk_starter/gui.py:876
+#: src/apk_starter/gui.py:886
 msgid "Add to menu"
 msgstr "Přidat do nabídky"
 
-#: src/apk_starter/gui.py:881
+#: src/apk_starter/gui.py:891
 msgid "Appearance"
 msgstr "Vzhled"
 
-#: src/apk_starter/gui.py:882
+#: src/apk_starter/gui.py:892
 msgid "Window bar"
 msgstr "Lišta okna"
 
-#: src/apk_starter/gui.py:883
+#: src/apk_starter/gui.py:893
 msgid "With back button"
 msgstr "S tlačítkem Zpět"
 
-#: src/apk_starter/gui.py:883
+#: src/apk_starter/gui.py:893
 msgid "From the system"
 msgstr "Ze systému"
 
-#: src/apk_starter/gui.py:884
+#: src/apk_starter/gui.py:894
 msgid "From the system + navigation bar"
 msgstr "Ze systému + navigační lišta"
 
-#: src/apk_starter/gui.py:892
+#: src/apk_starter/gui.py:902
 msgid "Android version"
 msgstr "Verze systému Android"
 
-#: src/apk_starter/gui.py:895
+#: src/apk_starter/gui.py:905
 msgid "Standard (target SDK)"
 msgstr "Výchozí (cílové SDK)"
 
-#: src/apk_starter/gui.py:902
+#: src/apk_starter/gui.py:912
 msgid "Input"
 msgstr "Vstup"
 
-#: src/apk_starter/gui.py:904
+#: src/apk_starter/gui.py:914
 msgid "Mouse as touch"
 msgstr "Myš jako dotyk"
 
-#: src/apk_starter/gui.py:906
+#: src/apk_starter/gui.py:916
 msgid "The left mouse button acts as a finger, for games that ignore the mouse"
 msgstr "Levé tlačítko myši funguje jako prst, pro hry, které myš ignorují"
 
-#: src/apk_starter/gui.py:912
+#: src/apk_starter/gui.py:922
 msgid "Report updates"
 msgstr "Hlásit aktualizace"
 
-#: src/apk_starter/gui.py:925
+#: src/apk_starter/gui.py:935
 msgid "Updates"
 msgstr "Aktualizace"
 
-#: src/apk_starter/gui.py:930
+#: src/apk_starter/gui.py:940
 msgid "Advanced"
 msgstr "Pokročilé"
 
-#: src/apk_starter/gui.py:931 src/apk_starter/gui.py:963
+#: src/apk_starter/gui.py:941 src/apk_starter/gui.py:973
 msgid "Debug"
 msgstr "Ladění"
 
-#: src/apk_starter/gui.py:932 src/apk_starter/gui.py:963
+#: src/apk_starter/gui.py:942 src/apk_starter/gui.py:973
 msgid "Debug full"
 msgstr "Debug úplný"
 
-#: src/apk_starter/gui.py:933
+#: src/apk_starter/gui.py:943
 msgid "The archive contains everything in plain text, also passwords and personal data – do not pass it on"
 msgstr "Archiv obsahuje vše čitelným textem, včetně hesel a osobních údajů – nepředávat dál"
 
-#: src/apk_starter/gui.py:953
+#: src/apk_starter/gui.py:963
 msgid "While Debug is on, the app runs more slowly."
 msgstr "Dokud je Debug zapnutý, aplikace běží pomaleji."
 
-#: src/apk_starter/gui.py:961
+#: src/apk_starter/gui.py:971
 msgid "Recordings"
 msgstr "Záznamy"
 
-#: src/apk_starter/gui.py:964 src/apk_starter/gui.py:1037
+#: src/apk_starter/gui.py:974 src/apk_starter/gui.py:1047
 msgid "Open log folder"
 msgstr "Otevřít složku protokolů"
 
-#: src/apk_starter/gui.py:987
+#: src/apk_starter/gui.py:997
 #, python-brace-format
 msgid "Cannot start {app}"
 msgstr "Aplikaci {app} nelze spustit"
 
-#: src/apk_starter/gui.py:1047 src/apk_starter/gui.py:1056
+#: src/apk_starter/gui.py:1057 src/apk_starter/gui.py:1066
 msgid "Cannot open the log folder"
 msgstr "Nelze otevřít složku protokolů"
 
-#: src/apk_starter/gui.py:1060
+#: src/apk_starter/gui.py:1070
 msgid "Android apps"
 msgstr "Aplikace pro Android"
 
-#: src/apk_starter/gui.py:1066
+#: src/apk_starter/gui.py:1076
 msgid "Install APK"
 msgstr "Instalovat APK"
 
-#: src/apk_starter/gui.py:1097 src/apk_starter/gui.py:1120
+#: src/apk_starter/gui.py:1107 src/apk_starter/gui.py:1130
 #, python-brace-format
 msgid "{app} installed"
 msgstr "Aplikace {app} nainstalována"
 
-#: src/apk_starter/gui.py:1099 src/apk_starter/install_request.py:91
+#: src/apk_starter/gui.py:1109 src/apk_starter/install_request.py:91
 msgid "This app uses Google services. Set up microG?"
 msgstr "Tato aplikace používá služby Google. Nastavit microG?"
 
-#: src/apk_starter/gui.py:1099 src/apk_starter/install_request.py:93
+#: src/apk_starter/gui.py:1109 src/apk_starter/install_request.py:93
 msgid "Not now"
 msgstr "Teď ne"
 
-#: src/apk_starter/gui.py:1100
+#: src/apk_starter/gui.py:1110
 msgid "Installing…"
 msgstr "Instalace…"
 
-#: src/apk_starter/gui.py:1103
+#: src/apk_starter/gui.py:1113
 #, python-brace-format
 msgid "Cannot install {file}"
 msgstr "{file} nelze nainstalovat"
 
-#: src/apk_starter/gui.py:1125
+#: src/apk_starter/gui.py:1135
 msgid "Cannot set up Aurora Store"
 msgstr "Aurora Store nelze nastavit"
 
-#: src/apk_starter/gui.py:1126
+#: src/apk_starter/gui.py:1136
 msgid "Set up Aurora Store?"
 msgstr "Nastavit Aurora Store?"
 
-#: src/apk_starter/gui.py:1127
+#: src/apk_starter/gui.py:1137
 msgid ""
 "Free apps from Google Play. Downloaded from F-Droid and checked.\n"
 "\n"
@@ -698,96 +698,96 @@ msgstr ""
 "\n"
 "Přihlaste se anonymně: Google může váš vlastní účet zablokovat."
 
-#: src/apk_starter/gui.py:1129 src/apk_starter/gui.py:1149
-#: src/apk_starter/gui.py:1154 src/apk_starter/install_request.py:30
+#: src/apk_starter/gui.py:1139 src/apk_starter/gui.py:1159
+#: src/apk_starter/gui.py:1164 src/apk_starter/install_request.py:30
 #: src/apk_starter/install_request.py:153
 msgid "Cancel"
 msgstr "Zrušit"
 
-#: src/apk_starter/gui.py:1129 src/apk_starter/gui.py:1149
+#: src/apk_starter/gui.py:1139 src/apk_starter/gui.py:1159
 #: src/apk_starter/install_request.py:93
 msgid "Set up"
 msgstr "Nastavit"
 
-#: src/apk_starter/gui.py:1138
+#: src/apk_starter/gui.py:1148
 msgid "microG is set up"
 msgstr "microG je nastaven"
 
-#: src/apk_starter/gui.py:1139 src/apk_starter/microg.py:121
+#: src/apk_starter/gui.py:1149 src/apk_starter/microg.py:121
 msgid "Downloading microG…"
 msgstr "Stahování microG…"
 
-#: src/apk_starter/gui.py:1142
+#: src/apk_starter/gui.py:1152
 msgid "Cannot set up microG"
 msgstr "microG nelze nastavit"
 
-#: src/apk_starter/gui.py:1146
+#: src/apk_starter/gui.py:1156
 msgid "Set up microG?"
 msgstr "Nastavit microG?"
 
-#: src/apk_starter/gui.py:1147 src/apk_starter/install_request.py:92
+#: src/apk_starter/gui.py:1157 src/apk_starter/install_request.py:92
 msgid "Google services for apps (push messages, sign-in). Downloaded from the official microG repository and checked."
 msgstr "Služby Google pro aplikace (push oznámení, přihlášení). Staženo z oficiálního repozitáře microG a ověřeno."
 
-#: src/apk_starter/gui.py:1159
+#: src/apk_starter/gui.py:1169
 #, python-brace-format
 msgid "Delete the data of {app}?"
 msgstr "Smazat data aplikace {app}?"
 
-#: src/apk_starter/gui.py:1160
+#: src/apk_starter/gui.py:1170
 msgid "The app stays installed. Its settings, accounts and files are deleted. Close the app first."
 msgstr "Aplikace zůstane nainstalována. Její nastavení, účty a soubory budou smazány. Nejprve aplikaci zavřete."
 
-#: src/apk_starter/gui.py:1161
+#: src/apk_starter/gui.py:1171
 msgid "Delete Data"
 msgstr "Smazat data"
 
-#: src/apk_starter/gui.py:1162
+#: src/apk_starter/gui.py:1172
 msgid "Deleting data…"
 msgstr "Mazání dat…"
 
-#: src/apk_starter/gui.py:1163
+#: src/apk_starter/gui.py:1173
 #, python-brace-format
 msgid "Cannot delete the data of {app}"
 msgstr "Data aplikace {app} nelze smazat"
 
-#: src/apk_starter/gui.py:1170
+#: src/apk_starter/gui.py:1180
 #, python-brace-format
 msgid "Cannot change the menu entry of {app}"
 msgstr "Položku v nabídce pro {app} nelze změnit"
 
-#: src/apk_starter/gui.py:1174 src/apk_starter/install_request.py:153
+#: src/apk_starter/gui.py:1184 src/apk_starter/install_request.py:153
 msgid "Also delete app data"
 msgstr "Smazat i data aplikace"
 
-#: src/apk_starter/gui.py:1181
+#: src/apk_starter/gui.py:1191
 #, python-brace-format
 msgid "{app} uninstalled"
 msgstr "Aplikace {app} odinstalována"
 
-#: src/apk_starter/gui.py:1182 src/apk_starter/install_request.py:153
+#: src/apk_starter/gui.py:1192 src/apk_starter/install_request.py:153
 #, python-brace-format
 msgid "Uninstall {app}?"
 msgstr "Odinstalovat aplikaci {app}?"
 
-#: src/apk_starter/gui.py:1183
+#: src/apk_starter/gui.py:1193
 msgid "The app and its menu entry are removed. Close the app first."
 msgstr "Aplikace a její položka v nabídce budou odstraněny. Nejprve aplikaci zavřete."
 
-#: src/apk_starter/gui.py:1183 src/apk_starter/install_request.py:153
+#: src/apk_starter/gui.py:1193 src/apk_starter/install_request.py:153
 msgid "Uninstall"
 msgstr "Odinstalovat"
 
-#: src/apk_starter/gui.py:1184
+#: src/apk_starter/gui.py:1194
 msgid "Uninstalling…"
 msgstr "Odinstalace…"
 
-#: src/apk_starter/gui.py:1186
+#: src/apk_starter/gui.py:1196
 #, python-brace-format
 msgid "Cannot uninstall {app}"
 msgstr "Aplikaci {app} nelze odinstalovat"
 
-#: src/apk_starter/gui.py:1339
+#: src/apk_starter/gui.py:1349
 msgid "Without a sandbox"
 msgstr "Bez izolace"
 

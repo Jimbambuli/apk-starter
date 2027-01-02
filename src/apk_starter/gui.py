@@ -592,12 +592,12 @@ class Window(Gtk.ApplicationWindow):
         box.append(label(_("GPL-3.0-or-later. This program comes with absolutely no warranty."), "dim-label",
                          "caption", xalign=0.5, halign=Gtk.Align.CENTER, wrap=True, max_width_chars=48))
         box.append(Gtk.Separator(margin_top=8, margin_bottom=4))
-        box.append(ahl_link(_("Successor: AHL, with Android's own framework"), halign=Gtk.Align.START))
-        box.append(Gtk.Separator(margin_top=4, margin_bottom=4))
         box.append(label(_("Components"), "section-title"))
         lines = component_lines(info, _("unknown"), splits.NATIVE_BRIDGE.is_file())
         for line in lines:
             box.append(label(line, "dim-label", selectable=True))
+        box.append(Gtk.Separator(margin_top=8, margin_bottom=4))
+        box.append(ahl_link(_("Successor: AHL, with Android's own framework"), halign=Gtk.Align.START))
         close = Gtk.Button(label=_("Close"), halign=Gtk.Align.END, margin_top=12)
         close.connect("clicked", lambda _b: win.destroy())
         box.append(close)
