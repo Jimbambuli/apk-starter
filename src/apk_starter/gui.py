@@ -67,12 +67,21 @@ def label(text: str = "", *classes: str, **kw) -> Gtk.Label:
 AHL_URL = "https://jimbambuli.github.io/ahl/"
 
 
+def ahl_link(text: str, **kw) -> Gtk.LinkButton:
+    """A link to AHL's page with its logo."""
+    box = Gtk.Box(spacing=8)
+    box.append(Gtk.Image(gicon=Gio.FileIcon.new(Gio.File.new_for_path(str(Path(__file__).with_name("ahl.svg")))),
+                         pixel_size=32))
+    box.append(label(text, wrap=True, max_width_chars=32))
+    return Gtk.LinkButton(uri=AHL_URL, child=box, **kw)
+
+
 def ahl_note() -> Gtk.Widget:
     """Under a crash: the app may run with the successor."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     box.append(label(_("The app may run with AHL, the successor of APK Starter: it uses Android's own framework, but "
                        "needs more memory."), "caption", wrap=True, max_width_chars=56))
-    box.append(Gtk.LinkButton(uri=AHL_URL, label="AHL", halign=Gtk.Align.START))
+    box.append(ahl_link("AHL", halign=Gtk.Align.START))
     return box
 
 
@@ -577,10 +586,7 @@ class Window(Gtk.ApplicationWindow):
         box.append(label(_("Run Android apps on the Linux desktop"), xalign=0.5, halign=Gtk.Align.CENTER,
                          wrap=True, max_width_chars=40))
         box.append(Gtk.LinkButton(uri=website, label="GitHub", halign=Gtk.Align.CENTER))
-        successor = Gtk.LinkButton(uri=AHL_URL, halign=Gtk.Align.CENTER)
-        successor.set_child(label(_("Successor: AHL, with Android's own framework"), xalign=0.5, wrap=True,
-                                  justify=Gtk.Justification.CENTER))
-        box.append(successor)
+        box.append(ahl_link(_("Successor: AHL, with Android's own framework"), halign=Gtk.Align.CENTER))
         box.append(label(_("GPL-3.0-or-later. This program comes with absolutely no warranty."), "dim-label",
                          "caption", xalign=0.5, halign=Gtk.Align.CENTER, wrap=True, max_width_chars=48))
         box.append(Gtk.Separator(margin_top=8, margin_bottom=4))

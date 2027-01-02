@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="24 14 464 464" role="img" aria-labelledby="title">
+  <title id="title">AHL</title>
+  <!-- a penguin with antennas; transparent, for light and dark desktops -->
+  <defs>
+    <linearGradient id="green" gradientUnits="userSpaceOnUse" x1="0" y1="90" x2="0" y2="430"><stop stop-color="#34BC7E"/><stop offset="1" stop-color="#1B8F5C"/></linearGradient>
+    <linearGradient id="orange" gradientUnits="userSpaceOnUse" x1="0" y1="296" x2="0" y2="392"><stop stop-color="#FFC93C"/><stop offset="1" stop-color="#F0930A"/></linearGradient>
+  </defs>
+  <path fill="url(#green)" d="M199.84 107.08 L169.84 47.08 A11 11 0 0 0 150.16 56.92 L180.16 116.92 Z M331.84 116.92 L361.84 56.92 A11 11 0 0 0 342.16 47.08 L312.16 107.08 Z M136 44 a20 20 0 1 0 40 0 a20 20 0 1 0 -40 0 Z M336 44 a20 20 0 1 0 40 0 a20 20 0 1 0 -40 0 Z M256 92 C146 92 72 180 72 292 C72 392 146 452 256 452 C366 452 440 392 440 292 C440 180 366 92 256 92 Z"/>
+  <path fill="#FFF" d="M256 236 C236 196 200 180 168 184 C126 190 106 232 108 284 C112 366 176 424 256 424 C336 424 400 366 404 284 C406 232 386 190 344 184 C312 180 276 196 256 236 Z"/>
+  <path fill="#10151B" d="M164 276 a22 22 0 1 0 44 0 a22 22 0 1 0 -44 0 Z M304 276 a22 22 0 1 0 44 0 a22 22 0 1 0 -44 0 Z"/>
+  <path fill="#FFF" d="M187 268 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0 Z M327 268 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0 Z"/>
+  <path fill="url(#orange)" d="M256 296 C284 296 312 312 312 326 C312 344 280 366 256 366 C232 366 200 344 200 326 C200 312 228 296 256 296 Z"/>
+  <path fill="none" stroke="#B86E00" stroke-width="9" stroke-linecap="round" d="M218 328 Q256 348 294 328"/>
+</svg>
