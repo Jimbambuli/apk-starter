@@ -124,9 +124,10 @@ modules:
       - -Dx11=disabled
       - -Dheaders=false
     sources:
-      - type: archive
-        url: https://gitlab.freedesktop.org/glvnd/libglvnd/-/archive/v1.7.0/libglvnd-v1.7.0.tar.gz
-        sha256: 2b6e15b06aafb4c0b6e2348124808cbd9b291c647299eaaba2e3202f51ff2f3d
+      # git, not GitLab's archive: that is packed anew now and then, with another checksum
+      - type: git
+        url: https://gitlab.freedesktop.org/glvnd/libglvnd.git
+        commit: faa23f21fc677af5792825dc30cb1ccef4bf33a6
     post-install:
       - rm -f ${FLATPAK_DEST}/lib/libGLdispatch.so* ${FLATPAK_DEST}/lib/libOpenGL.so* ${FLATPAK_DEST}/lib/libGLESv1_CM.so
       - rm -f ${FLATPAK_DEST}/lib/pkgconfig/glesv1_cm.pc ${FLATPAK_DEST}/lib/pkgconfig/opengl.pc ${FLATPAK_DEST}/lib/pkgconfig/libglvnd.pc
@@ -303,7 +304,7 @@ modules:
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
         branch: fix-r22
-        commit: 3af542a550042a464b29b42451cedf488bf34d1e
+        commit: 15a2c22ed75fac11f20f8001b73c9880facf52a5
 
   # atl-doctor (public, fixed commit): JVMTI agent and trace counter for Log/Debug, its Python package for the
   # Debug recorder and packer (`atl-doctor pack`), and the stub list of exactly this ATL (for stub hits). The whole
@@ -328,7 +329,7 @@ modules:
         commit: 4a7598ce4ce571ffe7a2599ccacdeaab067e28d0
       - type: git
         url: https://github.com/Jimbambuli/android_translation_layer.git
-        commit: 3af542a550042a464b29b42451cedf488bf34d1e
+        commit: 15a2c22ed75fac11f20f8001b73c9880facf52a5
         dest: atl-src
 
   - name: apk-starter

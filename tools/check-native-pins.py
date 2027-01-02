@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The native build (native/) must use exactly the sources of the Flatpak manifest, the one place where the
 versions are set: every git source of the manifest needs a wrap in native/subprojects with the same URL and
-commit and the other way round, and native/tool-jars.txt the same jar URLs and sha256 sums.
+commit (FLATPAK_ONLY aside) and the other way round, and native/tool-jars.txt the same jar URLs and sha256 sums.
 
   tools/check-native-pins.py [REPO]      exit 0: equal, 1: a difference (printed)
 """
@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 
 MANIFEST = "io.github.Jimbambuli.ApkStarter.yml"
+# the native build uses the distribution's
+FLATPAK_ONLY = {"https://gitlab.freedesktop.org/glvnd/libglvnd.git"}
 
 
 def manifest_sources(text: str) -> list[dict[str, str]]:
@@ -30,7 +32,7 @@ def manifest_sources(text: str) -> list[dict[str, str]]:
 
 def check(repo: Path) -> list[str]:
     sources = manifest_sources((repo / MANIFEST).read_text(encoding="utf-8"))
-    git = {(s["url"], s["commit"]) for s in sources if s["type"] == "git"}
+    git = {(s["url"], s["commit"]) for s in sources if s["type"] == "git" and s["url"] not in FLATPAK_ONLY}
     jars = {(s["url"], s["sha256"]) for s in sources if s["type"] == "file" and s.get("url", "").endswith(".jar")}
 
     wraps = set()
