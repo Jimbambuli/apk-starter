@@ -44,6 +44,7 @@ CSS = """
 .welcome-title { font-size: 2em; font-weight: 700; }
 .welcome-button { font-size: 1.2em; min-width: 200px; padding: 10px 24px; }
 .section-title { font-weight: 700; }
+.flush-link { margin-left: -3px; padding-left: 0; padding-right: 0; border-left-width: 0; border-right-width: 0; }
 .row-name { font-weight: 600; }
 .caption { font-size: 0.85em; }
 .actions > flowboxchild { padding: 0; }
@@ -73,7 +74,9 @@ def ahl_link(text: str, **kw) -> Gtk.LinkButton:
     box.append(Gtk.Image(gicon=Gio.FileIcon.new(Gio.File.new_for_path(str(Path(__file__).with_name("ahl.svg")))),
                          pixel_size=32))
     box.append(label(text, wrap=True, max_width_chars=32))
-    return Gtk.LinkButton(uri=AHL_URL, child=box, **kw)
+    link = Gtk.LinkButton(uri=AHL_URL, child=box, **kw)
+    link.add_css_class("flush-link")
+    return link
 
 
 def ahl_note() -> Gtk.Widget:
@@ -586,10 +589,11 @@ class Window(Gtk.ApplicationWindow):
         box.append(label(_("Run Android apps on the Linux desktop"), xalign=0.5, halign=Gtk.Align.CENTER,
                          wrap=True, max_width_chars=40))
         box.append(Gtk.LinkButton(uri=website, label="GitHub", halign=Gtk.Align.CENTER))
-        box.append(ahl_link(_("Successor: AHL, with Android's own framework"), halign=Gtk.Align.CENTER))
         box.append(label(_("GPL-3.0-or-later. This program comes with absolutely no warranty."), "dim-label",
                          "caption", xalign=0.5, halign=Gtk.Align.CENTER, wrap=True, max_width_chars=48))
         box.append(Gtk.Separator(margin_top=8, margin_bottom=4))
+        box.append(ahl_link(_("Successor: AHL, with Android's own framework"), halign=Gtk.Align.START))
+        box.append(Gtk.Separator(margin_top=4, margin_bottom=4))
         box.append(label(_("Components"), "section-title"))
         lines = component_lines(info, _("unknown"), splits.NATIVE_BRIDGE.is_file())
         for line in lines:
